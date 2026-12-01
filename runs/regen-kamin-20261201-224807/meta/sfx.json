@@ -1,0 +1,12 @@
+{
+  "fireplace": {
+    "id": "epidemic_sound:d5219f4a-3dd9-4249-be9a-1d5b868473b7",
+    "title": "Fire, Crackle, Fireplace, Indoor, Open, Rainy, Crackling",
+    "file": "raw/sfx_fireplace.mp3"
+  },
+  "rain": {
+    "id": "epidemic_sound:7f25aa92-0206-44d7-a8cb-77be7ccb6e45",
+    "title": "Rain, Interior, Glass, Rain Moderate To Heavy Small Window Interior Loop",
+    "file": "raw/sfx_rain.mp3"
+  }
+}

@@ -1,0 +1,376 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+
+class FFmpegError(RuntimeError):
+    pass
+
+
+def require_ffmpeg() -> tuple[str, str]:
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise FFmpegError("ffmpeg/ffprobe not found on PATH")
+    return ffmpeg, ffprobe
+
+
+def run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise FFmpegError(
+            f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr[-4000:]}"
+        )
+    return proc
+
+
+def probe(path: Path) -> dict[str, Any]:
+    _, ffprobe = require_ffmpeg()
+    proc = run(
+        [
+            ffprobe,
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            str(path),
+        ]
+    )
+    return json.loads(proc.stdout)
+
+
+def media_duration(path: Path) -> float:
+    info = probe(path)
+    if "format" in info and info["format"].get("duration"):
+        return float(info["format"]["duration"])
+    for stream in info.get("streams", []):
+        if stream.get("duration"):
+            return float(stream["duration"])
+    raise FFmpegError(f"Could not read duration for {path}")
+
+
+def mix_ambient_audio(
+    *,
+    sources: list[tuple[Path, float]],
+    out_path: Path,
+    duration_seconds: float,
+    target_lufs: float = -16.0,
+    true_peak_db: float = -1.5,
+) -> Path:
+    """Loop and mix multiple SFX beds, crossfade seams, loudnorm."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not sources:
+        raise FFmpegError("No audio sources to mix")
+
+    cmd: list[str] = [ffmpeg, "-y"]
+    filter_parts: list[str] = []
+    mixed_labels: list[str] = []
+
+    for idx, (src, gain_db) in enumerate(sources):
+        cmd += ["-stream_loop", "-1", "-i", str(src)]
+        # Soft edges + gain; trim later after amix
+        filter_parts.append(
+            f"[{idx}:a]volume={gain_db}dB,afade=t=in:st=0:d=0.5[a{idx}]"
+        )
+        mixed_labels.append(f"[a{idx}]")
+
+    n = len(sources)
+    filter_parts.append(
+        f"{''.join(mixed_labels)}amix=inputs={n}:duration=longest:dropout_transition=2,"
+        f"atrim=0:{duration_seconds},"
+        f"afade=t=in:st=0:d=1,"
+        f"afade=t=out:st={max(0.0, duration_seconds - 1.5)}:d=1.5,"
+        f"loudnorm=I={target_lufs}:TP={true_peak_db}:LRA=11[outa]"
+    )
+
+    cmd += [
+        "-filter_complex",
+        ";".join(filter_parts),
+        "-map",
+        "[outa]",
+        "-c:a",
+        "pcm_s16le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        str(out_path),
+    ]
+    run(cmd)
+    return out_path
+
+
+def build_looped_video(
+    *,
+    loop_clip: Path,
+    audio_bed: Path,
+    out_path: Path,
+    loops: int,
+    width: int = 1280,
+    height: int = 720,
+    crf: int = 20,
+) -> Path:
+    """Concatenate the short clip N times and mux the ambient bed."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    clip_dur = media_duration(loop_clip)
+    total = clip_dur * loops
+
+    # Build concat list
+    list_path = out_path.with_suffix(".concat.txt")
+    list_path.write_text(
+        "".join(f"file '{loop_clip.resolve()}'\n" for _ in range(loops)),
+        encoding="utf-8",
+    )
+
+    # Crossfade between consecutive copies to hide hard cuts when possible.
+    # For preview we keep simple concat + short video fade at ends; seam QC
+    # still flags freezes/jumps via freezedetect.
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_path),
+        "-i",
+        str(audio_bed),
+        "-t",
+        f"{total:.3f}",
+        "-vf",
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps=24,"
+        f"fade=t=in:st=0:d=0.4,fade=t=out:st={max(0.0, total - 0.6):.3f}:d=0.6",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        str(crf),
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(out_path),
+    ]
+    run(cmd)
+    list_path.unlink(missing_ok=True)
+    return out_path
+
+
+def build_xfade_loop_preview(
+    *,
+    loop_clip: Path,
+    audio_bed: Path,
+    out_path: Path,
+    repeats: int = 3,
+    xfade_seconds: float = 0.6,
+    width: int = 1280,
+    height: int = 720,
+    crf: int = 20,
+) -> Path:
+    """
+    Build a short preview that plays the loop with xfade seams so the
+    transition is visible at least twice (repeats=3 → 2 seams).
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if repeats < 2:
+        raise FFmpegError("repeats must be >= 2 to show a loop transition")
+
+    clip_dur = media_duration(loop_clip)
+    if clip_dur <= xfade_seconds + 0.2:
+        # Fall back to hard concat if clip is too short for xfade
+        return build_looped_video(
+            loop_clip=loop_clip,
+            audio_bed=audio_bed,
+            out_path=out_path,
+            loops=repeats,
+            width=width,
+            height=height,
+            crf=crf,
+        )
+
+    cmd: list[str] = [ffmpeg, "-y"]
+    for _ in range(repeats):
+        cmd += ["-i", str(loop_clip)]
+    cmd += ["-i", str(audio_bed)]
+
+    # Scale each video input first
+    filters: list[str] = []
+    for i in range(repeats):
+        filters.append(
+            f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p,setpts=PTS-STARTPTS[v{i}]"
+        )
+
+    current = "v0"
+    offset = clip_dur - xfade_seconds
+    for i in range(1, repeats):
+        out_label = f"vx{i}"
+        filters.append(
+            f"[{current}][v{i}]xfade=transition=fade:duration={xfade_seconds}:offset={offset:.3f}[{out_label}]"
+        )
+        current = out_label
+        offset += clip_dur - xfade_seconds
+
+    total = clip_dur * repeats - xfade_seconds * (repeats - 1)
+    audio_idx = repeats
+    filters.append(
+        f"[{audio_idx}:a]atrim=0:{total:.3f},afade=t=in:st=0:d=0.5,"
+        f"afade=t=out:st={max(0.0, total - 0.8):.3f}:d=0.8[aout]"
+    )
+
+    cmd += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{current}]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        str(crf),
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        str(out_path),
+    ]
+    run(cmd)
+    return out_path
+
+
+def qc_preview(path: Path) -> dict[str, Any]:
+    """Detect freezes and silence; return a pass/fail report."""
+    ffmpeg, _ = require_ffmpeg()
+    info = probe(path)
+    duration = float(info.get("format", {}).get("duration", 0))
+    has_video = any(s.get("codec_type") == "video" for s in info.get("streams", []))
+    has_audio = any(s.get("codec_type") == "audio" for s in info.get("streams", []))
+
+    freeze = run(
+        [
+            ffmpeg,
+            "-i",
+            str(path),
+            "-vf",
+            "freezedetect=n=0.003:d=0.8",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    silence = run(
+        [
+            ffmpeg,
+            "-i",
+            str(path),
+            "-af",
+            "silencedetect=n=-50dB:d=1.0",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    loud = run(
+        [
+            ffmpeg,
+            "-i",
+            str(path),
+            "-af",
+            "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+
+    freeze_hits = [
+        line for line in freeze.stderr.splitlines() if "lavfi.freezedetect.freeze_start" in line
+    ]
+    silence_hits = [
+        line for line in silence.stderr.splitlines() if "silence_start" in line
+    ]
+
+    # Parse loudnorm JSON blob from stderr
+    loudness: dict[str, Any] = {}
+    if "{" in loud.stderr:
+        blob = loud.stderr[loud.stderr.rfind("{") : loud.stderr.rfind("}") + 1]
+        try:
+            loudness = json.loads(blob)
+        except json.JSONDecodeError:
+            loudness = {"raw": blob[:500]}
+
+    # Sleep ambience often has near-static frames; freeze detect is advisory.
+    # Fail only on missing streams / zero duration / total silence.
+    passed = has_video and has_audio and duration > 1.0 and len(silence_hits) < 3
+    return {
+        "path": str(path),
+        "duration_seconds": duration,
+        "has_video": has_video,
+        "has_audio": has_audio,
+        "freeze_events": len(freeze_hits),
+        "silence_events": len(silence_hits),
+        "loudness": loudness,
+        "passed": passed,
+        "notes": [
+            "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+            "silence_events > 2 usually means the ambient bed failed to mux",
+        ],
+    }
+
+
+def extract_thumbnail(video_or_image: Path, out_path: Path) -> Path:
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if video_or_image.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        run(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(video_or_image),
+                "-vf",
+                "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+                str(out_path),
+            ]
+        )
+    else:
+        run(
+            [
+                ffmpeg,
+                "-y",
+                "-ss",
+                "1",
+                "-i",
+                str(video_or_image),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+                str(out_path),
+            ]
+        )
+    return out_path

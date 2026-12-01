@@ -1,0 +1,50 @@
+id: regen-kamin
+title: "Regen & Kamin"
+title_de: "Regen am Kamin — Cozy Sleep Ambience"
+description_de: >
+  Sanfter Regen an den Fenstern, knisterndes Kaminfeuer und warmes
+  Amberlicht. Ein ruhiger Loop für tiefen Schlaf — ohne Stimme, ohne Schnitte.
+tags:
+  - sleep
+  - rain
+  - fireplace
+  - cozy
+  - ambient
+  - no commentary
+scene_prompt: >
+  Cozy rainy night cabin interior, large wooden window with rain streaks,
+  warm stone fireplace with glowing embers and soft orange firelight,
+  comfortable armchair, soft blankets, warm amber lighting, cinematic sleep
+  ambience, photorealistic, 16:9, no text, no people
+video_prompt: >
+  Seamless looping cozy cabin fireplace scene, rain gently streaming down
+  large wooden window panes, warm orange firelight flickering softly on stone
+  fireplace and wooden walls, slow gentle camera drift, continuous ambient
+  motion for sleep video, photorealistic cinematic, no cuts, no people, no text
+thumbnail_prompt: >
+  YouTube thumbnail still of cozy cabin rainy night fireplace interior,
+  warm inviting glow, large readable mood, photorealistic, 16:9, no text overlay
+image_model: soul_cinematic
+video_model: seedance_2_5
+video_duration_seconds: 5
+video_resolution_preview: 720p
+video_resolution_full: 1080p
+sfx:
+  - query: "fireplace crackling fire wood cozy"
+    role: fireplace
+    gain_db: -2
+  - query: "rain on window glass heavy cozy interior"
+    role: rain
+    gain_db: -6
+music:
+  enabled: false
+  query: "soft ambient piano rain cozy sleep"
+  gain_db: -18
+mix:
+  target_lufs: -16
+  true_peak_db: -1.5
+preview:
+  loops: 3
+  show_transitions: 2
+full:
+  default_minutes: 60
