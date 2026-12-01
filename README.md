@@ -1,88 +1,58 @@
-# Sleep-Video Pipeline
+# Loop
 
-Wiederholbare Produktion von KI-Schlafvideos (Ambient-Loops) mit **Higgsfield** (Bild/Video/SFX) und **FFmpeg** (Mix, Loop, QC, Render).
+## Funktionsliste
 
-Kein Editor, keine Web-App, kein eigener Generator, kein YouTube-Upload.
+- App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787)
+- Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur)
+- Schritt 2: Recherche anzeigen (YouTube-Titel, optional; ohne API-Key; Pipeline läuft auch ohne Recherche)
+- Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme)
+- Schritt 4: Audio laden — Umgebungsgeräusche + 3-Minuten-Musik-WAV; anhören; Lautstärke der Musik einstellen; Ja/Nein-Abnahme
+- Schritt 5: 30-Sekunden-Draft mit Loop-Übergang und gemischter Musik; abspielen; QC; Ja/Nein-Freigabe vor Langexport
+- Schritt 5 zeigt eine Generatoren-Zeile pro Artefakt (wer was erzeugt hat)
+- Schritt 6: Full-Render 1080p aus denselben Rohdateien (Zielänge konfigurierbar, Default 180 Min)
+- Schritt 7: Ausgabeordner mit MP4, Thumbnail, Titel, Beschreibung
+- Higgsfield: Bild/Szene und Video-Loop (sowie Epidemic-SFX, sofern angebunden)
+- `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal, kein Kauf)
+- FFmpeg: Audio-Mix, Draft-/Loop-Zusammenschnitt, Loudnorm, QC, Langvideo-Export
+- CLI bleibt Backend (`sleep-video start` / `preview` / `continue`); kompatibel zur App
+- Runs liegen als Dateiordner auf der Platte unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
+- Keine Datenbank
+- Nichts wird auf YouTube veröffentlicht (nur lokales Paket zur manuellen Prüfung)
+- Pro Schritt Beispiel-Optionen bzw. Sample-Daten, wo Generatoren fehlen; Nutzer muss Optionen/Audio/Draft abnehmen
+- Themes/Vorlagen unter `themes/` (z. B. `regen-kamin.yaml`)
+- Kein eigener Editor/Generator-UI jenseits der Schritt-App
 
-## Schnellstart
+## Start
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 
-# Tools prüfen
+# API
+loop-api   # :8787
+
+# UI
+cd web && npm install && npm run dev   # :4317
+
+# CLI
 sleep-video doctor
-
-# Startbefehl: Thema + Länge
-sleep-video start --topic "Regen & Kamin" --minutes 60
+sleep-video start --topic "Regen & Kamin" --minutes 180
+sleep-video preview
+sleep-video continue --yes
 ```
-
-Wenn `raw/` noch leer ist, erzeugt der Startbefehl den Run-Ordner + `meta/generation_plan.json`.  
-Der Cursor-Agent füllt die Rohdateien über Higgsfield MCP. Danach:
-
-```bash
-sleep-video preview --run runs/<run-id>
-# nach Freigabe:
-sleep-video continue --run runs/<run-id> --yes
-```
-
-Rohdateien aus einem früheren Lauf wiederverwenden (keine neuen Credits):
-
-```bash
-sleep-video start -t "Regen & Kamin" -m 60 --reuse-assets-from runs/<alter-run>
-```
-
-## Ein Startbefehl / Fortsetzung
-
-| Befehl | Zweck |
-|--------|--------|
-| `sleep-video start -t "…" -m 60` | Recherche → Plan → ggf. Preview |
-| `sleep-video preview` | Kurze Vorschau, Loop-Übergang ≥2×, QC |
-| `sleep-video continue --yes` | Langes 1080p aus **denselben** Rohdateien |
-| `sleep-video status` | Manifest / Assets / QC |
-
-Default-Thema: **Regen & Kamin**.
 
 ## Run-Ordner
 
 ```
 runs/<topic>-<timestamp>/
-  raw/          # scene_still.png, loop.mp4, sfx_*.mp3  (Credits!)
-  preview/      # preview.mp4, ambient_bed.wav
-  full/         # full_Nmin_1080p.mp4
-  meta/         # manifest.json, generation_plan.json, qc, research
-  out/          # MP4, thumbnail.png, title.txt, description.txt
+  raw/       # Szene, Loop, sfx_*.mp3, music_bed.wav
+  preview/   # draft_30s.mp4, Beds
+  full/      # full_*min_1080p.mp4
+  meta/      # manifest, plan, qc, research
+  out/       # MP4, thumbnail, title.txt, description.txt
 ```
-
-## Higgsfield
-
-Generierung läuft über den verbundenen Higgsfield-MCP in Cursor (Image → Video → Epidemic SFX).  
-Später optional die offizielle API mit vorhandenem Schlüssel — die Pipeline kauft nichts.
-
-Siehe `themes/regen-kamin.yaml` und `docs/chapters-14.md`.
-
-## Loop UI (Schritt-für-Schritt)
-
-Interaktive 7-Stufen-Oberfläche für Loop-Videos (Schlaf, Affirmation, Ambient, …).
-CLI/FFmpeg bleiben das Backend. Kein YouTube-Publish.
-
-```bash
-# Terminal 1 — API (wraps sleep-video / FFmpeg)
-pip install -e .
-loop-api   # http://127.0.0.1:8787
-
-# Terminal 2 — UI
-cd web && npm install && npm run dev   # http://127.0.0.1:4317
-```
-
-Stufen: Thema/Look → Recherche → Szene → Audio Ja/Nein → Vorschau+QC → Full 1080p → Ausgabeordner.
-
-Für lokale Tests ohne neue Credits nutzt die UI vorhandene Rohdateien als Sample,
-bis eine Higgsfield-API angebunden ist.
-Default Full-Länge: 180 Minuten (`SLEEP_VIDEO_FULL_MINUTES`).
 
 ## Docs
 
-- `docs/chapters-14.md` — 14 Kapitel → Stufen
-- `docs/risks-and-gaps.md` — 10 Risiken, 10 vergessene Punkte, Projekt Zero / Repos
+- `docs/chapters-14.md`
+- `docs/risks-and-gaps.md`
