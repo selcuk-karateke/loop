@@ -3,9 +3,59 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from .ffmpeg_ops import require_ffmpeg
+
+# Placeholder values from .env templates — not counted as a real key.
+_PLACEHOLDERS = frozenset(
+    {
+        "",
+        "dein-key-hier",
+        "your-key-here",
+        "changeme",
+        "replace-me",
+        "TODO",
+        "xxx",
+    }
+)
+
+
+def project_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def load_project_env(*, override: bool = False) -> Path | None:
+    """
+    Load repo-root `.env` into os.environ (no values logged).
+    Returns the path if the file exists.
+    """
+    env_path = project_root() / ".env"
+    if not env_path.is_file():
+        return None
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        # Minimal fallback without python-dotenv
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip("'").strip('"')
+            if not key:
+                continue
+            if override or key not in os.environ:
+                os.environ[key] = value
+        return env_path
+    load_dotenv(env_path, override=override)
+    return env_path
+
+
+# Load once on import so CLI/API see keys immediately
+load_project_env()
 
 
 # Env var names the pipeline may read. Values are never returned.
@@ -52,7 +102,10 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
 def _env_set(names: tuple[str, ...]) -> bool:
     for name in names:
         val = os.environ.get(name)
-        if val is not None and str(val).strip():
+        if val is None:
+            continue
+        cleaned = str(val).strip()
+        if cleaned and cleaned.lower() not in {p.lower() for p in _PLACEHOLDERS}:
             return True
     return False
 
@@ -67,6 +120,7 @@ def _ffmpeg_ok() -> bool:
 
 def access_status() -> dict[str, Any]:
     """Return which pipeline accesses are set — never include secret values."""
+    load_project_env()
     items: list[dict[str, Any]] = []
     for spec in _ACCESS_DEFS:
         if spec["id"] == "ffmpeg":
@@ -96,4 +150,6 @@ def access_status() -> dict[str, Any]:
         "missing_required": missing_required,
         "all_required_set": len(missing_required) == 0,
         "all_set": len(missing) == 0,
+        "env_file": str(project_root() / ".env"),
+        "env_file_present": (project_root() / ".env").is_file(),
     }

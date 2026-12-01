@@ -15,7 +15,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .access import access_status
+from .access import access_status, load_project_env
+
+load_project_env()
 from .assemble import (
     build_draft_30s,
     build_final_loop,

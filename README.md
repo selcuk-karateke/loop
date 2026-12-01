@@ -4,6 +4,7 @@
 
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, Epidemic, YouTube Data API, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
+- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY=…`)
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur)
 - Schritt 2: Recherche anzeigen — **Quelle: YouTube-Suchseite (HTML-Scrape, ohne Data-API-Key)**; optionale Titel; Views entfallen; Produktion läuft auch ohne Recherche
 - Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben

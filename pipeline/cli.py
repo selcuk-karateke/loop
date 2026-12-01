@@ -11,6 +11,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import __version__
+from .access import load_project_env
+
+load_project_env()
+
 from .assemble import (
     asset_gaps,
     build_final_loop,
