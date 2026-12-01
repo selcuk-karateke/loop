@@ -13,7 +13,7 @@ const STAGES = [
   { id: 2, title: "Recherche" },
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
-  { id: 5, title: "Vorschau & QC" },
+  { id: 5, title: "30s-Draft" },
   { id: 6, title: "Full 1080p" },
   { id: 7, title: "Ausgabe" },
 ] as const;
@@ -35,6 +35,7 @@ export default function App() {
     files: { name: string; size: number; url: string }[];
     note: string;
   } | null>(null);
+  const [musicGainDb, setMusicGainDb] = useState(-18);
 
   useEffect(() => {
     api
@@ -150,15 +151,20 @@ export default function App() {
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.approveAudio(run.run_id, approved);
+      const updated = await api.approveAudio(run.run_id, approved, musicGainDb);
       setRun(updated);
-      if (!approved) setError("Audio abgelehnt — bitte neu generieren oder andere Beds wählen.");
+      if (!approved) {
+        setError("Audio abgelehnt — bitte neu generieren oder andere Beds wählen.");
+        return;
+      }
+      // Draft is auto-built on approve; jump to step 5 when ready
+      if (updated.urls.draft || updated.urls.preview) setStep(5);
     });
 
   const makePreview = () =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.preview(run.run_id);
+      const updated = await api.draft(run.run_id);
       setRun(updated);
     });
 
@@ -388,7 +394,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
-              Umgebungsgeräusche anhören. Mit Ja bestätigen oder mit Nein neu anfordern.
+              Umgebungsgeräusche plus 3-Minuten-Musik-WAV. Lautstärke der Musik einstellen,
+              anhören, dann mit Ja bestätigen — danach startet der 30s-Draft automatisch.
             </p>
             <button
               type="button"
@@ -410,6 +417,26 @@ export default function App() {
                   ) : (
                     <p className="mt-2 text-sm text-ash">{opt.note ?? "Keine Datei"}</p>
                   )}
+                  {opt.kind === "music" ? (
+                    <label className="mt-4 block space-y-2">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Musik-Lautstärke ({musicGainDb} dB)
+                      </span>
+                      <input
+                        type="range"
+                        min={-36}
+                        max={-6}
+                        step={1}
+                        value={musicGainDb}
+                        onChange={(e) => setMusicGainDb(Number(e.target.value))}
+                        onMouseUp={() => {
+                          if (!run) return;
+                          void api.setMusicGain(run.run_id, musicGainDb).then(setRun);
+                        }}
+                        className="w-full"
+                      />
+                    </label>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -420,7 +447,7 @@ export default function App() {
                 onClick={() => decideAudio(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink"
               >
-                Ja — Audio passt
+                Ja — Audio passt (Draft starten)
               </button>
               <button
                 type="button"
@@ -431,21 +458,16 @@ export default function App() {
                 Nein — neu
               </button>
             </div>
-            <Nav
-              busy={busy}
-              disabledNext={!canNext}
-              onBack={() => setStep(3)}
-              onNext={() => setStep(5)}
-              nextLabel="Weiter zur Vorschau"
-            />
+            <Nav busy={busy} onBack={() => setStep(3)} hideNext />
           </section>
         )}
 
         {step === 5 && run && (
           <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">5 · Vorschau & QC</h1>
+            <h1 className="font-display text-4xl text-glow">5 · 30s-Draft</h1>
             <p className="text-ash">
-              Kurze Vorschau mit mindestens zwei Loop-Übergängen. QC prüft Streams, Stille und Lautheit.
+              30-Sekunden-Entwurf mit Loop-Übergang und gemischter Musik. Einmal prüfen,
+              dann Freigabe für den Langexport.
             </p>
             <button
               type="button"
@@ -453,13 +475,13 @@ export default function App() {
               onClick={makePreview}
               className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
             >
-              {busy ? "Rendert…" : "Vorschau rendern"}
+              {busy ? "Rendert Draft…" : "30s-Draft erneut rendern"}
             </button>
-            {run.urls.preview ? (
+            {(run.urls.draft || run.urls.preview) ? (
               <video
                 className="aspect-video w-full rounded-md bg-black object-cover"
                 controls
-                src={mediaUrl(run.urls.preview)}
+                src={mediaUrl(run.urls.draft || run.urls.preview)}
                 poster={mediaUrl(run.urls.thumbnail)}
               />
             ) : null}
@@ -474,11 +496,11 @@ export default function App() {
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
-                disabled={busy || !run.urls.preview}
+                disabled={busy || !(run.urls.draft || run.urls.preview)}
                 onClick={() => decidePreview(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                Freigeben für Full-Render
+                Ja — Draft freigeben
               </button>
               <button
                 type="button"
@@ -486,7 +508,7 @@ export default function App() {
                 onClick={() => decidePreview(false)}
                 className="rounded-md border border-mist/25 px-5 py-3 text-sm"
               >
-                Ablehnen
+                Nein — Draft ablehnen
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />

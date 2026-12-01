@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 from . import ffmpeg_ops
 from .manifest import save_manifest, write_package_copy
 from .models import RunManifest, Stage, Theme
+from .music_gen import generate_loopable_music_wav
 
 
 REQUIRED_RAW = {
@@ -15,6 +17,9 @@ REQUIRED_RAW = {
     "loop": ("loop.mp4", "video_loop.mp4", "clip.mp4"),
     "sfx": (),  # handled separately
 }
+
+DRAFT_SECONDS = 30.0
+MUSIC_SECONDS = 180.0
 
 
 def _first_existing(folder: Path, names: tuple[str, ...]) -> Path | None:
@@ -38,6 +43,12 @@ def discover_assets(run_dir: Path) -> dict[str, Path]:
     sfx_files = sorted(raw.glob("sfx_*.mp3")) + sorted(raw.glob("sfx_*.wav"))
     for i, p in enumerate(sfx_files):
         found[f"sfx_{i}"] = p
+    music = _first_existing(
+        raw,
+        ("music_bed.wav", "music.wav", "music_bed.mp3", "music.mp3"),
+    )
+    if music:
+        found["music"] = music
     thumb = _first_existing(raw, ("thumbnail.png", "thumbnail.jpg"))
     if thumb:
         found["thumbnail"] = thumb
@@ -88,6 +99,17 @@ def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) ->
                 "save_as": "raw/sfx_<role>.mp3",
             },
             {
+                "id": "music",
+                "tool": "pipeline.music_gen (3min loopable WAV)",
+                "save_as": "raw/music_bed.wav",
+                "seconds": MUSIC_SECONDS,
+            },
+            {
+                "id": "draft",
+                "tool": "ffmpeg 30s draft with ≥1 loop transition",
+                "save_as": "preview/draft_30s.mp4",
+            },
+            {
                 "id": "thumbnail",
                 "tool": "generate_image or extract from scene",
                 "prompt": theme.thumbnail_prompt.strip(),
@@ -109,76 +131,171 @@ def default_sfx_gains(theme: Theme) -> dict[str, float]:
     return {s.role: s.gain_db for s in theme.sfx}
 
 
-def build_preview(manifest: RunManifest, theme: Theme) -> dict[str, Any]:
-    run_dir = Path(manifest.run_dir)
-    assets = discover_assets(run_dir)
-    gaps = asset_gaps(assets)
-    if gaps:
-        raise FileNotFoundError(
-            "Missing raw assets:\n- "
-            + "\n- ".join(gaps)
-            + "\nGenerate via Higgsfield (see meta/generation_plan.json), then re-run preview."
-        )
+def ensure_music_bed(
+    run_dir: Path,
+    theme: Theme,
+    *,
+    topic: str,
+    force: bool = False,
+) -> Path:
+    """Create raw/music_bed.wav (3 min, loopable) unless it already exists."""
+    out = run_dir / "raw" / "music_bed.wav"
+    if out.exists() and not force:
+        return out
+    return generate_loopable_music_wav(
+        out,
+        seconds=MUSIC_SECONDS,
+        topic=topic or theme.title,
+    )
 
-    preview_loops = int(theme.preview.get("loops", 3))
-    mix_cfg = theme.mix or {}
-    target_lufs = float(mix_cfg.get("target_lufs", -16))
-    true_peak = float(mix_cfg.get("true_peak_db", -1.5))
 
-    # Map sfx gains by filename role
+def collect_mix_sources(
+    assets: dict[str, Path],
+    theme: Theme,
+    *,
+    music_gain_db: float | None = None,
+) -> list[tuple[Path, float]]:
     gains = default_sfx_gains(theme)
     sources: list[tuple[Path, float]] = []
     for key, path in assets.items():
         if not key.startswith("sfx_"):
             continue
         role = path.stem.replace("sfx_", "")
-        gain = gains.get(role, -4.0)
-        sources.append((path, gain))
-    if not sources:
-        raise FileNotFoundError("No sfx files found")
+        sources.append((path, gains.get(role, -4.0)))
 
+    music_cfg = theme.music or {}
+    music_enabled = bool(music_cfg.get("enabled", True))
+    if music_enabled and "music" in assets:
+        gain = (
+            music_gain_db
+            if music_gain_db is not None
+            else float(music_cfg.get("gain_db", -18.0))
+        )
+        # Creator guide: music ~ half the mix weight of atmosphere → quieter bed
+        sources.append((assets["music"], gain))
+    if not sources:
+        raise FileNotFoundError("No audio sources (sfx/music) found")
+    return sources
+
+
+def _repeats_for_duration(clip_dur: float, target: float, xfade: float = 0.6) -> int:
+    if clip_dur <= xfade + 0.2:
+        return max(2, int(math.ceil(target / max(clip_dur, 0.1))))
+    # target ≈ clip*r - xfade*(r-1)
+    r = (target - xfade) / (clip_dur - xfade)
+    return max(2, int(math.ceil(r)))
+
+
+def build_draft_30s(
+    manifest: RunManifest,
+    theme: Theme,
+    *,
+    music_gain_db: float | None = None,
+) -> dict[str, Any]:
+    """30s draft with ≥1 loop transition; playable for Ja/Nein before full render."""
+    run_dir = Path(manifest.run_dir)
+    assets = discover_assets(run_dir)
+    gaps = asset_gaps(assets)
+    if gaps:
+        raise FileNotFoundError("Missing raw assets:\n- " + "\n- ".join(gaps))
+
+    # Ensure music bed exists when theme enables it
+    if bool((theme.music or {}).get("enabled", True)):
+        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        assets = discover_assets(run_dir)
+
+    mix_cfg = theme.mix or {}
+    sources = collect_mix_sources(assets, theme, music_gain_db=music_gain_db)
     loop_dur = ffmpeg_ops.media_duration(assets["loop"])
-    audio_dur = loop_dur * preview_loops + 1.0
-    bed_path = run_dir / "preview" / "ambient_bed.wav"
+    repeats = _repeats_for_duration(loop_dur, DRAFT_SECONDS)
+    bed_path = run_dir / "preview" / "draft_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
         out_path=bed_path,
-        duration_seconds=audio_dur,
-        target_lufs=target_lufs,
-        true_peak_db=true_peak,
+        duration_seconds=DRAFT_SECONDS + 1.0,
+        target_lufs=float(mix_cfg.get("target_lufs", -16)),
+        true_peak_db=float(mix_cfg.get("true_peak_db", -1.5)),
     )
-
-    preview_path = run_dir / "preview" / "preview.mp4"
+    draft_path = run_dir / "preview" / "draft_30s.mp4"
     ffmpeg_ops.build_xfade_loop_preview(
         loop_clip=assets["loop"],
         audio_bed=bed_path,
-        out_path=preview_path,
-        repeats=preview_loops,
+        out_path=draft_path,
+        repeats=repeats,
         width=1280,
         height=720,
     )
+    # Hard trim/pad to ~30s if xfade math drifted
+    trimmed = run_dir / "preview" / "draft_30s_trim.mp4"
+    ffmpeg_ops.run(
+        [
+            ffmpeg_ops.require_ffmpeg()[0],
+            "-y",
+            "-i",
+            str(draft_path),
+            "-t",
+            f"{DRAFT_SECONDS:.3f}",
+            "-c",
+            "copy",
+            str(trimmed),
+        ]
+    )
+    trimmed.replace(draft_path)
 
-    thumb_src = assets.get("thumbnail") or assets["scene"]
-    thumb_out = run_dir / "out" / "thumbnail.png"
-    ffmpeg_ops.extract_thumbnail(thumb_src, thumb_out)
-    shutil.copy2(thumb_out, run_dir / "preview" / "thumbnail.png")
-
-    qc = ffmpeg_ops.qc_preview(preview_path)
-    (run_dir / "meta" / "qc_preview.json").write_text(
+    qc = ffmpeg_ops.qc_preview(draft_path)
+    (run_dir / "meta" / "qc_draft.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
+    shutil.copy2(draft_path, run_dir / "out" / "draft_30s.mp4")
 
     manifest.assets = {k: str(v) for k, v in assets.items()}
-    manifest.preview_path = str(preview_path)
+    manifest.preview_path = str(draft_path)
     manifest.qc = qc
     manifest.stage = Stage.preview
+    save_manifest(manifest)
+    return {
+        "draft": str(draft_path),
+        "duration_target": DRAFT_SECONDS,
+        "repeats": repeats,
+        "qc": qc,
+        "has_music": "music" in assets,
+    }
+
+
+def build_preview(manifest: RunManifest, theme: Theme) -> dict[str, Any]:
+    """Back-compat: preview uses the 30s draft path (creator guide)."""
+    wizard = (manifest.research or {}).get("wizard") or {}
+    music_gain = wizard.get("music_gain_db")
+    result = build_draft_30s(
+        manifest,
+        theme,
+        music_gain_db=float(music_gain) if music_gain is not None else None,
+    )
+    run_dir = Path(manifest.run_dir)
+    draft = run_dir / "preview" / "draft_30s.mp4"
+    if draft.exists():
+        shutil.copy2(draft, run_dir / "preview" / "preview.mp4")
+        shutil.copy2(draft, run_dir / "out" / "preview.mp4")
+    assets = discover_assets(run_dir)
+    thumb_src = assets.get("thumbnail") or assets.get("scene")
+    thumb_out = None
+    if thumb_src:
+        thumb_out = run_dir / "out" / "thumbnail.png"
+        ffmpeg_ops.extract_thumbnail(thumb_src, thumb_out)
+    # Reload after draft mutated manifest on disk
+    from .manifest import load_manifest
+
+    manifest = load_manifest(run_dir)
     manifest.title = theme.title_de
     manifest.description = theme.description_de
     write_package_copy(manifest, theme)
-    if preview_path.exists():
-        shutil.copy2(preview_path, run_dir / "out" / "preview.mp4")
     save_manifest(manifest)
-    return {"preview": str(preview_path), "qc": qc, "thumbnail": str(thumb_out)}
+    return {
+        "preview": str(run_dir / "preview" / "preview.mp4"),
+        "draft": result["draft"],
+        "qc": result["qc"],
+        "thumbnail": str(thumb_out) if thumb_out else None,
+    }
 
 
 def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) -> dict[str, Any]:
@@ -188,19 +305,22 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     if gaps:
         raise FileNotFoundError("Missing raw assets for full render:\n- " + "\n- ".join(gaps))
 
+    if bool((theme.music or {}).get("enabled", True)):
+        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        assets = discover_assets(run_dir)
+
     minutes = minutes or manifest.duration_minutes or int(theme.full.get("default_minutes", 60))
     target_seconds = minutes * 60
     loop_dur = ffmpeg_ops.media_duration(assets["loop"])
-    # Number of hard loops needed (xfade across hours is expensive; use concat for full)
     loops = max(1, int(target_seconds / loop_dur) + 1)
 
-    gains = default_sfx_gains(theme)
-    sources: list[tuple[Path, float]] = []
-    for key, path in assets.items():
-        if not key.startswith("sfx_"):
-            continue
-        role = path.stem.replace("sfx_", "")
-        sources.append((path, gains.get(role, -4.0)))
+    wizard = (manifest.research or {}).get("wizard") or {}
+    music_gain = wizard.get("music_gain_db")
+    sources = collect_mix_sources(
+        assets,
+        theme,
+        music_gain_db=float(music_gain) if music_gain is not None else None,
+    )
 
     bed_path = run_dir / "full" / "ambient_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
@@ -222,7 +342,6 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
         crf=18,
     )
 
-    # Trim exactly to target length
     trimmed = run_dir / "full" / f"full_{minutes}min_1080p_trim.mp4"
     ffmpeg_ops.run(
         [
@@ -249,4 +368,4 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     manifest.stage = Stage.full
     write_package_copy(manifest, theme)
     save_manifest(manifest)
-    return {"full": str(full_path), "minutes": minutes}
+    return {"full": str(full_path), "minutes": minutes, "has_music": "music" in assets}

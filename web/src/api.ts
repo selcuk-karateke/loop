@@ -71,6 +71,8 @@ export type RunPayload = {
   qc: Record<string, unknown>;
   urls: {
     preview: string | null;
+    draft: string | null;
+    music: string | null;
     thumbnail: string | null;
     full: string | null;
   };
@@ -102,11 +104,18 @@ export const api = {
     }),
   generateAudio: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}/audio/generate`, { method: "POST" }),
-  approveAudio: (runId: string, approved: boolean) =>
+  approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
     request<RunPayload>(`/api/runs/${runId}/audio/approve`, {
       method: "POST",
-      body: JSON.stringify({ approved }),
+      body: JSON.stringify({ approved, music_gain_db }),
     }),
+  setMusicGain: (runId: string, music_gain_db: number) =>
+    request<RunPayload>(`/api/runs/${runId}/audio/gain`, {
+      method: "POST",
+      body: JSON.stringify({ music_gain_db }),
+    }),
+  draft: (runId: string) =>
+    request<RunPayload>(`/api/runs/${runId}/draft`, { method: "POST" }),
   preview: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}/preview`, { method: "POST" }),
   approvePreview: (runId: string, approved: boolean) =>

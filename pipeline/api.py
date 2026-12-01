@@ -15,7 +15,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .assemble import build_full, build_preview, discover_assets, write_generation_plan
+from .assemble import (
+    build_draft_30s,
+    build_full,
+    build_preview,
+    discover_assets,
+    ensure_music_bed,
+    write_generation_plan,
+)
 from .ffmpeg_ops import require_ffmpeg
 from .manifest import (
     ROOT,
@@ -86,6 +93,11 @@ class SelectBody(BaseModel):
 
 class ApproveBody(BaseModel):
     approved: bool
+    music_gain_db: float | None = None
+
+
+class MusicGainBody(BaseModel):
+    music_gain_db: float = Field(default=-18.0, ge=-40.0, le=0.0)
 
 
 class LookUpdate(BaseModel):
@@ -273,21 +285,39 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
             }
         )
 
-    # Optional soft music bed placeholder note (no file until generated)
-    audio.append(
-        {
-            "id": "music-soft",
-            "role": "music",
-            "label": "Sanfte Ambient-Pads (optional)",
-            "kind": "music",
-            "gain_db": -18.0,
-            "file": None,
-            "url": None,
-            "sample": True,
-            "enabled_default": False,
-            "note": "Musik ist optional. Ohne Datei bleibt nur Ambient aktiv.",
-        }
-    )
+    music_path = raw / "music_bed.wav"
+    music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    if music_path.exists():
+        audio.append(
+            {
+                "id": "music-soft",
+                "role": "music",
+                "label": "Hintergrundmusik (3 Min, loopfähig)",
+                "kind": "music",
+                "gain_db": music_gain,
+                "file": "raw/music_bed.wav",
+                "url": _media_url(manifest.run_id, "raw/music_bed.wav"),
+                "sample": False,
+                "enabled_default": True,
+                "note": "Lautstärke vor dem Einmischen einstellen.",
+                "duration_seconds": 180,
+            }
+        )
+    else:
+        audio.append(
+            {
+                "id": "music-soft",
+                "role": "music",
+                "label": "Hintergrundmusik (3 Min, loopfähig)",
+                "kind": "music",
+                "gain_db": music_gain,
+                "file": None,
+                "url": None,
+                "sample": True,
+                "enabled_default": True,
+                "note": "Noch nicht erzeugt — „Audio laden“ erzeugt die WAV lokal.",
+            }
+        )
 
     _set_wizard(manifest, scene_options=scenes, audio_options=audio)
 
@@ -320,6 +350,12 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "urls": {
             "preview": _media_url(manifest.run_id, "preview/preview.mp4")
             if (run_dir / "preview" / "preview.mp4").exists()
+            else None,
+            "draft": _media_url(manifest.run_id, "preview/draft_30s.mp4")
+            if (run_dir / "preview" / "draft_30s.mp4").exists()
+            else None,
+            "music": _media_url(manifest.run_id, "raw/music_bed.wav")
+            if (run_dir / "raw" / "music_bed.wav").exists()
             else None,
             "thumbnail": _media_url(manifest.run_id, "out/thumbnail.png")
             if (run_dir / "out" / "thumbnail.png").exists()
@@ -431,21 +467,44 @@ def select_scene(run_id: str, body: SelectBody) -> dict[str, Any]:
 def generate_audio(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    _seed_options(manifest, theme)
-    wizard = _wizard(manifest)
+    run_raw = Path(manifest.run_dir) / "raw"
     # If no ambience files, copy from previous demo run
-    audio_opts = wizard.get("audio_options") or []
-    has_file = any(o.get("file") for o in audio_opts if o.get("kind") == "ambience")
-    if not has_file:
+    if not list(run_raw.glob("sfx_*.mp3")):
         demo = ROOT / "runs" / "regen-kamin-20261201-224807" / "raw"
-        run_raw = Path(manifest.run_dir) / "raw"
         for name in ("sfx_fireplace.mp3", "sfx_rain.mp3"):
             src = demo / name
             if src.exists():
                 shutil.copy2(src, run_raw / name)
-        _seed_options(manifest, theme)
-    _set_wizard(manifest, step=4)
-    manifest.notes.append("audio options prepared (Epidemic/local samples)")
+
+    # Always ensure 3-minute loopable music WAV (local, no purchase)
+    if bool((theme.music or {}).get("enabled", True)):
+        ensure_music_bed(Path(manifest.run_dir), theme, topic=manifest.topic)
+
+    _seed_options(manifest, theme)
+    music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    _set_wizard(
+        manifest,
+        step=4,
+        music_gain_db=_wizard(manifest).get("music_gain_db", music_gain),
+    )
+    manifest.notes.append(
+        "audio: ambience + 3min music_bed.wav (procedural loopable pad)"
+    )
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/audio/gain")
+def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
+    manifest = _load(run_id)
+    _set_wizard(manifest, music_gain_db=body.music_gain_db)
+    # Reflect gain on music option label data
+    wizard = _wizard(manifest)
+    opts = list(wizard.get("audio_options") or [])
+    for opt in opts:
+        if opt.get("kind") == "music":
+            opt["gain_db"] = body.music_gain_db
+    _set_wizard(manifest, audio_options=opts)
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -453,52 +512,117 @@ def generate_audio(run_id: str) -> dict[str, Any]:
 @app.post("/api/runs/{run_id}/audio/approve")
 def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
+    gain = body.music_gain_db
+    if gain is None:
+        gain = _wizard(manifest).get("music_gain_db")
+    if gain is not None:
+        _set_wizard(manifest, music_gain_db=float(gain))
     if not body.approved:
         _set_wizard(manifest, audio_approved=False)
         save_manifest(manifest)
         return _run_payload(manifest)
+
+    scene_selected = _wizard(manifest).get("scene_selected")
+    saved_gain = _wizard(manifest).get("music_gain_db")
     _set_wizard(manifest, audio_approved=True, step=4)
     save_manifest(manifest)
-    return _run_payload(manifest)
+
+    # Auto-render 30s draft after scene + audio are ready
+    if scene_selected:
+        try:
+            theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+            _ensure_loop(Path(manifest.run_dir))
+            music_gain = float(
+                saved_gain
+                if saved_gain is not None
+                else (theme.music or {}).get("gain_db", -18)
+            )
+            result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
+            manifest = load_manifest(Path(manifest.run_dir))
+            draft = Path(manifest.run_dir) / "preview" / "draft_30s.mp4"
+            if draft.exists():
+                shutil.copy2(draft, Path(manifest.run_dir) / "preview" / "preview.mp4")
+            _set_wizard(
+                manifest,
+                step=5,
+                draft_result=result,
+                audio_approved=True,
+                music_gain_db=music_gain,
+                scene_selected=scene_selected,
+            )
+            save_manifest(manifest)
+        except Exception as exc:  # noqa: BLE001
+            manifest = _load(run_id)
+            _set_wizard(
+                manifest,
+                audio_approved=True,
+                draft_error=str(exc),
+                music_gain_db=saved_gain,
+                scene_selected=scene_selected,
+            )
+            save_manifest(manifest)
+            raise HTTPException(500, f"Audio ok, Draft fehlgeschlagen: {exc}") from exc
+    return _run_payload(_load(run_id))
 
 
-@app.post("/api/runs/{run_id}/preview")
-def make_preview(run_id: str) -> dict[str, Any]:
+def _ensure_loop(run_dir: Path) -> None:
+    if (run_dir / "raw" / "loop.mp4").exists():
+        return
+    bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
+    demo = ROOT / "runs" / "regen-kamin-20261201-224807" / "raw" / "loop.mp4"
+    if demo.exists():
+        shutil.copy2(demo, run_dir / "raw" / "loop.mp4")
+    elif bundled.exists():
+        shutil.copy2(bundled, run_dir / "raw" / "loop.mp4")
+    else:
+        raise FileNotFoundError("Kein Video-Loop in raw/loop.mp4")
+
+
+@app.post("/api/runs/{run_id}/draft")
+def make_draft(run_id: str) -> dict[str, Any]:
+    """Explicit 30s draft render (also auto-triggered after audio approve)."""
     manifest = _load(run_id)
     wizard = _wizard(manifest)
     if not wizard.get("scene_selected"):
         raise HTTPException(400, "Bitte zuerst eine Szene wählen")
     if wizard.get("audio_approved") is not True:
         raise HTTPException(400, "Bitte Audio zuerst mit Ja freigeben")
-
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    run_dir = Path(manifest.run_dir)
-    # Ensure loop exists
-    if not (run_dir / "raw" / "loop.mp4").exists():
-        bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
-        demo = ROOT / "runs" / "regen-kamin-20261201-224807" / "raw" / "loop.mp4"
-        if demo.exists():
-            shutil.copy2(demo, run_dir / "raw" / "loop.mp4")
-        elif bundled.exists():
-            shutil.copy2(bundled, run_dir / "raw" / "loop.mp4")
-        else:
-            raise HTTPException(400, "Kein Video-Loop in raw/loop.mp4")
-
     try:
-        result = build_preview(manifest, theme)
+        _ensure_loop(Path(manifest.run_dir))
+        result = build_draft_30s(
+            manifest,
+            theme,
+            music_gain_db=float(wizard["music_gain_db"])
+            if wizard.get("music_gain_db") is not None
+            else None,
+        )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, str(exc)) from exc
-
-    manifest = load_manifest(run_dir)
-    _set_wizard(manifest, step=5, preview_result=result)
+    manifest = load_manifest(Path(manifest.run_dir))
+    draft = Path(manifest.run_dir) / "preview" / "draft_30s.mp4"
+    if draft.exists():
+        shutil.copy2(draft, Path(manifest.run_dir) / "preview" / "preview.mp4")
+    _set_wizard(manifest, step=5, draft_result=result)
     save_manifest(manifest)
     return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/preview")
+def make_preview(run_id: str) -> dict[str, Any]:
+    """CLI-compatible preview → same as 30s draft."""
+    return make_draft(run_id)
 
 
 @app.post("/api/runs/{run_id}/preview/approve")
 def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
-    _set_wizard(manifest, preview_approved=body.approved, step=6 if body.approved else 5)
+    _set_wizard(
+        manifest,
+        preview_approved=body.approved,
+        draft_approved=body.approved,
+        step=6 if body.approved else 5,
+    )
     save_manifest(manifest)
     return _run_payload(manifest)
 
