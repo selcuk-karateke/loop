@@ -1,191 +1,617 @@
-import { useEffect, useRef, useState } from "react";
-import { currentRun } from "./data/run";
+import { useEffect, useMemo, useState } from "react";
+import {
+  api,
+  mediaUrl,
+  type AudioOption,
+  type Example,
+  type RunPayload,
+  type SceneOption,
+} from "./api";
+
+const STAGES = [
+  { id: 1, title: "Thema & Look" },
+  { id: 2, title: "Recherche" },
+  { id: 3, title: "Szene wählen" },
+  { id: 4, title: "Audio prüfen" },
+  { id: 5, title: "Vorschau & QC" },
+  { id: 6, title: "Full 1080p" },
+  { id: 7, title: "Ausgabe" },
+] as const;
 
 export default function App() {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [approved, setApproved] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [step, setStep] = useState(1);
+  const [examples, setExamples] = useState<Example[]>([]);
+  const [topic, setTopic] = useState("Regen & Kamin");
+  const [look, setLook] = useState(
+    "Gemütliche Holzhütte, warmes Kaminlicht, Regen am Fenster, Amber-Töne",
+  );
+  const [minutes, setMinutes] = useState(180);
+  const [run, setRun] = useState<RunPayload | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobStatus, setJobStatus] = useState<string | null>(null);
+  const [output, setOutput] = useState<{
+    title: string;
+    description: string;
+    files: { name: string; size: number; url: string }[];
+    note: string;
+  } | null>(null);
 
   useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
-    v.addEventListener("play", onPlay);
-    v.addEventListener("pause", onPause);
-    return () => {
-      v.removeEventListener("play", onPlay);
-      v.removeEventListener("pause", onPause);
-    };
+    api
+      .health()
+      .then((h) => {
+        setExamples(h.examples ?? []);
+        if (h.full_minutes_default) setMinutes(h.full_minutes_default);
+      })
+      .catch((e: Error) => setError(e.message));
   }, []);
 
-  const togglePlay = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) void v.play();
-    else v.pause();
-  };
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const job = await api.job(jobId);
+        if (cancelled) return;
+        setJobStatus(job.status);
+        if (job.status === "completed") {
+          const fresh = await api.getRun(run!.run_id);
+          setRun(fresh);
+          const out = await api.output(fresh.run_id);
+          setOutput(out);
+          setStep(7);
+          setBusy(false);
+          return;
+        }
+        if (job.status === "failed") {
+          setError(job.error ?? "Full-Render fehlgeschlagen");
+          setBusy(false);
+          return;
+        }
+        window.setTimeout(tick, 2000);
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : String(e));
+          setBusy(false);
+        }
+      }
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, run]);
 
-  const copyContinue = async () => {
+  const sceneOptions: SceneOption[] = run?.wizard?.scene_options ?? [];
+  const audioOptions: AudioOption[] = run?.wizard?.audio_options ?? [];
+
+  const canNext = useMemo(() => {
+    if (!run) return step === 1;
+    const w = run.wizard ?? {};
+    if (step === 3) return Boolean(w.scene_selected);
+    if (step === 4) return w.audio_approved === true;
+    if (step === 5) return w.preview_approved === true;
+    return true;
+  }, [run, step]);
+
+  async function wrap(fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
     try {
-      await navigator.clipboard.writeText(currentRun.continueCommand);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
-  };
+  }
+
+  const startRun = () =>
+    wrap(async () => {
+      const created = await api.createRun({
+        topic,
+        look,
+        minutes,
+        reuse_assets_from: "runs/regen-kamin-20261201-224807",
+        skip_research: false,
+      });
+      setRun(created);
+      setStep(2);
+    });
+
+  const doResearch = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.research(run.run_id);
+      setRun(updated);
+    });
+
+  const genScenes = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.generateScenes(run.run_id);
+      setRun(updated);
+    });
+
+  const pickScene = (id: string) =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.selectScene(run.run_id, id);
+      setRun(updated);
+    });
+
+  const genAudio = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.generateAudio(run.run_id);
+      setRun(updated);
+    });
+
+  const decideAudio = (approved: boolean) =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.approveAudio(run.run_id, approved);
+      setRun(updated);
+      if (!approved) setError("Audio abgelehnt — bitte neu generieren oder andere Beds wählen.");
+    });
+
+  const makePreview = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.preview(run.run_id);
+      setRun(updated);
+    });
+
+  const decidePreview = (approved: boolean) =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.approvePreview(run.run_id, approved);
+      setRun(updated);
+      if (approved) setStep(6);
+    });
+
+  const startFull = () =>
+    wrap(async () => {
+      if (!run) return;
+      setBusy(true);
+      const res = await api.full(run.run_id);
+      setRun(res.run);
+      setJobId(res.job.id);
+      setJobStatus(res.job.status);
+      // busy cleared when job completes
+      setBusy(true);
+    });
 
   return (
     <div className="min-h-screen bg-ink text-mist">
-      <header className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-5 py-5 md:px-10">
-        <p className="font-display text-2xl tracking-tight text-glow md:text-3xl">
-          {currentRun.brand}
-        </p>
-        <p className="text-xs uppercase tracking-[0.22em] text-ash">
-          Preview · nicht veröffentlicht
-        </p>
+      <header className="border-b border-mist/10 px-5 py-5 md:px-10">
+        <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
+          <div>
+            <p className="font-display text-3xl text-glow">Nachtloop</p>
+            <p className="mt-1 text-sm text-ash">
+              Schritt-für-Schritt Schlafvideo-Produktion · CLI-Backend · kein Upload
+            </p>
+          </div>
+          {run ? (
+            <p className="text-xs text-ash">
+              Run <span className="text-mist">{run.run_id}</span>
+            </p>
+          ) : null}
+        </div>
+        <ol className="mx-auto mt-6 flex max-w-6xl gap-2 overflow-x-auto pb-1">
+          {STAGES.map((s) => (
+            <li key={s.id}>
+              <button
+                type="button"
+                disabled={!run && s.id > 1}
+                onClick={() => setStep(s.id)}
+                className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition ${
+                  step === s.id
+                    ? "bg-ember text-ink"
+                    : "bg-panel text-ash hover:text-mist"
+                }`}
+              >
+                {s.id}. {s.title}
+              </button>
+            </li>
+          ))}
+        </ol>
       </header>
 
-      <section className="relative isolate min-h-[100svh] overflow-hidden">
-        <video
-          ref={videoRef}
-          className="absolute inset-0 h-full w-full object-cover"
-          src={currentRun.media.preview}
-          poster={currentRun.media.scene}
-          playsInline
-          loop
-          muted={false}
-          preload="metadata"
-        />
-        <div
-          className="ember-glow pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 70% 55% at 70% 60%, rgba(232,161,90,0.28), transparent 60%)",
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/55 to-ink/30" />
+      <main className="mx-auto max-w-6xl px-5 py-10 md:px-10">
+        {error ? (
+          <p className="mb-6 rounded-md border border-red-500/40 bg-red-950/40 px-4 py-3 text-sm text-red-100">
+            {error}
+          </p>
+        ) : null}
 
-        <div className="relative z-10 flex min-h-[100svh] flex-col justify-end px-5 pb-12 pt-28 md:px-10 md:pb-16">
-          <p className="animate-rise font-display text-5xl leading-[0.95] text-glow md:text-7xl lg:text-8xl">
-            {currentRun.brand}
-          </p>
-          <h1 className="animate-rise-delay mt-5 max-w-2xl font-display text-2xl font-medium leading-snug text-mist md:text-4xl">
-            {currentRun.title}
-          </h1>
-          <p className="animate-rise-delay mt-4 max-w-xl text-base text-ash md:text-lg">
-            {currentRun.description}
-          </p>
-          <div className="animate-reveal mt-8 flex flex-wrap items-center gap-3">
+        {step === 1 && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
+            <p className="max-w-2xl text-ash">
+              Thema und Bildsprache festlegen. Beispiele vorausfüllen die Felder —
+              danach startet der Run über die CLI-Pipeline.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {examples.map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50"
+                  onClick={() => {
+                    setTopic(ex.topic);
+                    setLook(ex.look);
+                  }}
+                >
+                  {ex.topic}
+                </button>
+              ))}
+            </div>
+            <label className="block space-y-2">
+              <span className="text-xs uppercase tracking-[0.18em] text-ash">Thema</span>
+              <input
+                className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+              />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-xs uppercase tracking-[0.18em] text-ash">Look</span>
+              <textarea
+                className="min-h-28 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                value={look}
+                onChange={(e) => setLook(e.target.value)}
+              />
+            </label>
+            <label className="block max-w-xs space-y-2">
+              <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                Ziellänge (Minuten, Full-Render)
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={600}
+                className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                value={minutes}
+                onChange={(e) => setMinutes(Number(e.target.value) || 180)}
+              />
+            </label>
             <button
               type="button"
-              onClick={togglePlay}
-              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink transition hover:bg-glow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember"
+              disabled={busy || !topic.trim()}
+              onClick={startRun}
+              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
             >
-              {playing ? "Pause" : "Vorschau abspielen"}
+              {busy ? "Startet…" : "Run starten"}
             </button>
-            <a
-              href="#freigabe"
-              className="rounded-md border border-mist/25 bg-ink/40 px-5 py-3 text-sm font-semibold text-mist backdrop-blur transition hover:border-ember/60 hover:text-glow"
-            >
-              Zur Freigabe
-            </a>
-          </div>
-        </div>
-      </section>
+          </section>
+        )}
 
-      <section className="mx-auto max-w-5xl px-5 py-16 md:px-10 md:py-24">
-        <h2 className="font-display text-3xl text-glow md:text-4xl">
-          QC · {currentRun.qc.passed ? "bestanden" : "offen"}
-        </h2>
-        <p className="mt-3 max-w-2xl text-ash">
-          Automatische Prüfung auf Stille und Streams. Freeze-Events sind bei
-          Ambient-Loops nur Hinweis, keine harte Sperre.
-        </p>
-        <dl className="mt-10 grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4">
-          <Stat label="Dauer" value={`${currentRun.previewSeconds}s`} />
-          <Stat label="Loudness" value={`${currentRun.qc.loudnessI} LUFS`} />
-          <Stat label="True Peak" value={`${currentRun.qc.truePeak} dB`} />
-          <Stat
-            label="Freeze / Silence"
-            value={`${currentRun.qc.freezeEvents} / ${currentRun.qc.silenceEvents}`}
-          />
-        </dl>
-      </section>
-
-      <section className="border-y border-mist/10 bg-panel px-5 py-16 md:px-10 md:py-20">
-        <div className="mx-auto max-w-5xl">
-          <h2 className="font-display text-3xl text-glow md:text-4xl">
-            Erzeugt mit
-          </h2>
-          <ul className="mt-8 space-y-4">
-            {currentRun.services.map((s) => (
-              <li
-                key={s.name}
-                className="flex flex-col gap-1 border-b border-mist/10 pb-4 sm:flex-row sm:items-baseline sm:justify-between"
-              >
-                <span className="font-medium text-mist">{s.name}</span>
-                <span className="text-sm text-ash">{s.detail}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      <section
-        id="freigabe"
-        className="mx-auto max-w-5xl px-5 py-16 md:px-10 md:py-24"
-      >
-        <h2 className="font-display text-3xl text-glow md:text-4xl">
-          Freigabe für Full-Render
-        </h2>
-        <p className="mt-3 max-w-2xl text-ash">
-          Nach Freigabe baut die CLI das lange {currentRun.durationMinutesTarget}
-          -Minuten-1080p aus denselben Rohdateien — ohne neue Higgsfield-Credits.
-          Upload bleibt manuell.
-        </p>
-
-        <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-center">
-          <button
-            type="button"
-            onClick={() => setApproved(true)}
-            className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink transition hover:bg-glow"
-          >
-            Vorschau freigeben
-          </button>
-          {approved ? (
-            <p className="text-sm text-glow">
-              Freigegeben · Continue-Befehl kopieren und lokal ausführen.
+        {step === 2 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
+            <p className="text-ash">
+              Optionale YouTube-Treffer. Fehlende Views werden übersprungen — kein Kauf, kein vidIQ nötig.
             </p>
-          ) : (
-            <p className="text-sm text-ash">Noch keine Freigabe.</p>
-          )}
-        </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={doResearch}
+              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
+            >
+              Recherche aktualisieren
+            </button>
+            <ul className="space-y-3">
+              {(run.research.items ?? []).length === 0 ? (
+                <li className="text-ash">
+                  Keine Titel geparst.
+                  {(run.research.notes ?? []).map((n) => (
+                    <div key={n}>{n}</div>
+                  ))}
+                </li>
+              ) : (
+                (run.research.items ?? []).map((item) => (
+                  <li
+                    key={item.title}
+                    className="border-b border-mist/10 pb-3 text-mist"
+                  >
+                    {item.title}
+                  </li>
+                ))
+              )}
+            </ul>
+            <Nav
+              busy={busy}
+              onBack={() => setStep(1)}
+              onNext={() => setStep(3)}
+              nextLabel="Weiter zu Szenen"
+            />
+          </section>
+        )}
 
-        <div className="mt-8 overflow-x-auto rounded-md border border-mist/15 bg-ink px-4 py-4">
-          <code className="text-sm text-mist">{currentRun.continueCommand}</code>
-        </div>
+        {step === 3 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
+            <p className="text-ash">
+              Bildoptionen erzeugen und eine Variante festlegen. Sample-Assets werden genutzt,
+              bis eine Higgsfield-API angebunden ist.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={genScenes}
+              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
+            >
+              Optionen generieren
+            </button>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {sceneOptions.map((opt) => {
+                const selected = run.wizard.scene_selected === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => pickScene(opt.id)}
+                    className={`overflow-hidden rounded-md border text-left transition ${
+                      selected ? "border-ember" : "border-mist/15 hover:border-mist/40"
+                    }`}
+                  >
+                    <img
+                      src={mediaUrl(opt.url)}
+                      alt={opt.label}
+                      className="aspect-video w-full object-cover"
+                    />
+                    <div className="px-3 py-3">
+                      <p className="font-medium text-mist">{opt.label}</p>
+                      {opt.sample ? (
+                        <p className="mt-1 text-xs text-ash">Sample-Daten</p>
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <Nav
+              busy={busy}
+              disabledNext={!canNext}
+              onBack={() => setStep(2)}
+              onNext={() => setStep(4)}
+              nextLabel="Weiter zu Audio"
+            />
+          </section>
+        )}
+
+        {step === 4 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
+            <p className="text-ash">
+              Umgebungsgeräusche anhören. Mit Ja bestätigen oder mit Nein neu anfordern.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={genAudio}
+              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
+            >
+              Audio laden
+            </button>
+            <ul className="space-y-5">
+              {audioOptions.map((opt) => (
+                <li key={opt.id} className="rounded-md border border-mist/10 bg-panel p-4">
+                  <p className="font-medium text-mist">
+                    {opt.label}{" "}
+                    <span className="text-xs text-ash">({opt.kind})</span>
+                  </p>
+                  {opt.url ? (
+                    <audio className="mt-3 w-full" controls src={mediaUrl(opt.url)} />
+                  ) : (
+                    <p className="mt-2 text-sm text-ash">{opt.note ?? "Keine Datei"}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decideAudio(true)}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink"
+              >
+                Ja — Audio passt
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decideAudio(false)}
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+              >
+                Nein — neu
+              </button>
+            </div>
+            <Nav
+              busy={busy}
+              disabledNext={!canNext}
+              onBack={() => setStep(3)}
+              onNext={() => setStep(5)}
+              nextLabel="Weiter zur Vorschau"
+            />
+          </section>
+        )}
+
+        {step === 5 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">5 · Vorschau & QC</h1>
+            <p className="text-ash">
+              Kurze Vorschau mit mindestens zwei Loop-Übergängen. QC prüft Streams, Stille und Lautheit.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={makePreview}
+              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+            >
+              {busy ? "Rendert…" : "Vorschau rendern"}
+            </button>
+            {run.urls.preview ? (
+              <video
+                className="aspect-video w-full rounded-md bg-black object-cover"
+                controls
+                src={mediaUrl(run.urls.preview)}
+                poster={mediaUrl(run.urls.thumbnail)}
+              />
+            ) : null}
+            {run.qc && Object.keys(run.qc).length > 0 ? (
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <Stat label="QC" value={String(run.qc.passed)} />
+                <Stat label="Dauer" value={`${Number(run.qc.duration_seconds ?? 0).toFixed(1)}s`} />
+                <Stat label="Freeze" value={String(run.qc.freeze_events ?? "—")} />
+                <Stat label="Silence" value={String(run.qc.silence_events ?? "—")} />
+              </dl>
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={busy || !run.urls.preview}
+                onClick={() => decidePreview(true)}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+              >
+                Freigeben für Full-Render
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decidePreview(false)}
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+              >
+                Ablehnen
+              </button>
+            </div>
+            <Nav busy={busy} onBack={() => setStep(4)} hideNext />
+          </section>
+        )}
+
+        {step === 6 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">6 · Langes 1080p</h1>
+            <p className="text-ash">
+              Rendert {run.duration_minutes} Minuten Full-HD aus denselben Rohdateien
+              (CLI <code className="text-mist">sleep-video continue</code>). Nichts wird hochgeladen.
+            </p>
+            <button
+              type="button"
+              disabled={busy || run.wizard.preview_approved !== true}
+              onClick={startFull}
+              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+            >
+              {busy ? `Rendert… (${jobStatus ?? "start"})` : "Full-Render starten"}
+            </button>
+            {jobStatus ? (
+              <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
+            ) : null}
+            <Nav busy={busy} onBack={() => setStep(5)} hideNext />
+          </section>
+        )}
+
+        {step === 7 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">7 · Ausgabeordner</h1>
+            <p className="text-ash">
+              MP4, Thumbnail, Titel und Beschreibung. Kein Publish.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                wrap(async () => {
+                  const out = await api.output(run.run_id);
+                  setOutput(out);
+                })
+              }
+              className="rounded-md border border-mist/20 px-4 py-2 text-sm"
+            >
+              Ausgabe aktualisieren
+            </button>
+            {output ? (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Titel</h2>
+                  <p className="mt-1 font-display text-2xl text-glow">{output.title}</p>
+                </div>
+                <div>
+                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Beschreibung</h2>
+                  <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-mist">
+                    {output.description}
+                  </pre>
+                </div>
+                <ul className="space-y-2">
+                  {output.files.map((f) => (
+                    <li key={f.name}>
+                      <a
+                        className="text-ember underline-offset-4 hover:underline"
+                        href={mediaUrl(f.url)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {f.name}
+                      </a>{" "}
+                      <span className="text-xs text-ash">
+                        ({Math.round(f.size / 1024)} KB)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-sm text-ash">{output.note}</p>
+              </div>
+            ) : (
+              <p className="text-ash">Noch keine Output-Daten geladen.</p>
+            )}
+            <Nav busy={busy} onBack={() => setStep(6)} hideNext />
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Nav({
+  onBack,
+  onNext,
+  nextLabel,
+  hideNext,
+  disabledNext,
+  busy,
+}: {
+  onBack?: () => void;
+  onNext?: () => void;
+  nextLabel?: string;
+  hideNext?: boolean;
+  disabledNext?: boolean;
+  busy?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-3 pt-4">
+      {onBack ? (
         <button
           type="button"
-          onClick={copyContinue}
-          className="mt-3 text-sm font-medium text-ember underline-offset-4 hover:underline"
+          disabled={busy}
+          onClick={onBack}
+          className="rounded-md border border-mist/20 px-4 py-2 text-sm"
         >
-          {copied ? "Kopiert" : "Befehl kopieren"}
+          Zurück
         </button>
-
-        <p className="mt-12 text-xs uppercase tracking-[0.18em] text-ash">
-          Run {currentRun.runId} · Stage {currentRun.stage}
-        </p>
-      </section>
-
-      <footer className="border-t border-mist/10 px-5 py-8 text-sm text-ash md:px-10">
-        <p>
-          {currentRun.brand} zeigt die Pipeline-Vorschau. Kein YouTube-Upload, kein
-          Editor — nur Review vor dem Full-Render.
-        </p>
-      </footer>
+      ) : null}
+      {!hideNext && onNext ? (
+        <button
+          type="button"
+          disabled={busy || disabledNext}
+          onClick={onNext}
+          className="rounded-md bg-ember px-4 py-2 text-sm font-semibold text-ink disabled:opacity-40"
+        >
+          {nextLabel ?? "Weiter"}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -194,7 +620,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-xs uppercase tracking-[0.18em] text-ash">{label}</dt>
-      <dd className="mt-2 font-display text-2xl text-mist">{value}</dd>
+      <dd className="mt-1 font-display text-xl text-mist">{value}</dd>
     </div>
   );
 }

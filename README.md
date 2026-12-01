@@ -62,15 +62,24 @@ Später optional die offizielle API mit vorhandenem Schlüssel — die Pipeline 
 
 Siehe `themes/regen-kamin.yaml` und `docs/chapters-14.md`.
 
-## Web-Vorschau (Nachtloop)
+## Nachtloop UI (Schritt-für-Schritt)
 
-Review-UI für die aktuelle Preview (kein Editor, kein Upload):
+Interaktive 7-Stufen-Oberfläche; CLI/FFmpeg bleiben das Backend. Kein YouTube-Publish.
 
 ```bash
-cd web
-npm install
-npm run dev   # http://127.0.0.1:4317
+# Terminal 1 — API (wraps sleep-video / FFmpeg)
+pip install -e .
+nachtloop-api   # http://127.0.0.1:8787
+
+# Terminal 2 — UI
+cd web && npm install && npm run dev   # http://127.0.0.1:4317
 ```
+
+Stufen: Thema/Look → Recherche → Szene → Audio Ja/Nein → Vorschau+QC → Full 1080p → Ausgabeordner.
+
+Für lokale Tests ohne neue Credits nutzt die UI vorhandene Rohdateien
+(`runs/regen-kamin-…`) als Sample, bis eine Higgsfield-API angebunden ist.
+Default Full-Länge: 180 Minuten (`SLEEP_VIDEO_FULL_MINUTES`).
 
 ## Docs
 

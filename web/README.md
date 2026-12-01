@@ -1,32 +1,21 @@
-# React + TypeScript + Vite
+# Nachtloop UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Interaktive 7-Stufen-Produktion für KI-Schlafvideos.
 
-Currently, two official plugins are available:
+1. Thema & Look  
+2. Recherche  
+3. Szene wählen  
+4. Audio Ja/Nein  
+5. Vorschau + QC  
+6. Full 1080p  
+7. Ausgabeordner  
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Die UI spricht die FastAPI unter `pipeline/api.py` an, die wiederum die bestehende CLI/FFmpeg-Pipeline nutzt. Kein Publish.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+# from repo root
+nachtloop-api
+cd web && npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Öffnen: http://127.0.0.1:4317
