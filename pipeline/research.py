@@ -10,6 +10,40 @@ from urllib.request import Request, urlopen
 
 _UNICODE_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
 
+# YouTube chrome / settings strings that appear next to title.runs in HTML
+_JUNK_TITLES = {
+    "search filters",
+    "keyboard shortcuts",
+    "subtitles and closed captions",
+    "spherical videos",
+    "transcript",
+    "report history",
+    "help",
+    "send feedback",
+    "settings",
+    "restricted mode: off",
+    "location",
+    "about",
+    "press",
+    "copyright",
+    "contact us",
+    "creators",
+    "advertise",
+    "developers",
+}
+
+
+def is_junk_title(title: str) -> bool:
+    low = title.strip().lower()
+    if low in _JUNK_TITLES:
+        return True
+    if len(low) < 12:
+        return True
+    # Real video titles are rarely pure UI phrases without digits/spaces mix
+    if low.endswith("...") and len(low) < 20:
+        return True
+    return False
+
 
 def decode_scraped_text(value: str) -> str:
     """Turn YouTube JSON fragments like '\\u0026' into readable text ('&')."""
@@ -56,21 +90,33 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
         )
         with urlopen(req, timeout=20) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
-        # Extract ytInitialData videoRenderer titles when present
+        # Prefer titles inside videoRenderer blocks; fall back to filtered title.runs
         titles: list[str] = []
-        needle = '"title":{"runs":[{"text":"'
-        start = 0
-        while len(titles) < 12:
-            i = html.find(needle, start)
-            if i < 0:
-                break
-            j = html.find('"', i + len(needle))
-            if j < 0:
-                break
-            title = decode_scraped_text(html[i + len(needle) : j])
-            if title and len(title) > 8 and title not in titles:
+        for block in re.finditer(
+            r'"videoRenderer":\{.*??"title":\{"runs":\[\{"text":"(.*?)"\}',
+            html,
+            flags=re.DOTALL,
+        ):
+            title = decode_scraped_text(block.group(1))
+            if title and not is_junk_title(title) and title not in titles:
                 titles.append(title)
-            start = j + 1
+            if len(titles) >= 12:
+                break
+
+        if not titles:
+            needle = '"title":{"runs":[{"text":"'
+            start = 0
+            while len(titles) < 12:
+                i = html.find(needle, start)
+                if i < 0:
+                    break
+                j = html.find('"', i + len(needle))
+                if j < 0:
+                    break
+                title = decode_scraped_text(html[i + len(needle) : j])
+                if title and not is_junk_title(title) and title not in titles:
+                    titles.append(title)
+                start = j + 1
 
         result["items"] = [{"title": t, "views": None, "uploaded": None} for t in titles]
         result["ok"] = True
