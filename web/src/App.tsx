@@ -501,6 +501,18 @@ export default function App() {
               30-Sekunden-Entwurf mit Loop-Übergang und gemischter Musik. Einmal prüfen,
               dann Freigabe für den Langexport.
             </p>
+            {(run.generators?.length ?? 0) > 0 ? (
+              <p className="text-xs leading-relaxed text-ash">
+                Generatoren:{" "}
+                {run.generators!
+                  .map((g) => `${g.artifact} → ${g.generator}`)
+                  .join(" · ")}
+              </p>
+            ) : (
+              <p className="text-xs text-ash">
+                Generatoren: Bild/Video → Higgsfield · Musik → music_gen · Schnitt → FFmpeg
+              </p>
+            )}
             <button
               type="button"
               disabled={busy}

@@ -322,6 +322,72 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
     _set_wizard(manifest, scene_options=scenes, audio_options=audio)
 
 
+def _artifact_generators(manifest: RunManifest, run_dir: Path) -> list[dict[str, str]]:
+    """Compact provenance for UI: which tool produced which artifact."""
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    image_model = theme.image_model or "soul_cinematic"
+    video_model = theme.video_model or "seedance_2_5"
+    notes = " ".join(manifest.notes or []).lower()
+    sample_scene = "sample" in notes or "sample/local" in notes
+
+    items: list[dict[str, str]] = []
+    if (run_dir / "raw" / "scene_still.png").exists() or any(
+        (run_dir / "raw").glob("scene_option_*.png")
+    ):
+        items.append(
+            {
+                "artifact": "Bild/Szene",
+                "generator": (
+                    f"Sample/lokal (Ziel: Higgsfield {image_model})"
+                    if sample_scene
+                    else f"Higgsfield ({image_model})"
+                ),
+            }
+        )
+    if (run_dir / "raw" / "loop.mp4").exists():
+        # Bundled preview.mp4 may stand in until Seedance runs
+        loop_note = "Higgsfield"
+        if "bundled" in notes or (ROOT / "web" / "public" / "media" / "preview.mp4").exists():
+            # Prefer explicit sample wording when scene notes say sample
+            loop_note = (
+                f"Sample/lokal oder Higgsfield ({video_model})"
+                if sample_scene
+                else f"Higgsfield ({video_model})"
+            )
+        items.append({"artifact": "Video-Loop", "generator": loop_note})
+    if list((run_dir / "raw").glob("sfx_*.mp3")):
+        items.append(
+            {
+                "artifact": "Umgebungston",
+                "generator": "Higgsfield Epidemic Sound / lokaler Seed",
+            }
+        )
+    if (run_dir / "raw" / "music_bed.wav").exists():
+        items.append(
+            {
+                "artifact": "Musik-WAV",
+                "generator": "pipeline.music_gen (FFmpeg lavfi)",
+            }
+        )
+    if (run_dir / "preview" / "draft_30s.mp4").exists() or (
+        run_dir / "preview" / "preview.mp4"
+    ).exists():
+        items.append(
+            {
+                "artifact": "Draft/Schnitt",
+                "generator": "FFmpeg (xfade, Mix, Loudnorm)",
+            }
+        )
+    if manifest.full_path and Path(manifest.full_path).exists():
+        items.append(
+            {
+                "artifact": "Langvideo",
+                "generator": "FFmpeg (Loop-Concat, Mix, 1080p)",
+            }
+        )
+    return items
+
+
 def _run_payload(manifest: RunManifest) -> dict[str, Any]:
     run_dir = Path(manifest.run_dir)
     assets = {k: str(v) for k, v in discover_assets(run_dir).items()}
@@ -347,6 +413,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "full_path": manifest.full_path,
         "qc": manifest.qc,
         "notes": manifest.notes,
+        "generators": _artifact_generators(manifest, run_dir),
         "urls": {
             "preview": _media_url(manifest.run_id, "preview/preview.mp4")
             if (run_dir / "preview" / "preview.mp4").exists()

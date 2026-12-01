@@ -69,6 +69,7 @@ export type RunPayload = {
     notes?: string[];
   };
   qc: Record<string, unknown>;
+  generators?: { artifact: string; generator: string }[];
   urls: {
     preview: string | null;
     draft: string | null;
