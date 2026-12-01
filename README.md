@@ -62,14 +62,14 @@ Später optional die offizielle API mit vorhandenem Schlüssel — die Pipeline 
 
 Siehe `themes/regen-kamin.yaml` und `docs/chapters-14.md`.
 
-## Nachtloop UI (Schritt-für-Schritt)
+## Schlafvideo UI (Schritt-für-Schritt)
 
 Interaktive 7-Stufen-Oberfläche; CLI/FFmpeg bleiben das Backend. Kein YouTube-Publish.
 
 ```bash
 # Terminal 1 — API (wraps sleep-video / FFmpeg)
 pip install -e .
-nachtloop-api   # http://127.0.0.1:8787
+schlafvideo-api   # http://127.0.0.1:8787
 
 # Terminal 2 — UI
 cd web && npm install && npm run dev   # http://127.0.0.1:4317

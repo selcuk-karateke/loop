@@ -1,5 +1,5 @@
 export const currentRun = {
-  brand: "Nachtloop",
+  brand: "Schlafvideo",
   topic: "Regen & Kamin",
   title: "Regen am Kamin — Cozy Sleep Ambience",
   description:

@@ -17,7 +17,7 @@ dependencies = [
 
 [project.scripts]
 sleep-video = "pipeline.cli:app"
-nachtloop-api = "pipeline.api:main"
+schlafvideo-api = "pipeline.api:main"
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -1,4 +1,4 @@
-"""HTTP API that drives the sleep-video CLI for the Nachtloop wizard."""
+"""HTTP API that drives the sleep-video CLI for the Schlafvideo wizard."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from .manifest import (
 from .models import RunManifest, Stage
 from .research import research_topic
 
-app = FastAPI(title="Nachtloop API", version="0.2.0")
+app = FastAPI(title="Schlafvideo API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -159,7 +159,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
         manifest,
         look=body.look,
         step=1,
-        created_via="nachtloop-ui",
+        created_via="schlafvideo-ui",
         scene_options=[],
         audio_options=[],
         scene_selected=None,
@@ -585,7 +585,7 @@ def get_file(run_id: str, file_path: str) -> FileResponse:
 def main() -> None:
     import uvicorn
 
-    port = int(os.environ.get("NACHTLOOP_API_PORT", "8787"))
+    port = int(os.environ.get("SCHLAFVIDEO_API_PORT", os.environ.get("NACHTLOOP_API_PORT", "8787")))
     uvicorn.run(
         "pipeline.api:app",
         host="127.0.0.1",

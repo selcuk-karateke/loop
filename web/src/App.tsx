@@ -189,9 +189,9 @@ export default function App() {
       <header className="border-b border-mist/10 px-5 py-5 md:px-10">
         <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
           <div>
-            <p className="font-display text-3xl text-glow">Nachtloop</p>
+            <p className="font-display text-3xl text-glow">Schlafvideo</p>
             <p className="mt-1 text-sm text-ash">
-              Schritt-für-Schritt Schlafvideo-Produktion · CLI-Backend · kein Upload
+              Produktion in sieben Schritten · CLI-Backend · kein Upload
             </p>
           </div>
           {run ? (

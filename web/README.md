@@ -1,6 +1,6 @@
-# Nachtloop UI
+# Schlafvideo UI
 
-Interaktive 7-Stufen-Produktion für KI-Schlafvideos.
+Sieben Schritte für die Ambient-Schlafvideo-Produktion.
 
 1. Thema & Look  
 2. Recherche  
@@ -10,11 +10,11 @@ Interaktive 7-Stufen-Produktion für KI-Schlafvideos.
 6. Full 1080p  
 7. Ausgabeordner  
 
-Die UI spricht die FastAPI unter `pipeline/api.py` an, die wiederum die bestehende CLI/FFmpeg-Pipeline nutzt. Kein Publish.
+Die UI nutzt `pipeline/api.py` und die CLI/FFmpeg-Pipeline. Kein Publish.
 
 ```bash
 # from repo root
-nachtloop-api
+schlafvideo-api
 cd web && npm run dev
 ```
 
