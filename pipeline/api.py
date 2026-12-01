@@ -499,11 +499,16 @@ def generate_audio(run_id: str) -> dict[str, Any]:
     run_raw = Path(manifest.run_dir) / "raw"
     # If no ambience files, copy from previous demo run
     if not list(run_raw.glob("sfx_*.mp3")):
-        demo = ROOT / "runs" / "regen-kamin-20261201-224807" / "raw"
-        for name in ("sfx_fireplace.mp3", "sfx_rain.mp3"):
-            src = demo / name
-            if src.exists():
-                shutil.copy2(src, run_raw / name)
+        # Optional local seed beds (no purchase). Skip silently if absent.
+        seed_dirs = [
+            ROOT / "web" / "public" / "media",
+            ROOT / "seeds" / "audio",
+        ]
+        for seed in seed_dirs:
+            for name in ("sfx_fireplace.mp3", "sfx_rain.mp3"):
+                src = seed / name
+                if src.exists():
+                    shutil.copy2(src, run_raw / name)
 
     # Always ensure 3-minute loopable music WAV (local, no purchase)
     if bool((theme.music or {}).get("enabled", True)):
@@ -598,10 +603,7 @@ def _ensure_loop(run_dir: Path) -> None:
     if (run_dir / "raw" / "loop.mp4").exists():
         return
     bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
-    demo = ROOT / "runs" / "regen-kamin-20261201-224807" / "raw" / "loop.mp4"
-    if demo.exists():
-        shutil.copy2(demo, run_dir / "raw" / "loop.mp4")
-    elif bundled.exists():
+    if bundled.exists():
         shutil.copy2(bundled, run_dir / "raw" / "loop.mp4")
     else:
         raise FileNotFoundError("Kein Video-Loop in raw/loop.mp4")

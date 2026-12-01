@@ -143,7 +143,6 @@ export default function App() {
         topic,
         look,
         minutes,
-        reuse_assets_from: "runs/regen-kamin-20261201-224807",
         skip_research: false,
       });
       setRun(created);
