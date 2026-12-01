@@ -81,6 +81,11 @@ export type RunPayload = {
 
 export const api = {
   health: () => request<{ ok: boolean; examples: Example[]; full_minutes_default: number }>("/api/health"),
+  listRuns: () =>
+    request<{ runs: { run_id: string; topic: string; stage: string; updated_at: string }[] }>(
+      "/api/runs",
+    ),
+  preferredRun: () => request<RunPayload>("/api/runs/latest/preferred"),
   createRun: (body: {
     topic: string;
     look: string;

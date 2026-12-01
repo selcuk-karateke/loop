@@ -398,7 +398,36 @@ def list_runs() -> dict[str, Any]:
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> dict[str, Any]:
-    return _run_payload(_load(run_id))
+    """Return run payload; refresh scene/audio options from files on disk."""
+    manifest = _load(run_id)
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    # Re-seed options so later visits still show music/draft media URLs
+    _seed_options(manifest, theme)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.get("/api/runs/latest/preferred")
+def get_preferred_latest_run() -> dict[str, Any]:
+    """Prefer a run that already has music_bed.wav and/or draft_30s.mp4."""
+    runs_dir = ROOT / "runs"
+    if not runs_dir.exists():
+        raise HTTPException(404, "Keine Runs")
+    candidates = [
+        p
+        for p in sorted(runs_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)
+        if p.is_dir() and (p / "meta" / "manifest.json").exists()
+    ]
+    if not candidates:
+        raise HTTPException(404, "Keine Runs")
+
+    def score(p: Path) -> tuple[int, float]:
+        music = 1 if (p / "raw" / "music_bed.wav").exists() else 0
+        draft = 1 if (p / "preview" / "draft_30s.mp4").exists() else 0
+        return (music + draft, p.stat().st_mtime)
+
+    best = max(candidates, key=score)
+    return get_run(best.name)
 
 
 @app.patch("/api/runs/{run_id}/brief")

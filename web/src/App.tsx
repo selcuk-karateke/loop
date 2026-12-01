@@ -45,7 +45,37 @@ export default function App() {
         if (h.full_minutes_default) setMinutes(h.full_minutes_default);
       })
       .catch((e: Error) => setError(e.message));
+    // Load latest run that already has music/draft so steps 4–5 work immediately
+    api
+      .preferredRun()
+      .then((latest) => {
+        setRun(latest);
+        const gain = (latest.wizard as { music_gain_db?: number } | undefined)
+          ?.music_gain_db;
+        if (typeof gain === "number") setMusicGainDb(gain);
+        setTopic(latest.topic || "");
+        setLook(latest.look || "");
+        if (latest.duration_minutes) setMinutes(latest.duration_minutes);
+      })
+      .catch(() => {
+        /* no prior run — fine */
+      });
   }, []);
+
+  const goToStep = (id: number) => {
+    setStep(id);
+    if (!run) {
+      void api
+        .preferredRun()
+        .then((latest) => {
+          setRun(latest);
+          const gain = (latest.wizard as { music_gain_db?: number } | undefined)
+            ?.music_gain_db;
+          if (typeof gain === "number") setMusicGainDb(gain);
+        })
+        .catch(() => setError("Kein vorhandener Run — zuerst Schritt 1 starten."));
+    }
+  };
 
   useEffect(() => {
     if (!jobId) return;
@@ -209,8 +239,7 @@ export default function App() {
             <li key={s.id}>
               <button
                 type="button"
-                disabled={!run && s.id > 1}
-                onClick={() => setStep(s.id)}
+                onClick={() => goToStep(s.id)}
                 className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition ${
                   step === s.id
                     ? "bg-ember text-ink"
@@ -295,6 +324,10 @@ export default function App() {
             </button>
           </section>
         )}
+
+        {step > 1 && !run ? (
+          <p className="text-ash">Lade vorhandenen Run… oder starte Schritt 1.</p>
+        ) : null}
 
         {step === 2 && run && (
           <section className="animate-rise space-y-6">
