@@ -62,6 +62,16 @@ Später optional die offizielle API mit vorhandenem Schlüssel — die Pipeline 
 
 Siehe `themes/regen-kamin.yaml` und `docs/chapters-14.md`.
 
+## Web-Vorschau (Nachtloop)
+
+Review-UI für die aktuelle Preview (kein Editor, kein Upload):
+
+```bash
+cd web
+npm install
+npm run dev   # http://127.0.0.1:4317
+```
+
 ## Docs
 
 - `docs/chapters-14.md` — 14 Kapitel → Stufen

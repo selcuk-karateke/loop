@@ -24,5 +24,7 @@ runs/*/out/
 *.webp
 !docs/**
 !themes/**
+!web/public/media/
+!web/public/media/**
 .pytest_cache/
 .ruff_cache/

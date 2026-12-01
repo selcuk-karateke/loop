@@ -1,0 +1,52 @@
+{
+  "run_id": "regen-kamin-20261201-225313",
+  "topic": "Regen & Kamin",
+  "theme_id": "regen-kamin",
+  "duration_minutes": 60,
+  "stage": "preview",
+  "created_at": "2026-12-01T22:53:13.213398+00:00",
+  "updated_at": "2026-12-01T22:53:19.159570+00:00",
+  "run_dir": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313",
+  "jobs": [],
+  "assets": {
+    "scene": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/raw/scene_still.png",
+    "loop": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/raw/loop.mp4",
+    "sfx_0": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/raw/sfx_fireplace.mp3",
+    "sfx_1": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/raw/sfx_rain.mp3",
+    "thumbnail": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/raw/thumbnail.png"
+  },
+  "preview_path": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/preview/preview.mp4",
+  "full_path": null,
+  "title": "Regen am Kamin — Cozy Sleep Ambience",
+  "description": "Sanfter Regen an den Fenstern, knisterndes Kaminfeuer und warmes Amberlicht. Ein ruhiger Loop für tiefen Schlaf — ohne Stimme, ohne Schnitte.\n",
+  "research": {},
+  "qc": {
+    "path": "/agent/repos/tmp-6597c561a1cf514d/runs/regen-kamin-20261201-225313/preview/preview.mp4",
+    "duration_seconds": 13.925,
+    "has_video": true,
+    "has_audio": true,
+    "freeze_events": 0,
+    "silence_events": 0,
+    "loudness": {
+      "input_i": "-16.28",
+      "input_tp": "-1.46",
+      "input_lra": "1.40",
+      "input_thresh": "-26.36",
+      "output_i": "-16.19",
+      "output_tp": "-1.66",
+      "output_lra": "1.00",
+      "output_thresh": "-26.31",
+      "normalization_type": "dynamic",
+      "target_offset": "0.19"
+    },
+    "passed": true,
+    "notes": [
+      "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+      "silence_events > 2 usually means the ambient bed failed to mux"
+    ]
+  },
+  "notes": [
+    "research skipped",
+    "reused assets from runs/regen-kamin-20261201-224807"
+  ]
+}
