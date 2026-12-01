@@ -1,11 +1,30 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
 from urllib.request import Request, urlopen
+
+_UNICODE_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
+
+
+def decode_scraped_text(value: str) -> str:
+    """Turn YouTube JSON fragments like '\\u0026' into readable text ('&')."""
+    if not value:
+        return value
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        def repl(match: re.Match[str]) -> str:
+            try:
+                return chr(int(match.group(0)[2:], 16))
+            except ValueError:
+                return match.group(0)
+
+        return _UNICODE_ESCAPE_RE.sub(repl, value).replace(r"\/", "/")
 
 
 def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
@@ -31,7 +50,7 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
             url,
             headers={
                 "User-Agent": (
-                    "Mozilla/5.0 (compatible; sleep-video-pipeline/0.1; +local)"
+                    "Mozilla/5.0 (compatible; loop-pipeline/0.1; +local)"
                 )
             },
         )
@@ -48,32 +67,10 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
             j = html.find('"', i + len(needle))
             if j < 0:
                 break
-            title = html[i + len(needle) : j]
-            low = title.lower()
-            if title and title not in titles and (
-                "sleep" in low
-                or "rain" in low
-                or "fire" in low
-                or "kamin" in low
-                or "regen" in low
-                or "ambient" in low
-            ):
+            title = decode_scraped_text(html[i + len(needle) : j])
+            if title and len(title) > 8 and title not in titles:
                 titles.append(title)
             start = j + 1
-        # Fallback: any titles found
-        if not titles:
-            start = 0
-            while len(titles) < 8:
-                i = html.find(needle, start)
-                if i < 0:
-                    break
-                j = html.find('"', i + len(needle))
-                if j < 0:
-                    break
-                title = html[i + len(needle) : j]
-                if title and len(title) > 8 and title not in titles:
-                    titles.append(title)
-                start = j + 1
 
         result["items"] = [{"title": t, "views": None, "uploaded": None} for t in titles]
         result["ok"] = True
@@ -90,3 +87,4 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     return result
+
