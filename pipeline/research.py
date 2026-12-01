@@ -90,18 +90,26 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
         )
         with urlopen(req, timeout=20) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
-        # Prefer titles inside videoRenderer blocks; fall back to filtered title.runs
+        # Prefer titles near videoRenderer markers; avoid catastrophic regex on huge HTML
         titles: list[str] = []
-        for block in re.finditer(
-            r'"videoRenderer":\{.*??"title":\{"runs":\[\{"text":"(.*?)"\}',
-            html,
-            flags=re.DOTALL,
-        ):
-            title = decode_scraped_text(block.group(1))
-            if title and not is_junk_title(title) and title not in titles:
-                titles.append(title)
-            if len(titles) >= 12:
+        marker = '"videoRenderer"'
+        title_needle = '"title":{"runs":[{"text":"'
+        pos = 0
+        while len(titles) < 12:
+            vr = html.find(marker, pos)
+            if vr < 0:
                 break
+            # Search only in a bounded window after the renderer marker
+            window = html[vr : vr + 8000]
+            ti = window.find(title_needle)
+            if ti >= 0:
+                start_t = ti + len(title_needle)
+                end_t = window.find('"', start_t)
+                if end_t > start_t:
+                    title = decode_scraped_text(window[start_t:end_t])
+                    if title and not is_junk_title(title) and title not in titles:
+                        titles.append(title)
+            pos = vr + len(marker)
 
         if not titles:
             needle = '"title":{"runs":[{"text":"'
