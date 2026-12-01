@@ -15,14 +15,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from .access import access_status
 from .assemble import (
     build_draft_30s,
+    build_final_loop,
     build_full,
     build_preview,
     discover_assets,
     ensure_music_bed,
     write_generation_plan,
 )
+from . import ffmpeg_ops
 from .ffmpeg_ops import require_ffmpeg
 from .manifest import (
     ROOT,
@@ -30,6 +33,7 @@ from .manifest import (
     load_theme,
     new_run_dir,
     save_manifest,
+    write_package_copy,
 )
 from .models import RunManifest, Stage
 from .research import research_topic
@@ -132,24 +136,63 @@ def _set_wizard(manifest: RunManifest, **kwargs: Any) -> None:
     manifest.research = research
 
 
+def _invalidate_downstream(
+    manifest: RunManifest,
+    *,
+    from_scene: bool = False,
+    from_audio: bool = False,
+) -> None:
+    """Clear dependent approvals when earlier inputs change (App + CLI share manifest)."""
+    clears: dict[str, Any] = {}
+    if from_scene:
+        clears.update(
+            {
+                "audio_approved": None,
+                "preview_approved": None,
+                "draft_approved": None,
+                "loop_final_approved": None,
+            }
+        )
+    if from_audio:
+        clears.update(
+            {
+                "preview_approved": None,
+                "draft_approved": None,
+                "loop_final_approved": None,
+            }
+        )
+    if clears:
+        _set_wizard(manifest, **clears)
+
+
 def _media_url(run_id: str, rel: str) -> str:
     return f"/api/runs/{run_id}/files/{rel}"
 
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    access = access_status()
     try:
         require_ffmpeg()
         ffmpeg_ok = True
+        ffmpeg_error = None
     except Exception as exc:  # noqa: BLE001
         ffmpeg_ok = False
-        return {"ok": False, "ffmpeg": False, "error": str(exc)}
+        ffmpeg_error = str(exc)
     return {
-        "ok": True,
+        "ok": ffmpeg_ok,
         "ffmpeg": ffmpeg_ok,
+        "error": ffmpeg_error,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
         "examples": LOOK_EXAMPLES,
+        "access": access,
     }
+
+
+@app.get("/api/access")
+def get_access() -> dict[str, Any]:
+    """Which keys/tools are set — never returns secret values."""
+    return access_status()
 
 
 @app.get("/api/examples")
@@ -194,6 +237,12 @@ def create_run(body: StartBody) -> dict[str, Any]:
         scene_selected=None,
         audio_approved=None,
         preview_approved=None,
+        draft_approved=None,
+        loop_final_approved=None,
+        finalize_mode="local_ffmpeg_1080p",
+        audio_source=None,
+        is_sample_run=True,
+        allow_sample_export=False,
         full_job_id=None,
     )
     write_generation_plan(run_dir, theme, body.minutes)
@@ -259,14 +308,50 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
                     "file": f"raw/scene_option_{i}.png",
                     "url": _media_url(manifest.run_id, f"raw/scene_option_{i}.png"),
                     "sample": True,
+                    "is_sample": True,
                 }
             )
+
+    # Three thumbnail variants from scene still (sample until Higgsfield variants exist)
+    thumbs: list[dict[str, Any]] = []
+    if scene_file.exists():
+        for i, label in enumerate(["A · warm", "B · kontrast", "C · nah"], start=1):
+            dest = raw / f"thumb_variant_{i}.png"
+            if not dest.exists():
+                shutil.copy2(scene_file, dest)
+            thumbs.append(
+                {
+                    "id": f"thumb-{i}",
+                    "label": label,
+                    "file": f"raw/thumb_variant_{i}.png",
+                    "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
+                    "is_sample": True,
+                }
+            )
+    _set_wizard(manifest, thumbnail_options=thumbs)
 
     audio = []
     sfx_map = [
         ("fireplace", "Kamin knistern", -2.0),
         ("rain", "Regen am Fenster", -6.0),
     ]
+    audio_source = "separate"
+    clip_sfx = raw / "sfx_clip.wav"
+    if clip_sfx.exists():
+        audio_source = "clip"
+        audio.append(
+            {
+                "id": "sfx-clip",
+                "role": "clip",
+                "label": "Umgebungston aus Video-Clip",
+                "kind": "ambience",
+                "gain_db": -3.0,
+                "file": "raw/sfx_clip.wav",
+                "url": _media_url(manifest.run_id, "raw/sfx_clip.wav"),
+                "sample": False,
+                "is_sample": False,
+            }
+        )
     for role, label, gain in sfx_map:
         matches = list(raw.glob(f"sfx_{role}.*"))
         if not matches:
@@ -282,6 +367,7 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
                 "file": f"raw/{p.name}",
                 "url": _media_url(manifest.run_id, f"raw/{p.name}"),
                 "sample": True,
+                "is_sample": True,
             }
         )
 
@@ -319,7 +405,16 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
             }
         )
 
-    _set_wizard(manifest, scene_options=scenes, audio_options=audio)
+    any_sample = any(o.get("is_sample") for o in scenes + audio) or any(
+        o.get("is_sample") for o in thumbs
+    )
+    _set_wizard(
+        manifest,
+        scene_options=scenes,
+        audio_options=audio,
+        audio_source=audio_source,
+        is_sample_run=any_sample,
+    )
 
 
 def _artifact_generators(manifest: RunManifest, run_dir: Path) -> list[dict[str, str]]:
@@ -421,8 +516,22 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
             "draft": _media_url(manifest.run_id, "preview/draft_30s.mp4")
             if (run_dir / "preview" / "draft_30s.mp4").exists()
             else None,
+            "draft_seam": _media_url(manifest.run_id, "preview/draft_seam_check.mp4")
+            if (run_dir / "preview" / "draft_seam_check.mp4").exists()
+            else None,
             "music": _media_url(manifest.run_id, "raw/music_bed.wav")
             if (run_dir / "raw" / "music_bed.wav").exists()
+            else None,
+            "music_seam": _media_url(manifest.run_id, "preview/music_seam_check.wav")
+            if (run_dir / "preview" / "music_seam_check.wav").exists()
+            else None,
+            "final_loop": _media_url(manifest.run_id, "preview/final_loop_1080p.mp4")
+            if (run_dir / "preview" / "final_loop_1080p.mp4").exists()
+            else None,
+            "final_loop_seam": _media_url(
+                manifest.run_id, "preview/final_loop_seam_check.mp4"
+            )
+            if (run_dir / "preview" / "final_loop_seam_check.mp4").exists()
             else None,
             "thumbnail": _media_url(manifest.run_id, "out/thumbnail.png")
             if (run_dir / "out" / "thumbnail.png").exists()
@@ -439,6 +548,18 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
                 if manifest.full_path and Path(manifest.full_path).exists()
                 else None
             ),
+        },
+        "status": {
+            "stage": manifest.stage.value,
+            "scene_selected": wizard.get("scene_selected"),
+            "audio_approved": wizard.get("audio_approved"),
+            "preview_approved": wizard.get("preview_approved"),
+            "draft_approved": wizard.get("draft_approved"),
+            "loop_final_approved": wizard.get("loop_final_approved"),
+            "audio_source": wizard.get("audio_source"),
+            "finalize_mode": wizard.get("finalize_mode", "local_ffmpeg_1080p"),
+            "is_sample_run": bool(wizard.get("is_sample_run")),
+            "allow_sample_export": bool(wizard.get("allow_sample_export")),
         },
     }
 
@@ -554,19 +675,45 @@ def select_scene(run_id: str, body: SelectBody) -> dict[str, Any]:
         raise HTTPException(400, "Scene file missing")
     shutil.copy2(src, run_dir / "raw" / "scene_still.png")
     shutil.copy2(src, run_dir / "raw" / "thumbnail.png")
+    # Refresh thumbnail variants from chosen scene
+    for i in range(1, 4):
+        dest = run_dir / "raw" / f"thumb_variant_{i}.png"
+        shutil.copy2(src, dest)
+    _invalidate_downstream(manifest, from_scene=True)
     _set_wizard(manifest, scene_selected=body.option_id, step=3)
     save_manifest(manifest)
     return _run_payload(manifest)
+
+
+def _extract_clip_audio_if_present(run_dir: Path) -> bool:
+    """
+    If the Seedance/video draft already carries ambience, extract it before
+    audio approval so step 4 can preview the real soundtrack.
+    """
+    loop = run_dir / "raw" / "loop.mp4"
+    if not loop.exists():
+        return False
+    if not ffmpeg_ops.has_audio_stream(loop):
+        return False
+    out = run_dir / "raw" / "sfx_clip.wav"
+    ffmpeg_ops.extract_audio(loop, out)
+    return True
 
 
 @app.post("/api/runs/{run_id}/audio/generate")
 def generate_audio(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    run_raw = Path(manifest.run_dir) / "raw"
-    # If no ambience files, copy from previous demo run
-    if not list(run_raw.glob("sfx_*.mp3")):
-        # Optional local seed beds (no purchase). Skip silently if absent.
+    run_dir = Path(manifest.run_dir)
+    run_raw = run_dir / "raw"
+    _ensure_loop(run_dir)
+
+    # Clip path: Seedance draft sound exists on the video → extract before approval
+    clip_extracted = _extract_clip_audio_if_present(run_dir)
+    has_separate = bool(list(run_raw.glob("sfx_fireplace.*")) + list(run_raw.glob("sfx_rain.*")))
+
+    if not clip_extracted and not has_separate:
+        # Separate ambience path: optional local seed beds (sample until Epidemic)
         seed_dirs = [
             ROOT / "web" / "public" / "media",
             ROOT / "seeds" / "audio",
@@ -576,21 +723,29 @@ def generate_audio(run_id: str) -> dict[str, Any]:
                 src = seed / name
                 if src.exists():
                     shutil.copy2(src, run_raw / name)
+                    has_separate = True
 
     # Always ensure 3-minute loopable music WAV (local, no purchase)
     if bool((theme.music or {}).get("enabled", True)):
-        ensure_music_bed(Path(manifest.run_dir), theme, topic=manifest.topic)
+        ensure_music_bed(run_dir, theme, topic=manifest.topic)
 
     _seed_options(manifest, theme)
     music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    audio_source = "clip" if clip_extracted else "separate"
+    note = (
+        "audio: clip soundtrack extracted from video draft + 3min music_bed.wav"
+        if clip_extracted
+        else "audio: separate ambience + 3min music_bed.wav (procedural loopable pad)"
+    )
+    _invalidate_downstream(manifest, from_audio=True)
     _set_wizard(
         manifest,
         step=4,
         music_gain_db=_wizard(manifest).get("music_gain_db", music_gain),
+        audio_source=audio_source,
+        audio_approved=None,
     )
-    manifest.notes.append(
-        "audio: ambience + 3min music_bed.wav (procedural loopable pad)"
-    )
+    manifest.notes.append(note)
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -598,6 +753,7 @@ def generate_audio(run_id: str) -> dict[str, Any]:
 @app.post("/api/runs/{run_id}/audio/gain")
 def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
     manifest = _load(run_id)
+    prev = _wizard(manifest).get("music_gain_db")
     _set_wizard(manifest, music_gain_db=body.music_gain_db)
     # Reflect gain on music option label data
     wizard = _wizard(manifest)
@@ -606,6 +762,10 @@ def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
         if opt.get("kind") == "music":
             opt["gain_db"] = body.music_gain_db
     _set_wizard(manifest, audio_options=opts)
+    if prev is not None and float(prev) != float(body.music_gain_db):
+        # Mix changed → draft / final-loop approvals no longer valid
+        _invalidate_downstream(manifest, from_audio=True)
+        _set_wizard(manifest, audio_approved=None)
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -619,7 +779,8 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     if gain is not None:
         _set_wizard(manifest, music_gain_db=float(gain))
     if not body.approved:
-        _set_wizard(manifest, audio_approved=False)
+        # Nein → Schritt bleibt offen
+        _set_wizard(manifest, audio_approved=False, step=4)
         save_manifest(manifest)
         return _run_payload(manifest)
 
@@ -715,12 +876,107 @@ def make_preview(run_id: str) -> dict[str, Any]:
 @app.post("/api/runs/{run_id}/preview/approve")
 def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
+    if not body.approved:
+        _set_wizard(
+            manifest,
+            preview_approved=False,
+            draft_approved=False,
+            step=5,
+        )
+        save_manifest(manifest)
+        return _run_payload(manifest)
     _set_wizard(
         manifest,
-        preview_approved=body.approved,
-        draft_approved=body.approved,
-        step=6 if body.approved else 5,
+        preview_approved=True,
+        draft_approved=True,
+        loop_final_approved=None,
+        step=6,
     )
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/final-loop")
+def make_final_loop(run_id: str) -> dict[str, Any]:
+    """1080p final-loop check (same approved mix) before long render."""
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
+    if wizard.get("preview_approved") is not True:
+        raise HTTPException(400, "30s-Draft zuerst freigeben")
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    # Prefer Higgsfield same-draft finalize when noted; else local 1080p encode
+    mode = wizard.get("finalize_mode") or "local_ffmpeg_1080p"
+    if mode not in ("higgsfield_same_draft", "local_ffmpeg_1080p"):
+        mode = "local_ffmpeg_1080p"
+    try:
+        _ensure_loop(Path(manifest.run_dir))
+        result = build_final_loop(
+            manifest,
+            theme,
+            music_gain_db=float(wizard["music_gain_db"])
+            if wizard.get("music_gain_db") is not None
+            else None,
+            finalize_mode=mode,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(500, str(exc)) from exc
+    manifest = load_manifest(Path(manifest.run_dir))
+    _set_wizard(
+        manifest,
+        step=6,
+        finalize_mode=mode,
+        final_loop_result=result,
+        loop_final_approved=None,
+    )
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/final-loop/approve")
+def approve_final_loop(run_id: str, body: ApproveBody) -> dict[str, Any]:
+    manifest = _load(run_id)
+    if not body.approved:
+        _set_wizard(manifest, loop_final_approved=False, step=6)
+        save_manifest(manifest)
+        return _run_payload(manifest)
+    if not (Path(manifest.run_dir) / "preview" / "final_loop_1080p.mp4").exists():
+        raise HTTPException(400, "Zuerst Final-Loop rendern")
+    _set_wizard(manifest, loop_final_approved=True, step=6)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/thumbnails/select")
+def select_thumbnail(run_id: str, body: SelectBody) -> dict[str, Any]:
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
+    options = wizard.get("thumbnail_options") or []
+    match = next((o for o in options if o.get("id") == body.option_id), None)
+    if not match:
+        raise HTTPException(400, "Unknown thumbnail option")
+    run_dir = Path(manifest.run_dir)
+    src = run_dir / match["file"]
+    if not src.exists():
+        raise HTTPException(400, "Thumbnail file missing")
+    shutil.copy2(src, run_dir / "raw" / "thumbnail.png")
+    out_thumb = run_dir / "out" / "thumbnail.png"
+    out_thumb.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, out_thumb)
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    # Title/description from chosen topic (theme template)
+    manifest.title = theme.title_de
+    manifest.description = theme.description_de
+    write_package_copy(manifest, theme)
+    _set_wizard(manifest, thumbnail_selected=body.option_id, step=7)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/export/allow-sample")
+def allow_sample_export(run_id: str, body: ApproveBody) -> dict[str, Any]:
+    """Explicit opt-in to export when the run still uses sample/demo assets."""
+    manifest = _load(run_id)
+    _set_wizard(manifest, allow_sample_export=bool(body.approved))
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -735,6 +991,11 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
         JOBS[job_id]["status"] = "completed"
         JOBS[job_id]["result"] = result
         manifest = load_manifest(ROOT / "runs" / run_id)
+        # Ensure package copy (title/description from topic) after full
+        theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+        manifest.title = manifest.title or theme.title_de
+        manifest.description = manifest.description or theme.description_de
+        write_package_copy(manifest, theme)
         _set_wizard(manifest, step=7, full_job_id=job_id)
         save_manifest(manifest)
     except Exception as exc:  # noqa: BLE001
@@ -749,6 +1010,11 @@ def make_full(run_id: str) -> dict[str, Any]:
     wizard = _wizard(manifest)
     if wizard.get("preview_approved") is not True:
         raise HTTPException(400, "Vorschau zuerst freigeben")
+    if wizard.get("loop_final_approved") is not True:
+        raise HTTPException(
+            400,
+            "Final-Loop (1080p) zuerst prüfen und freigeben — erst dann Langvideo",
+        )
     minutes = manifest.duration_minutes or FULL_MINUTES_DEFAULT
     job_id = str(uuid.uuid4())
     JOBS[job_id] = {
@@ -777,9 +1043,34 @@ def get_job(job_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/runs/{run_id}/output")
-def get_output(run_id: str) -> dict[str, Any]:
+def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
     manifest = _load(run_id)
+    wizard = _wizard(manifest)
+    is_sample = bool(wizard.get("is_sample_run"))
+    allowed = bool(wizard.get("allow_sample_export")) or allow_sample
+    if is_sample and not allowed:
+        raise HTTPException(
+            403,
+            "Beispieldaten-Run: Export nur nach bewusster Freigabe "
+            "(POST /export/allow-sample oder allow_sample=1).",
+        )
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    # Ensure title/description from topic exist even before full render
+    if not manifest.title:
+        manifest.title = theme.title_de
+    if not manifest.description:
+        manifest.description = theme.description_de
+    write_package_copy(manifest, theme)
+    # Default thumbnail from scene if none selected yet
     out = Path(manifest.run_dir) / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    thumb_out = out / "thumbnail.png"
+    if not thumb_out.exists():
+        scene = Path(manifest.run_dir) / "raw" / "scene_still.png"
+        raw_thumb = Path(manifest.run_dir) / "raw" / "thumbnail.png"
+        src = raw_thumb if raw_thumb.exists() else scene
+        if src.exists():
+            shutil.copy2(src, thumb_out)
     files = []
     if out.exists():
         for p in sorted(out.iterdir()):
@@ -789,6 +1080,7 @@ def get_output(run_id: str) -> dict[str, Any]:
                         "name": p.name,
                         "size": p.stat().st_size,
                         "url": _media_url(run_id, f"out/{p.name}"),
+                        "is_sample": is_sample,
                     }
                 )
     title = ""
@@ -799,13 +1091,22 @@ def get_output(run_id: str) -> dict[str, Any]:
         description = (out / "description.txt").read_text(encoding="utf-8")
     _set_wizard(manifest, step=7)
     save_manifest(manifest)
+    note = "Nichts wird veröffentlicht. Dateien nur lokal im Ausgabeordner."
+    if is_sample:
+        note = (
+            "BEISPIELDATEN — bewusst als Testlauf exportiert. "
+            + note
+        )
     return {
         "run_id": run_id,
         "title": title,
         "description": description,
         "files": files,
         "published": False,
-        "note": "Nichts wird veröffentlicht. Dateien nur lokal im Ausgabeordner.",
+        "is_sample": is_sample,
+        "thumbnail_options": wizard.get("thumbnail_options") or [],
+        "thumbnail_selected": wizard.get("thumbnail_selected"),
+        "note": note,
     }
 
 

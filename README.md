@@ -2,23 +2,29 @@
 
 ## Funktionsliste
 
-- App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787)
+- App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
+- Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, Epidemic, YouTube Data API, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur)
-- Schritt 2: Recherche anzeigen (YouTube-Titel, optional; ohne API-Key; Pipeline läuft auch ohne Recherche)
-- Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme)
-- Schritt 4: Audio laden — Umgebungsgeräusche + 3-Minuten-Musik-WAV; anhören; Lautstärke der Musik einstellen; Ja/Nein-Abnahme
-- Schritt 5: 30-Sekunden-Draft mit Loop-Übergang und gemischter Musik; abspielen; QC; Ja/Nein-Freigabe vor Langexport
-- Schritt 5 zeigt eine Generatoren-Zeile pro Artefakt (wer was erzeugt hat)
-- Schritt 6: Full-Render 1080p aus denselben Rohdateien (Zielänge konfigurierbar, Default 180 Min)
-- Schritt 7: Ausgabeordner mit MP4, Thumbnail, Titel, Beschreibung
+- Schritt 2: Recherche anzeigen — **Quelle: YouTube-Suchseite (HTML-Scrape, ohne Data-API-Key)**; optionale Titel; Views entfallen; Produktion läuft auch ohne Recherche
+- Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben
+- Schritt 4: Audio laden
+  - **Clip-Pfad:** Hat der Video-Draft (Seedance) eine Tonspur, wird sie vor der Audio-Abnahme extrahiert (`raw/sfx_clip.wav`) und als Umgebungston genutzt
+  - **Separate Beds:** sonst Epidemic/Sample-SFX wie bisher
+  - dazu 3-Minuten-Musik-WAV; Lautstärke; Ja/Nein — **Nein lässt den Schritt offen**
+  - Mix-/Audio-Änderung löscht abhängige Draft-/Final-Freigaben
+- Schritt 5: 30-Sekunden-Draft mit genehmigter Mischung; **Prüfvorschau spielt ≥2×** (`draft_seam_check.mp4`); **Musik-Übergang separat** (`music_seam_check.wav`); Generatoren-Zeile; Ja/Nein
+- Schritt 6: **Final-Loop 1080p zuerst** aus demselben freigegebenen Draft + genehmigter Mischung
+  - Modus `higgsfield_same_draft` (Originalrezept: Higgsfield finalisiert denselben Draft) oder Default `local_ffmpeg_1080p` (lokale 1080p-Kodierung)
+  - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
+- Schritt 7: Ausgabe — Thumbnail aus dem Szenenbild (drei Varianten, eine exportieren); Titel/Beschreibung aus dem gewählten Thema; kein Upload
+- Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
 - Higgsfield: Bild/Szene und Video-Loop (sowie Epidemic-SFX, sofern angebunden)
 - `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal, kein Kauf)
-- FFmpeg: Audio-Mix, Draft-/Loop-Zusammenschnitt, Loudnorm, QC, Langvideo-Export
-- CLI bleibt Backend (`sleep-video start` / `preview` / `continue`); kompatibel zur App
+- FFmpeg: Audio-Mix, Draft-/Loop-Zusammenschnitt, Seam-Checks, Loudnorm, QC, 1080p-Export
+- CLI bleibt Backend (`sleep-video start` / `preview` / `continue --yes`); kompatibel zur App
 - Runs liegen als Dateiordner auf der Platte unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
 - Keine Datenbank
 - Nichts wird auf YouTube veröffentlicht (nur lokales Paket zur manuellen Prüfung)
-- Pro Schritt Beispiel-Optionen bzw. Sample-Daten, wo Generatoren fehlen; Nutzer muss Optionen/Audio/Draft abnehmen
 - Themes/Vorlagen unter `themes/` (z. B. `regen-kamin.yaml`)
 - Kein eigener Editor/Generator-UI jenseits der Schritt-App
 
@@ -45,10 +51,11 @@ sleep-video continue --yes
 
 ```
 runs/<topic>-<timestamp>/
-  raw/       # Szene, Loop, sfx_*.mp3, music_bed.wav
-  preview/   # draft_30s.mp4, Beds
+  raw/       # Szene, Loop, sfx_*.mp3|wav, music_bed.wav, thumb_variant_*.png
+  preview/   # draft_30s.mp4, draft_seam_check.mp4, music_seam_check.wav,
+             # final_loop_1080p.mp4, final_loop_seam_check.mp4
   full/      # full_*min_1080p.mp4
-  meta/      # manifest, plan, qc, research
+  meta/      # manifest (Status/Freigaben), plan, qc, research
   out/       # MP4, thumbnail, title.txt, description.txt
 ```
 

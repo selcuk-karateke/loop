@@ -25,12 +25,32 @@ export type Example = {
   category?: string;
 };
 
+export type AccessItem = {
+  id: string;
+  name: string;
+  kind: string;
+  required: boolean;
+  required_label: string;
+  set: boolean;
+  detail: string;
+  env_vars: string[];
+};
+
+export type AccessStatus = {
+  items: AccessItem[];
+  missing: AccessItem[];
+  missing_required: AccessItem[];
+  all_required_set: boolean;
+  all_set: boolean;
+};
+
 export type SceneOption = {
   id: string;
   label: string;
   prompt: string;
   url: string;
   sample?: boolean;
+  is_sample?: boolean;
 };
 
 export type AudioOption = {
@@ -41,6 +61,15 @@ export type AudioOption = {
   url: string | null;
   note?: string;
   sample?: boolean;
+  is_sample?: boolean;
+};
+
+export type ThumbOption = {
+  id: string;
+  label: string;
+  url: string;
+  file?: string;
+  is_sample?: boolean;
 };
 
 export type RunPayload = {
@@ -57,23 +86,51 @@ export type RunPayload = {
     look?: string;
     scene_options?: SceneOption[];
     audio_options?: AudioOption[];
+    thumbnail_options?: ThumbOption[];
+    scene_selected?: string | null;
+    thumbnail_selected?: string | null;
+    audio_approved?: boolean | null;
+    preview_approved?: boolean | null;
+    draft_approved?: boolean | null;
+    loop_final_approved?: boolean | null;
+    audio_source?: "clip" | "separate" | string | null;
+    finalize_mode?: string | null;
+    is_sample_run?: boolean;
+    allow_sample_export?: boolean;
+    music_gain_db?: number;
+    full_job_id?: string | null;
+  };
+  status?: {
+    stage?: string;
     scene_selected?: string | null;
     audio_approved?: boolean | null;
     preview_approved?: boolean | null;
-    full_job_id?: string | null;
+    draft_approved?: boolean | null;
+    loop_final_approved?: boolean | null;
+    audio_source?: string | null;
+    finalize_mode?: string | null;
+    is_sample_run?: boolean;
+    allow_sample_export?: boolean;
   };
   research: {
     ok?: boolean;
     query?: string;
-    items?: { title: string; views: number | null }[];
+    items?: { title: string; views: number | null; is_sample?: boolean }[];
     notes?: string[];
+    source?: string;
+    source_label?: string;
+    is_sample?: boolean;
   };
   qc: Record<string, unknown>;
   generators?: { artifact: string; generator: string }[];
   urls: {
     preview: string | null;
     draft: string | null;
+    draft_seam: string | null;
     music: string | null;
+    music_seam: string | null;
+    final_loop: string | null;
+    final_loop_seam: string | null;
     thumbnail: string | null;
     full: string | null;
   };
@@ -81,7 +138,14 @@ export type RunPayload = {
 };
 
 export const api = {
-  health: () => request<{ ok: boolean; examples: Example[]; full_minutes_default: number }>("/api/health"),
+  health: () =>
+    request<{
+      ok: boolean;
+      examples: Example[];
+      full_minutes_default: number;
+      access?: AccessStatus;
+    }>("/api/health"),
+  access: () => request<AccessStatus>("/api/access"),
   listRuns: () =>
     request<{ runs: { run_id: string; topic: string; stage: string; updated_at: string }[] }>(
       "/api/runs",
@@ -129,6 +193,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ approved }),
     }),
+  finalLoop: (runId: string) =>
+    request<RunPayload>(`/api/runs/${runId}/final-loop`, { method: "POST" }),
+  approveFinalLoop: (runId: string, approved: boolean) =>
+    request<RunPayload>(`/api/runs/${runId}/final-loop/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved }),
+    }),
+  selectThumbnail: (runId: string, option_id: string) =>
+    request<RunPayload>(`/api/runs/${runId}/thumbnails/select`, {
+      method: "POST",
+      body: JSON.stringify({ option_id }),
+    }),
+  allowSampleExport: (runId: string, approved: boolean) =>
+    request<RunPayload>(`/api/runs/${runId}/export/allow-sample`, {
+      method: "POST",
+      body: JSON.stringify({ approved }),
+    }),
   full: (runId: string) =>
     request<{ job: { id: string; status: string; minutes: number }; run: RunPayload }>(
       `/api/runs/${runId}/full`,
@@ -138,14 +219,19 @@ export const api = {
     request<{ id: string; status: string; error?: string; result?: unknown }>(
       `/api/jobs/${jobId}`,
     ),
-  output: (runId: string) =>
+  output: (runId: string, allowSample = false) =>
     request<{
       title: string;
       description: string;
-      files: { name: string; size: number; url: string }[];
+      files: { name: string; size: number; url: string; is_sample?: boolean }[];
       published: boolean;
       note: string;
-    }>(`/api/runs/${runId}/output`),
+      is_sample?: boolean;
+      thumbnail_options?: ThumbOption[];
+      thumbnail_selected?: string | null;
+    }>(
+      `/api/runs/${runId}/output${allowSample ? "?allow_sample=true" : ""}`,
+    ),
 };
 
 export function mediaUrl(path: string | null | undefined): string | undefined {

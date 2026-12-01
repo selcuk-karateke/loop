@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   api,
   mediaUrl,
+  type AccessStatus,
   type AudioOption,
   type Example,
   type RunPayload,
   type SceneOption,
+  type ThumbOption,
 } from "./api";
 
 const STAGES = [
@@ -14,7 +16,7 @@ const STAGES = [
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
   { id: 5, title: "30s-Draft" },
-  { id: 6, title: "Full 1080p" },
+  { id: 6, title: "Final + Full" },
   { id: 7, title: "Ausgabe" },
 ] as const;
 
@@ -32,10 +34,14 @@ export default function App() {
   const [output, setOutput] = useState<{
     title: string;
     description: string;
-    files: { name: string; size: number; url: string }[];
+    files: { name: string; size: number; url: string; is_sample?: boolean }[];
     note: string;
+    is_sample?: boolean;
+    thumbnail_options?: ThumbOption[];
+    thumbnail_selected?: string | null;
   } | null>(null);
   const [musicGainDb, setMusicGainDb] = useState(-18);
+  const [access, setAccess] = useState<AccessStatus | null>(null);
 
   useEffect(() => {
     api
@@ -43,8 +49,12 @@ export default function App() {
       .then((h) => {
         setExamples(h.examples ?? []);
         if (h.full_minutes_default) setMinutes(h.full_minutes_default);
+        if (h.access) setAccess(h.access);
       })
       .catch((e: Error) => setError(e.message));
+    api.access().then(setAccess).catch(() => {
+      /* health may already carry access */
+    });
     // Load latest run that already has music/draft so steps 4–5 work immediately
     api
       .preferredRun()
@@ -115,6 +125,8 @@ export default function App() {
 
   const sceneOptions: SceneOption[] = run?.wizard?.scene_options ?? [];
   const audioOptions: AudioOption[] = run?.wizard?.audio_options ?? [];
+  const thumbOptions: ThumbOption[] =
+    run?.wizard?.thumbnail_options ?? output?.thumbnail_options ?? [];
 
   const canNext = useMemo(() => {
     if (!run) return step === 1;
@@ -122,6 +134,7 @@ export default function App() {
     if (step === 3) return Boolean(w.scene_selected);
     if (step === 4) return w.audio_approved === true;
     if (step === 5) return w.preview_approved === true;
+    if (step === 6) return w.loop_final_approved === true;
     return true;
   }, [run, step]);
 
@@ -183,7 +196,7 @@ export default function App() {
       const updated = await api.approveAudio(run.run_id, approved, musicGainDb);
       setRun(updated);
       if (!approved) {
-        setError("Audio abgelehnt — bitte neu generieren oder andere Beds wählen.");
+        setError("Audio abgelehnt — Schritt bleibt offen.");
         return;
       }
       // Draft is auto-built on approve; jump to step 5 when ready
@@ -202,7 +215,26 @@ export default function App() {
       if (!run) return;
       const updated = await api.approvePreview(run.run_id, approved);
       setRun(updated);
-      if (approved) setStep(6);
+      if (!approved) {
+        setError("Draft abgelehnt — Schritt bleibt offen.");
+        return;
+      }
+      setStep(6);
+    });
+
+  const makeFinalLoop = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.finalLoop(run.run_id);
+      setRun(updated);
+    });
+
+  const decideFinalLoop = (approved: boolean) =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.approveFinalLoop(run.run_id, approved);
+      setRun(updated);
+      if (!approved) setError("Final-Loop abgelehnt — Schritt bleibt offen.");
     });
 
   const startFull = () =>
@@ -217,8 +249,16 @@ export default function App() {
       setBusy(true);
     });
 
+  const pickThumb = (id: string) =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.selectThumbnail(run.run_id, id);
+      setRun(updated);
+    });
+
   return (
     <div className="min-h-screen bg-ink text-mist">
+      <AccessBar access={access} />
       <header className="border-b border-mist/10 px-5 py-5 md:px-10">
         <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
           <div>
@@ -228,9 +268,15 @@ export default function App() {
             </p>
           </div>
           {run ? (
-            <p className="text-xs text-ash">
-              Run <span className="text-mist">{run.run_id}</span>
-            </p>
+            <div className="text-right text-xs text-ash">
+              <p>
+                Run <span className="text-mist">{run.run_id}</span>
+              </p>
+              <p className="mt-1">Status · {run.stage}</p>
+              {run.wizard?.is_sample_run ? (
+                <p className="mt-1 text-ember">Beispieldaten</p>
+              ) : null}
+            </div>
           ) : null}
         </div>
         <ol className="mx-auto mt-6 flex max-w-6xl gap-2 overflow-x-auto pb-1">
@@ -332,7 +378,12 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
             <p className="text-ash">
-              Optionale YouTube-Treffer. Fehlende Views werden übersprungen — kein Kauf, kein vidIQ nötig.
+              Optional. Quelle:{" "}
+              <span className="text-mist">
+                {run.research.source_label ??
+                  "YouTube-Suchseite (HTML-Scrape, ohne API-Key)"}
+              </span>
+              . Produktion läuft auch ohne Recherche weiter.
             </p>
             <button
               type="button"
@@ -357,6 +408,9 @@ export default function App() {
                     className="border-b border-mist/10 pb-3 text-mist"
                   >
                     {item.title}
+                    {item.is_sample ? (
+                      <span className="ml-2 text-xs text-ember">Beispiel</span>
+                    ) : null}
                   </li>
                 ))
               )}
@@ -426,9 +480,21 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
-              Umgebungsgeräusche plus 3-Minuten-Musik-WAV. Lautstärke der Musik einstellen,
-              anhören, dann mit Ja bestätigen — danach startet der 30s-Draft automatisch.
+              {run.wizard.audio_source === "clip"
+                ? "Umgebungston kommt aus dem Video-Draft (Seedance-Tonspur, vor der Abnahme extrahiert)."
+                : "Separate Umgebungsgeräusche plus 3-Minuten-Musik-WAV."}{" "}
+              Lautstärke einstellen, anhören, Ja bestätigen — danach startet der gemischte 30s-Draft.
             </p>
+            {run.wizard.audio_source ? (
+              <p className="text-xs text-ash">
+                Audio-Quelle:{" "}
+                <span className="text-mist">
+                  {run.wizard.audio_source === "clip"
+                    ? "clip (Video-Tonspur)"
+                    : "separate (Beds)"}
+                </span>
+              </p>
+            ) : null}
             <button
               type="button"
               disabled={busy}
@@ -443,6 +509,9 @@ export default function App() {
                   <p className="font-medium text-mist">
                     {opt.label}{" "}
                     <span className="text-xs text-ash">({opt.kind})</span>
+                    {opt.is_sample || opt.sample ? (
+                      <span className="ml-2 text-xs text-ember">Beispieldaten</span>
+                    ) : null}
                   </p>
                   {opt.url ? (
                     <audio className="mt-3 w-full" controls src={mediaUrl(opt.url)} />
@@ -487,7 +556,7 @@ export default function App() {
                 onClick={() => decideAudio(false)}
                 className="rounded-md border border-mist/25 px-5 py-3 text-sm"
               >
-                Nein — neu
+                Nein — Schritt bleibt offen
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(3)} hideNext />
@@ -498,8 +567,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">5 · 30s-Draft</h1>
             <p className="text-ash">
-              30-Sekunden-Entwurf mit Loop-Übergang und gemischter Musik. Einmal prüfen,
-              dann Freigabe für den Langexport.
+              Prüfvorschau spielt den 30s-Rohclip mindestens zweimal (Ende→Anfang hör- und sichtbar).
+              Musik-Übergang der 3-Minuten-WAV separat prüfen — lavfi/Loudnorm allein reicht nicht.
             </p>
             {(run.generators?.length ?? 0) > 0 ? (
               <p className="text-xs leading-relaxed text-ash">
@@ -521,13 +590,32 @@ export default function App() {
             >
               {busy ? "Rendert Draft…" : "30s-Draft erneut rendern"}
             </button>
-            {(run.urls.draft || run.urls.preview) ? (
-              <video
-                className="aspect-video w-full rounded-md bg-black object-cover"
-                controls
-                src={mediaUrl(run.urls.draft || run.urls.preview)}
-                poster={mediaUrl(run.urls.thumbnail)}
-              />
+            {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
+              <div className="space-y-2">
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Seam-Check (≥2× abspielen)
+                </p>
+                <video
+                  className="aspect-video w-full rounded-md bg-black object-cover"
+                  controls
+                  src={mediaUrl(
+                    run.urls.draft_seam || run.urls.draft || run.urls.preview,
+                  )}
+                  poster={mediaUrl(run.urls.thumbnail)}
+                />
+              </div>
+            ) : null}
+            {run.urls.music_seam ? (
+              <div className="rounded-md border border-mist/10 bg-panel p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Musik-Übergang (Ende→Anfang der 3-Min-WAV)
+                </p>
+                <audio
+                  className="mt-3 w-full"
+                  controls
+                  src={mediaUrl(run.urls.music_seam)}
+                />
+              </div>
             ) : null}
             {run.qc && Object.keys(run.qc).length > 0 ? (
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -540,7 +628,7 @@ export default function App() {
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
-                disabled={busy || !(run.urls.draft || run.urls.preview)}
+                disabled={busy || !(run.urls.draft_seam || run.urls.draft || run.urls.preview)}
                 onClick={() => decidePreview(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
@@ -552,7 +640,7 @@ export default function App() {
                 onClick={() => decidePreview(false)}
                 className="rounded-md border border-mist/25 px-5 py-3 text-sm"
               >
-                Nein — Draft ablehnen
+                Nein — Schritt bleibt offen
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />
@@ -561,18 +649,60 @@ export default function App() {
 
         {step === 6 && run && (
           <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">6 · Langes 1080p</h1>
+            <h1 className="font-display text-4xl text-glow">6 · Final-Loop & Langvideo</h1>
             <p className="text-ash">
-              Rendert {run.duration_minutes} Minuten Full-HD aus denselben Rohdateien
-              (CLI <code className="text-mist">sleep-video continue</code>). Nichts wird hochgeladen.
+              Zuerst denselben freigegebenen Draft in 1080p prüfen (
+              {run.wizard.finalize_mode === "higgsfield_same_draft"
+                ? "Higgsfield finalisiert denselben Draft"
+                : "lokal per FFmpeg auf 1080p aus demselben Loop"}
+              ). Genehmigte Tonmischung bleibt erhalten. Erst danach das Langvideo
+              ({run.duration_minutes} Min).
             </p>
             <button
               type="button"
               disabled={busy || run.wizard.preview_approved !== true}
+              onClick={makeFinalLoop}
+              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
+            >
+              {busy ? "Rendert Final-Loop…" : "Final-Loop 1080p rendern"}
+            </button>
+            {(run.urls.final_loop_seam || run.urls.final_loop) ? (
+              <div className="space-y-2">
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Final-Loop Seam-Check (≥2×)
+                </p>
+                <video
+                  className="aspect-video w-full rounded-md bg-black object-cover"
+                  controls
+                  src={mediaUrl(run.urls.final_loop_seam || run.urls.final_loop)}
+                />
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={busy || !run.urls.final_loop}
+                onClick={() => decideFinalLoop(true)}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+              >
+                Ja — Final-Loop freigeben
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decideFinalLoop(false)}
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+              >
+                Nein — Schritt bleibt offen
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={busy || run.wizard.loop_final_approved !== true}
               onClick={startFull}
               className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
             >
-              {busy ? `Rendert… (${jobStatus ?? "start"})` : "Full-Render starten"}
+              {busy ? `Langvideo… (${jobStatus ?? "start"})` : "Langvideo starten"}
             </button>
             {jobStatus ? (
               <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
@@ -585,23 +715,86 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">7 · Ausgabeordner</h1>
             <p className="text-ash">
-              MP4, Thumbnail, Titel und Beschreibung. Kein Publish.
+              Thumbnail aus dem Szenenbild (drei Varianten, eine wählen). Titel und
+              Beschreibung entstehen aus dem gewählten Thema. Kein Publish.
             </p>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                wrap(async () => {
-                  const out = await api.output(run.run_id);
-                  setOutput(out);
-                })
-              }
-              className="rounded-md border border-mist/20 px-4 py-2 text-sm"
-            >
-              Ausgabe aktualisieren
-            </button>
+            {thumbOptions.length > 0 ? (
+              <div className="grid gap-4 sm:grid-cols-3">
+                {thumbOptions.map((opt) => {
+                  const selected =
+                    (run.wizard.thumbnail_selected ?? output?.thumbnail_selected) ===
+                    opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => pickThumb(opt.id)}
+                      className={`overflow-hidden rounded-md border text-left transition ${
+                        selected ? "border-ember" : "border-mist/15 hover:border-mist/40"
+                      }`}
+                    >
+                      <img
+                        src={mediaUrl(opt.url)}
+                        alt={opt.label}
+                        className="aspect-video w-full object-cover"
+                      />
+                      <div className="px-3 py-3">
+                        <p className="font-medium text-mist">{opt.label}</p>
+                        {opt.is_sample ? (
+                          <p className="mt-1 text-xs text-ember">Beispieldaten</p>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {run.wizard.is_sample_run && !run.wizard.allow_sample_export ? (
+              <div className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm">
+                <p className="text-mist">
+                  Dieser Run enthält Beispieldaten. Export nur nach bewusster Testlauf-Freigabe.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="mt-3 rounded-md border border-mist/25 px-4 py-2 text-sm"
+                  onClick={() =>
+                    wrap(async () => {
+                      const updated = await api.allowSampleExport(run.run_id, true);
+                      setRun(updated);
+                      const out = await api.output(run.run_id, true);
+                      setOutput(out);
+                    })
+                  }
+                >
+                  Testlauf-Export freigeben
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  wrap(async () => {
+                    const out = await api.output(
+                      run.run_id,
+                      Boolean(run.wizard.allow_sample_export),
+                    );
+                    setOutput(out);
+                  })
+                }
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm"
+              >
+                Ausgabe aktualisieren
+              </button>
+            )}
             {output ? (
               <div className="space-y-4">
+                {output.is_sample ? (
+                  <p className="text-xs uppercase tracking-[0.18em] text-ember">
+                    Beispieldaten-Export
+                  </p>
+                ) : null}
                 <div>
                   <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Titel</h2>
                   <p className="mt-1 font-display text-2xl text-glow">{output.title}</p>
@@ -638,6 +831,73 @@ export default function App() {
           </section>
         )}
       </main>
+    </div>
+  );
+}
+
+function AccessBar({ access }: { access: AccessStatus | null }) {
+  if (!access) {
+    return (
+      <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
+        <p className="mx-auto max-w-6xl text-xs text-ash">Zugänge werden geprüft…</p>
+      </div>
+    );
+  }
+
+  const missing = access.missing;
+  if (missing.length === 0) {
+    return (
+      <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
+        <p className="mx-auto max-w-6xl text-xs text-mist">
+          Zugänge: alle gesetzt (FFmpeg, Higgsfield, Epidemic, YouTube Data API)
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`border-b px-5 py-3 md:px-10 ${
+        access.missing_required.length > 0
+          ? "border-ember/30 bg-ember/10"
+          : "border-mist/10 bg-panel/60"
+      }`}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="mx-auto max-w-6xl space-y-2">
+        <p className="text-xs font-medium text-mist">
+          Fehlende Zugänge{" "}
+          <span className="font-normal text-ash">
+            (keine Key-Werte — nur gesetzt / fehlt)
+          </span>
+        </p>
+        <ul className="flex flex-wrap gap-2">
+          {missing.map((item) => (
+            <li
+              key={item.id}
+              className="rounded-md border border-mist/15 bg-ink/40 px-3 py-1.5 text-xs text-mist"
+              title={item.detail}
+            >
+              <span className="font-medium">{item.name}</span>
+              <span className="mx-1.5 text-ash">·</span>
+              <span className={item.required ? "text-ember" : "text-ash"}>
+                {item.required_label}
+              </span>
+              <span className="ml-1.5 text-ash">fehlt</span>
+            </li>
+          ))}
+        </ul>
+        {access.items.some((i) => i.set) ? (
+          <p className="text-[11px] text-ash">
+            Gesetzt:{" "}
+            {access.items
+              .filter((i) => i.set)
+              .map((i) => i.name)
+              .join(" · ")}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
