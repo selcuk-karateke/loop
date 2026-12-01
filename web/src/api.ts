@@ -18,7 +18,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export type Example = { id: string; topic: string; look: string };
+export type Example = {
+  id: string;
+  topic: string;
+  look: string;
+  category?: string;
+};
 
 export type SceneOption = {
   id: string;

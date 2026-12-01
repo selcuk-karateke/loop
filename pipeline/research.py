@@ -15,7 +15,7 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
     Missing view counts are skipped — production must work without research access.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    query = f"{topic} sleep sounds rain fireplace"
+    query = f"{topic} youtube loop video"
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
     result: dict[str, Any] = {
         "query": query,

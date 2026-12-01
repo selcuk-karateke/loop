@@ -1,0 +1,60 @@
+{
+  "topic": "Regen & Kamin",
+  "duration_minutes": 180,
+  "steps": [
+    {
+      "id": "scene",
+      "tool": "generate_image",
+      "model": "soul_cinematic",
+      "prompt": "Cozy rainy night cabin interior, large wooden window with rain streaks, warm stone fireplace with glowing embers and soft orange firelight, comfortable armchair, soft blankets, warm amber lighting, cinematic sleep ambience, photorealistic, 16:9, no text, no people Look direction: Gemütliche Holzhütte, warmes Kaminlicht, Regen am Fenster, Amber-Töne",
+      "save_as": "raw/scene_still.png"
+    },
+    {
+      "id": "loop",
+      "tool": "generate_video",
+      "model": "seedance_2_5",
+      "mode": "omni_reference",
+      "medias_role": "start_image",
+      "prompt": "Seamless looping cozy cabin fireplace scene, rain gently streaming down large wooden window panes, warm orange firelight flickering softly on stone fireplace and wooden walls, slow gentle camera drift, continuous ambient motion for sleep video, photorealistic cinematic, no cuts, no people, no text Look direction: Gemütliche Holzhütte, warmes Kaminlicht, Regen am Fenster, Amber-Töne",
+      "duration": 5,
+      "resolution_preview": "720p",
+      "resolution_full": "1080p",
+      "generate_audio": false,
+      "save_as": "raw/loop.mp4"
+    },
+    {
+      "id": "sfx",
+      "tool": "search_sound_effects + download_sound_effect",
+      "items": [
+        {
+          "query": "fireplace crackling fire wood cozy",
+          "role": "fireplace",
+          "gain_db": -2.0,
+          "id": null,
+          "title": null,
+          "file": null
+        },
+        {
+          "query": "rain on window glass heavy cozy interior",
+          "role": "rain",
+          "gain_db": -6.0,
+          "id": null,
+          "title": null,
+          "file": null
+        }
+      ],
+      "save_as": "raw/sfx_<role>.mp3"
+    },
+    {
+      "id": "thumbnail",
+      "tool": "generate_image or extract from scene",
+      "prompt": "YouTube thumbnail still of cozy cabin rainy night fireplace interior, warm inviting glow, large readable mood, photorealistic, 16:9, no text overlay",
+      "save_as": "raw/thumbnail.png"
+    }
+  ],
+  "notes": [
+    "Generation happens via Higgsfield MCP in Cursor (or official API later).",
+    "Do not re-generate if raw files already exist — saves credits.",
+    "Never publish to YouTube from this pipeline."
+  ]
+}

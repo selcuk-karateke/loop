@@ -1,6 +1,6 @@
-# Schlafvideo UI
+# Loop UI
 
-Sieben Schritte für die Ambient-Schlafvideo-Produktion.
+Sieben Schritte für YouTube-Loop-Videos (Schlaf, Affirmation, Ambient, …).
 
 1. Thema & Look  
 2. Recherche  
@@ -10,11 +10,9 @@ Sieben Schritte für die Ambient-Schlafvideo-Produktion.
 6. Full 1080p  
 7. Ausgabeordner  
 
-Die UI nutzt `pipeline/api.py` und die CLI/FFmpeg-Pipeline. Kein Publish.
-
 ```bash
 # from repo root
-schlafvideo-api
+loop-api
 cd web && npm run dev
 ```
 

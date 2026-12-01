@@ -21,10 +21,8 @@ const STAGES = [
 export default function App() {
   const [step, setStep] = useState(1);
   const [examples, setExamples] = useState<Example[]>([]);
-  const [topic, setTopic] = useState("Regen & Kamin");
-  const [look, setLook] = useState(
-    "Gemütliche Holzhütte, warmes Kaminlicht, Regen am Fenster, Amber-Töne",
-  );
+  const [topic, setTopic] = useState("");
+  const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState(180);
   const [run, setRun] = useState<RunPayload | null>(null);
   const [busy, setBusy] = useState(false);
@@ -189,9 +187,9 @@ export default function App() {
       <header className="border-b border-mist/10 px-5 py-5 md:px-10">
         <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
           <div>
-            <p className="font-display text-3xl text-glow">Schlafvideo</p>
+            <p className="font-display text-3xl text-glow">Loop</p>
             <p className="mt-1 text-sm text-ash">
-              Produktion in sieben Schritten · CLI-Backend · kein Upload
+              Sieben Schritte · CLI-Backend · kein Upload
             </p>
           </div>
           {run ? (
@@ -231,8 +229,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
             <p className="max-w-2xl text-ash">
-              Thema und Bildsprache festlegen. Beispiele vorausfüllen die Felder —
-              danach startet der Run über die CLI-Pipeline.
+              Freies Thema und Look eingeben. Beispiele nur als Vorlage —
+              Schlaf, Affirmation, Ambient und andere Loop-Typen.
             </p>
             <div className="flex flex-wrap gap-2">
               {examples.map((ex) => (
@@ -245,6 +243,7 @@ export default function App() {
                     setLook(ex.look);
                   }}
                 >
+                  <span className="text-ash">{ex.category ?? "Beispiel"} · </span>
                   {ex.topic}
                 </button>
               ))}
@@ -254,6 +253,7 @@ export default function App() {
               <input
                 className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={topic}
+                placeholder="z. B. Regen & Kamin, Morgen-Affirmationen, Weltraum Ambient"
                 onChange={(e) => setTopic(e.target.value)}
               />
             </label>
@@ -262,6 +262,7 @@ export default function App() {
               <textarea
                 className="min-h-28 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={look}
+                placeholder="Bildsprache, Licht, Farben, Setting — frei formulieren"
                 onChange={(e) => setLook(e.target.value)}
               />
             </label>

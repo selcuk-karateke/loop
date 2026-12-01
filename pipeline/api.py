@@ -1,4 +1,4 @@
-"""HTTP API that drives the sleep-video CLI for the Schlafvideo wizard."""
+"""HTTP API that drives the sleep-video CLI for the Loop wizard."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from .manifest import (
 from .models import RunManifest, Stage
 from .research import research_topic
 
-app = FastAPI(title="Schlafvideo API", version="0.2.0")
+app = FastAPI(title="Loop API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -39,25 +39,40 @@ FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
 JOBS: dict[str, dict[str, Any]] = {}
 LOOK_EXAMPLES = [
     {
-        "id": "regen-kamin",
+        "id": "schlaf-regen",
+        "category": "Schlaf",
         "topic": "Regen & Kamin",
-        "look": "Gemütliche Holzhütte, warmes Kaminlicht, Regen am Fenster, Amber-Töne",
+        "look": "Holzhütte, Kaminlicht, Regen am Fenster, ruhige Amber-Töne",
     },
     {
-        "id": "cozy-jazz",
-        "topic": "Cozy Jazz",
-        "look": "Nachtbar mit weichem Neon, Regen auf der Straße, warmes Blau-Gold",
+        "id": "affirmation-morgen",
+        "category": "Affirmation",
+        "topic": "Morgen-Affirmationen",
+        "look": "Helles Softlicht, sanfte Pastelltöne, ruhige Textflächen, clean",
     },
     {
-        "id": "fantasy",
-        "topic": "Fantasy",
-        "look": "Magischer Wald bei Nacht, leuchtende Pilze, sanfter Nebel, kühle Mondschein-Palette",
+        "id": "ambient-weltraum",
+        "category": "Ambient",
+        "topic": "Weltraum Ambient",
+        "look": "Tiefer Weltraum, langsame Sterne, kühle Blau-Schwarz-Palette",
+    },
+    {
+        "id": "lofi-studie",
+        "category": "Lofi",
+        "topic": "Lofi Study Room",
+        "look": "Schreibtisch bei Nacht, warmes Lampenlicht, Regenfenster, analog",
+    },
+    {
+        "id": "natur-bach",
+        "category": "Natur",
+        "topic": "Bachlauf im Wald",
+        "look": "Moosiger Wald, fließendes Wasser, weiches Tageslicht, Grün-Töne",
     },
 ]
 
 
 class StartBody(BaseModel):
-    topic: str = "Regen & Kamin"
+    topic: str = ""
     look: str = ""
     minutes: int = Field(default=FULL_MINUTES_DEFAULT, ge=1, le=600)
     theme_id: str | None = None
@@ -132,6 +147,8 @@ def examples() -> dict[str, Any]:
 
 @app.post("/api/runs")
 def create_run(body: StartBody) -> dict[str, Any]:
+    if not body.topic.strip():
+        raise HTTPException(400, "Thema fehlt")
     theme = load_theme(theme_id=body.theme_id, topic=body.topic)
     if body.look.strip():
         theme.scene_prompt = (
@@ -159,7 +176,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
         manifest,
         look=body.look,
         step=1,
-        created_via="schlafvideo-ui",
+        created_via="loop-ui",
         scene_options=[],
         audio_options=[],
         scene_selected=None,
@@ -585,7 +602,12 @@ def get_file(run_id: str, file_path: str) -> FileResponse:
 def main() -> None:
     import uvicorn
 
-    port = int(os.environ.get("SCHLAFVIDEO_API_PORT", os.environ.get("NACHTLOOP_API_PORT", "8787")))
+    port = int(
+        os.environ.get(
+            "LOOP_API_PORT",
+            os.environ.get("SCHLAFVIDEO_API_PORT", os.environ.get("NACHTLOOP_API_PORT", "8787")),
+        )
+    )
     uvicorn.run(
         "pipeline.api:app",
         host="127.0.0.1",
