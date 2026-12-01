@@ -77,6 +77,9 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
         "items": [],
         "notes": [],
         "ok": False,
+        "source": "youtube_html_scrape",
+        "source_label": "YouTube-Suchseite (HTML-Scrape, ohne API-Key)",
+        "is_sample": False,
     }
 
     try:
@@ -126,16 +129,26 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
                     titles.append(title)
                 start = j + 1
 
-        result["items"] = [{"title": t, "views": None, "uploaded": None} for t in titles]
+        result["items"] = [
+            {"title": t, "views": None, "uploaded": None, "is_sample": False}
+            for t in titles
+        ]
         result["ok"] = True
         if not titles:
             result["notes"].append(
                 "No titles parsed from YouTube HTML — page markup may have changed."
             )
+            result["is_sample"] = True
+            result["source_label"] = "Keine Treffer — Beispieldaten nicht eingesetzt"
         result["notes"].append("View counts skipped (no API key / vidIQ).")
+        result["notes"].append(
+            "Quelle: öffentliches YouTube-Suchergebnis-HTML (kein Data-API-Key)."
+        )
     except Exception as exc:  # noqa: BLE001 — research is optional
         result["notes"].append(f"Research unavailable: {exc}")
         result["ok"] = False
+        result["is_sample"] = False
+        result["source_label"] = "Recherche fehlgeschlagen (kein API-Key, HTML-Scrape)"
 
     (out_dir / "research.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

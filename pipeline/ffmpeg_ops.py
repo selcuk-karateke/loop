@@ -342,6 +342,95 @@ def qc_preview(path: Path) -> dict[str, Any]:
     }
 
 
+def has_audio_stream(path: Path) -> bool:
+    info = probe(path)
+    return any(s.get("codec_type") == "audio" for s in info.get("streams", []))
+
+
+def extract_audio(path: Path, out_path: Path) -> Path:
+    """Extract audio track from a video/audio file to WAV."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if not has_audio_stream(path):
+        raise FFmpegError(f"No audio stream in {path}")
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(path),
+            "-vn",
+            "-c:a",
+            "pcm_s16le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def concat_play_twice(clip: Path, out_path: Path) -> Path:
+    """Play a clip back-to-back (hard join) so end→start seam is audible/visible."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    list_path = out_path.with_suffix(".concat.txt")
+    list_path.write_text(
+        f"file '{clip.resolve()}'\nfile '{clip.resolve()}'\n",
+        encoding="utf-8",
+    )
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_path),
+            "-c",
+            "copy",
+            str(out_path),
+        ]
+    )
+    list_path.unlink(missing_ok=True)
+    return out_path
+
+
+def music_seam_preview(music: Path, out_path: Path, *, edge_seconds: float = 6.0) -> Path:
+    """
+    Build a short check clip: last N seconds + first N seconds of the music bed
+    so the loop join can be auditioned separately from lavfi/loudnorm claims.
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    dur = media_duration(music)
+    start_tail = max(0.0, dur - edge_seconds)
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(music),
+            "-filter_complex",
+            (
+                f"[0:a]atrim=start={start_tail:.3f}:end={dur:.3f},asetpts=PTS-STARTPTS[a0];"
+                f"[0:a]atrim=start=0:end={edge_seconds:.3f},asetpts=PTS-STARTPTS[a1];"
+                f"[a0][a1]concat=n=2:v=0:a=1[outa]"
+            ),
+            "-map",
+            "[outa]",
+            "-c:a",
+            "pcm_s16le",
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
 def extract_thumbnail(video_or_image: Path, out_path: Path) -> Path:
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)

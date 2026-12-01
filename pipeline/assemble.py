@@ -154,14 +154,29 @@ def collect_mix_sources(
     theme: Theme,
     *,
     music_gain_db: float | None = None,
+    prefer_clip: bool = True,
 ) -> list[tuple[Path, float]]:
     gains = default_sfx_gains(theme)
+    gains.setdefault("clip", -3.0)
     sources: list[tuple[Path, float]] = []
-    for key, path in assets.items():
-        if not key.startswith("sfx_"):
-            continue
-        role = path.stem.replace("sfx_", "")
-        sources.append((path, gains.get(role, -4.0)))
+    sfx_items = [
+        (key, path)
+        for key, path in assets.items()
+        if key.startswith("sfx_")
+    ]
+    clip_items = [(k, p) for k, p in sfx_items if p.stem == "sfx_clip"]
+    other_sfx = [(k, p) for k, p in sfx_items if p.stem != "sfx_clip"]
+    # Seedance/clip soundtrack: use extracted clip audio, not also sample beds
+    if prefer_clip and clip_items:
+        for _key, path in clip_items:
+            sources.append((path, gains.get("clip", -3.0)))
+    else:
+        for _key, path in other_sfx:
+            role = path.stem.replace("sfx_", "")
+            sources.append((path, gains.get(role, -4.0)))
+        if not other_sfx and clip_items:
+            for _key, path in clip_items:
+                sources.append((path, gains.get("clip", -3.0)))
 
     music_cfg = theme.music or {}
     music_enabled = bool(music_cfg.get("enabled", True))
@@ -217,48 +232,91 @@ def build_draft_30s(
         true_peak_db=float(mix_cfg.get("true_peak_db", -1.5)),
     )
     draft_path = run_dir / "preview" / "draft_30s.mp4"
-    ffmpeg_ops.build_xfade_loop_preview(
-        loop_clip=assets["loop"],
-        audio_bed=bed_path,
-        out_path=draft_path,
-        repeats=repeats,
-        width=1280,
-        height=720,
-    )
-    # Hard trim/pad to ~30s if xfade math drifted
-    trimmed = run_dir / "preview" / "draft_30s_trim.mp4"
-    ffmpeg_ops.run(
-        [
-            ffmpeg_ops.require_ffmpeg()[0],
-            "-y",
-            "-i",
-            str(draft_path),
-            "-t",
-            f"{DRAFT_SECONDS:.3f}",
-            "-c",
-            "copy",
-            str(trimmed),
-        ]
-    )
-    trimmed.replace(draft_path)
+    # If the source loop is already ~30s (Seedance draft), use it as the base clip
+    # and only remux with the approved mix bed; else assemble to ~30s from short loops.
+    if 28.0 <= loop_dur <= 32.0:
+        ffmpeg_ops.run(
+            [
+                ffmpeg_ops.require_ffmpeg()[0],
+                "-y",
+                "-i",
+                str(assets["loop"]),
+                "-i",
+                str(bed_path),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-t",
+                f"{DRAFT_SECONDS:.3f}",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(draft_path),
+            ]
+        )
+        repeats = 1
+    else:
+        ffmpeg_ops.build_xfade_loop_preview(
+            loop_clip=assets["loop"],
+            audio_bed=bed_path,
+            out_path=draft_path,
+            repeats=repeats,
+            width=1280,
+            height=720,
+        )
+        trimmed = run_dir / "preview" / "draft_30s_trim.mp4"
+        ffmpeg_ops.run(
+            [
+                ffmpeg_ops.require_ffmpeg()[0],
+                "-y",
+                "-i",
+                str(draft_path),
+                "-t",
+                f"{DRAFT_SECONDS:.3f}",
+                "-c",
+                "copy",
+                str(trimmed),
+            ]
+        )
+        trimmed.replace(draft_path)
 
-    qc = ffmpeg_ops.qc_preview(draft_path)
+    # Prüfvorschau: Draft mindestens zweimal abspielen (Ende→Anfang hör-/sichtbar)
+    seam_path = run_dir / "preview" / "draft_seam_check.mp4"
+    ffmpeg_ops.concat_play_twice(draft_path, seam_path)
+
+    music_seam = None
+    if "music" in assets:
+        music_seam = run_dir / "preview" / "music_seam_check.wav"
+        ffmpeg_ops.music_seam_preview(assets["music"], music_seam)
+
+    qc = ffmpeg_ops.qc_preview(seam_path)
     (run_dir / "meta" / "qc_draft.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
     shutil.copy2(draft_path, run_dir / "out" / "draft_30s.mp4")
+    shutil.copy2(seam_path, run_dir / "out" / "draft_seam_check.mp4")
 
     manifest.assets = {k: str(v) for k, v in assets.items()}
-    manifest.preview_path = str(draft_path)
+    manifest.preview_path = str(seam_path)
     manifest.qc = qc
     manifest.stage = Stage.preview
     save_manifest(manifest)
     return {
         "draft": str(draft_path),
+        "seam_check": str(seam_path),
+        "music_seam_check": str(music_seam) if music_seam else None,
         "duration_target": DRAFT_SECONDS,
         "repeats": repeats,
         "qc": qc,
         "has_music": "music" in assets,
+        "plays_twice": True,
     }
 
 
@@ -293,8 +351,99 @@ def build_preview(manifest: RunManifest, theme: Theme) -> dict[str, Any]:
     return {
         "preview": str(run_dir / "preview" / "preview.mp4"),
         "draft": result["draft"],
+        "seam_check": result.get("seam_check"),
+        "music_seam_check": result.get("music_seam_check"),
+        "plays_twice": True,
         "qc": result["qc"],
         "thumbnail": str(thumb_out) if thumb_out else None,
+    }
+
+
+def build_final_loop(
+    manifest: RunManifest,
+    theme: Theme,
+    *,
+    music_gain_db: float | None = None,
+    finalize_mode: str = "local_ffmpeg_1080p",
+) -> dict[str, Any]:
+    """
+    Short 1080p loop check using the approved mix, before the long render.
+    finalize_mode:
+      - higgsfield_same_draft: same Seedance draft finalized to 1080p at Higgsfield
+      - local_ffmpeg_1080p: local re-encode/upscale of the same loop + approved bed
+    """
+    run_dir = Path(manifest.run_dir)
+    assets = discover_assets(run_dir)
+    gaps = asset_gaps(assets)
+    if gaps:
+        raise FileNotFoundError("Missing raw assets for final loop:\n- " + "\n- ".join(gaps))
+
+    if bool((theme.music or {}).get("enabled", True)):
+        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        assets = discover_assets(run_dir)
+
+    wizard = (manifest.research or {}).get("wizard") or {}
+    gain = (
+        music_gain_db
+        if music_gain_db is not None
+        else (
+            float(wizard["music_gain_db"])
+            if wizard.get("music_gain_db") is not None
+            else None
+        )
+    )
+    sources = collect_mix_sources(assets, theme, music_gain_db=gain)
+    bed_path = run_dir / "preview" / "final_loop_bed.wav"
+    ffmpeg_ops.mix_ambient_audio(
+        sources=sources,
+        out_path=bed_path,
+        duration_seconds=DRAFT_SECONDS + 1.0,
+        target_lufs=float(theme.mix.get("target_lufs", -16)),
+        true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
+    )
+    out_path = run_dir / "preview" / "final_loop_1080p.mp4"
+    ffmpeg_ops.build_looped_video(
+        loop_clip=assets["loop"],
+        audio_bed=bed_path,
+        out_path=out_path,
+        loops=max(2, _repeats_for_duration(ffmpeg_ops.media_duration(assets["loop"]), DRAFT_SECONDS)),
+        width=1920,
+        height=1080,
+        crf=18,
+    )
+    trimmed = run_dir / "preview" / "final_loop_1080p_trim.mp4"
+    ffmpeg_ops.run(
+        [
+            ffmpeg_ops.require_ffmpeg()[0],
+            "-y",
+            "-i",
+            str(out_path),
+            "-t",
+            f"{DRAFT_SECONDS:.3f}",
+            "-c",
+            "copy",
+            str(trimmed),
+        ]
+    )
+    trimmed.replace(out_path)
+    seam = run_dir / "preview" / "final_loop_seam_check.mp4"
+    ffmpeg_ops.concat_play_twice(out_path, seam)
+    shutil.copy2(out_path, run_dir / "out" / "final_loop_1080p.mp4")
+
+    qc = ffmpeg_ops.qc_preview(seam)
+    (run_dir / "meta" / "qc_final_loop.json").write_text(
+        json.dumps(qc, indent=2) + "\n", encoding="utf-8"
+    )
+    manifest.stage = Stage.preview
+    save_manifest(manifest)
+    return {
+        "final_loop": str(out_path),
+        "seam_check": str(seam),
+        "finalize_mode": finalize_mode,
+        "qc": qc,
+        "mix_preserved": True,
+        "width": 1920,
+        "height": 1080,
     }
 
 
@@ -316,6 +465,7 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
 
     wizard = (manifest.research or {}).get("wizard") or {}
     music_gain = wizard.get("music_gain_db")
+    # Same approved mix path as draft / final-loop check
     sources = collect_mix_sources(
         assets,
         theme,

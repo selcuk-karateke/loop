@@ -13,6 +13,7 @@ from rich.table import Table
 from . import __version__
 from .assemble import (
     asset_gaps,
+    build_final_loop,
     build_full,
     build_preview,
     discover_assets,
@@ -193,6 +194,25 @@ def preview(
     manifest = load_manifest(run_dir)
     theme_obj = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     result = build_preview(manifest, theme_obj)
+    # Align CLI wizard status with App (shared manifest)
+    research = dict(manifest.research or {})
+    wizard = dict(research.get("wizard") or {})
+    wizard.update(
+        {
+            "preview_approved": None,
+            "draft_approved": None,
+            "loop_final_approved": None,
+            "step": 5,
+            "draft_result": {
+                "draft": result.get("draft"),
+                "plays_twice": True,
+            },
+        }
+    )
+    research["wizard"] = wizard
+    manifest = load_manifest(run_dir)
+    manifest.research = research
+    save_manifest(manifest)
     _print_preview_result(result, Path(run_dir))
 
 
@@ -214,14 +234,14 @@ def continue_cmd(
         False,
         "--yes",
         "-y",
-        help="Bestätigt die Freigabe der Vorschau.",
+        help="Bestätigt Draft- + Final-Loop-Freigabe und startet das Langvideo.",
     ),
 ) -> None:
-    """Fortsetzungsbefehl: langes 1080p aus denselben Rohdateien."""
+    """Final-Loop 1080p prüfen, dann langes 1080p — dieselbe genehmigte Mischung."""
     _check_tools()
     if not yes:
         console.print(
-            "[yellow]Full-Render nur nach Vorschau-Freigabe. "
+            "[yellow]Full-Render nur nach Draft- und Final-Loop-Freigabe. "
             "Nochmal mit --yes ausführen.[/yellow]"
         )
         raise typer.Exit(1)
@@ -236,13 +256,55 @@ def continue_cmd(
         )
         raise typer.Exit(2)
     theme_obj = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    research = dict(manifest.research or {})
+    wizard = dict(research.get("wizard") or {})
+    finalize_mode = wizard.get("finalize_mode") or "local_ffmpeg_1080p"
+
+    console.print(
+        Panel(
+            f"Final-Loop 1080p ({finalize_mode}) — genehmigte Mischung, vor Langvideo",
+            title="Final-Loop",
+        )
+    )
+    final = build_final_loop(
+        manifest,
+        theme_obj,
+        music_gain_db=float(wizard["music_gain_db"])
+        if wizard.get("music_gain_db") is not None
+        else None,
+        finalize_mode=finalize_mode,
+    )
+    console.print(f"[green]✓[/green] Final-Loop: {final['final_loop']}")
+    console.print(f"  Seam-Check (2×): {final['seam_check']}")
+
+    wizard.update(
+        {
+            "preview_approved": True,
+            "draft_approved": True,
+            "loop_final_approved": True,
+            "finalize_mode": finalize_mode,
+            "step": 6,
+        }
+    )
+    research["wizard"] = wizard
+    manifest = load_manifest(run_dir)
+    manifest.research = research
+    save_manifest(manifest)
+
     console.print(
         Panel(
             f"Full 1080p aus denselben Dateien ({minutes or manifest.duration_minutes} min)",
-            title="4/4 Full",
+            title="Langvideo",
         )
     )
     result = build_full(manifest, theme_obj, minutes=minutes)
+    manifest = load_manifest(run_dir)
+    research = dict(manifest.research or {})
+    wizard = dict(research.get("wizard") or {})
+    wizard["step"] = 7
+    research["wizard"] = wizard
+    manifest.research = research
+    save_manifest(manifest)
     console.print(f"[green]✓[/green] Full: {result['full']}")
     console.print(f"Ausgabeordner: {Path(run_dir) / 'out'}")
     console.print("[dim]Nichts wurde veröffentlicht.[/dim]")
@@ -268,12 +330,19 @@ def status(
     table = Table(title=f"Run {manifest.run_id}")
     table.add_column("Feld")
     table.add_column("Wert")
+    wizard = (manifest.research or {}).get("wizard") or {}
     table.add_row("topic", manifest.topic)
     table.add_row("stage", manifest.stage.value)
     table.add_row("minutes", str(manifest.duration_minutes))
     table.add_row("preview", manifest.preview_path or "—")
     table.add_row("full", manifest.full_path or "—")
     table.add_row("qc.passed", str(manifest.qc.get("passed")) if manifest.qc else "—")
+    table.add_row("audio_approved", str(wizard.get("audio_approved")))
+    table.add_row("draft_approved", str(wizard.get("draft_approved")))
+    table.add_row("loop_final_approved", str(wizard.get("loop_final_approved")))
+    table.add_row("audio_source", str(wizard.get("audio_source")))
+    table.add_row("finalize_mode", str(wizard.get("finalize_mode")))
+    table.add_row("is_sample_run", str(wizard.get("is_sample_run")))
     console.print(table)
     assets = discover_assets(Path(run_dir))
     console.print("Assets:")
@@ -328,15 +397,22 @@ def init_from_raw(
 def _print_preview_result(result: dict, run_dir: Path) -> None:
     qc = result.get("qc") or {}
     style = "green" if qc.get("passed") else "yellow"
+    seam = result.get("seam_check") or (run_dir / "preview" / "draft_seam_check.mp4")
+    music_seam = result.get("music_seam_check") or (
+        run_dir / "preview" / "music_seam_check.wav"
+    )
     console.print(
         Panel(
-            f"Vorschau: [bold]{result['preview']}[/bold]\n"
+            f"Draft: [bold]{result.get('draft') or result.get('preview')}[/bold]\n"
+            f"Seam-Check (≥2× abspielen): {seam}\n"
+            f"Musik-Übergang: {music_seam}\n"
             f"Thumbnail: {result.get('thumbnail')}\n"
             f"QC passed: {qc.get('passed')} "
             f"(freeze={qc.get('freeze_events')}, silence={qc.get('silence_events')})\n"
             f"Dauer: {qc.get('duration_seconds'):.1f}s\n\n"
             f"Ausgabe: {run_dir / 'out'}\n"
-            "Bei Freigabe: [bold]sleep-video continue --yes[/bold]",
+            "Bei Freigabe: [bold]sleep-video continue --yes[/bold] "
+            "(Final-Loop 1080p, dann Langvideo)",
             title="Vorschau bereit — nicht veröffentlicht",
             style=style,
         )
