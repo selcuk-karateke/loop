@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from .access import access_status, load_project_env
+from . import db as loop_db
 from .llm import (
     DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL,
     generate_look_examples,
@@ -92,7 +94,22 @@ _CORS_ORIGINS = [
     if o.strip()
 ]
 
-app = FastAPI(title="Loop API", version="0.2.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Apply schema + optional filesystem→DB backfill when DATABASE_URL is set."""
+    try:
+        if loop_db.configured():
+            loop_db.ensure_schema()
+            flag = (os.environ.get("LOOP_DB_MIGRATE_ON_START") or "1").strip().lower()
+            if flag not in ("0", "false", "no", "off"):
+                loop_db.migrate_filesystem_runs()
+    except Exception:  # noqa: BLE001
+        pass
+    yield
+
+
+app = FastAPI(title="Loop API", version="0.2.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_CORS_ORIGINS,
@@ -170,6 +187,15 @@ def _prune_jobs() -> None:
             JOBS.pop(jid, None)
 
 
+def _persist_job(job_id: str) -> None:
+    """Mirror in-memory job row to Postgres (no-op without DATABASE_URL)."""
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        snapshot = dict(job) if job else None
+    if snapshot:
+        loop_db.upsert_job(snapshot)
+
+
 def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     """
     Run long work in a daemon thread; return immediately with a pollable job.
@@ -185,11 +211,13 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
             "status": "queued",
             "created_at": _now(),
         }
+    _persist_job(job_id)
 
     def runner() -> None:
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "running"
             JOBS[job_id]["started_at"] = _now()
+        _persist_job(job_id)
         try:
             payload = fn()
             # Prefer freshly loaded payload so disk side-effects are visible
@@ -217,6 +245,7 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
                 JOBS[job_id]["error"] = _redact_error(str(exc))
         with _JOBS_LOCK:
             JOBS[job_id]["finished_at"] = _now()
+        _persist_job(job_id)
 
     threading.Thread(target=runner, daemon=True).start()
     with _JOBS_LOCK:
@@ -391,6 +420,7 @@ def health() -> dict[str, Any]:
         "examples_source": "openrouter",
         "openrouter_configured": bool(openrouter_api_key()),
         "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
+        "postgres": loop_db.status(),
         "access": access,
     }
 
@@ -1833,14 +1863,17 @@ def allow_sample_export(run_id: str, body: ApproveBody) -> dict[str, Any]:
 
 
 def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
-    JOBS[job_id]["status"] = "running"
-    JOBS[job_id]["started_at"] = _now()
+    with _JOBS_LOCK:
+        JOBS[job_id]["status"] = "running"
+        JOBS[job_id]["started_at"] = _now()
+    _persist_job(job_id)
     try:
         manifest = load_manifest(ROOT / "runs" / run_id)
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
         result = build_full(manifest, theme, minutes=minutes)
-        JOBS[job_id]["status"] = "completed"
-        JOBS[job_id]["result"] = result
+        with _JOBS_LOCK:
+            JOBS[job_id]["status"] = "completed"
+            JOBS[job_id]["result"] = result
         manifest = load_manifest(ROOT / "runs" / run_id)
         # Ensure package copy (title/description from topic) after full
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
@@ -1850,9 +1883,12 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
         _set_wizard(manifest, step=7, full_job_id=job_id)
         save_manifest(manifest)
     except Exception as exc:  # noqa: BLE001
-        JOBS[job_id]["status"] = "failed"
-        JOBS[job_id]["error"] = str(exc)
-    JOBS[job_id]["finished_at"] = _now()
+        with _JOBS_LOCK:
+            JOBS[job_id]["status"] = "failed"
+            JOBS[job_id]["error"] = _redact_error(str(exc))
+    with _JOBS_LOCK:
+        JOBS[job_id]["finished_at"] = _now()
+    _persist_job(job_id)
 
 
 @app.post("/api/runs/{run_id}/full")
@@ -1890,31 +1926,39 @@ def make_full(run_id: str) -> dict[str, Any]:
         )
     minutes = manifest.duration_minutes or FULL_MINUTES_DEFAULT
     job_id = str(uuid.uuid4())
-    JOBS[job_id] = {
-        "id": job_id,
-        "run_id": run_id,
-        "kind": "full",
-        "status": "queued",
-        "minutes": minutes,
-        "created_at": _now(),
-    }
+    with _JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "run_id": run_id,
+            "kind": "full",
+            "status": "queued",
+            "minutes": minutes,
+            "created_at": _now(),
+        }
+        job_view = dict(JOBS[job_id])
+    _persist_job(job_id)
     _set_wizard(manifest, full_job_id=job_id, step=6)
     save_manifest(manifest)
     thread = threading.Thread(
         target=_full_worker, args=(run_id, job_id, minutes), daemon=True
     )
     thread.start()
-    return {"job": JOBS[job_id], "run": _run_payload(manifest)}
+    return {"job": job_view, "run": _run_payload(manifest)}
 
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str) -> dict[str, Any]:
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
-        if not job:
-            raise HTTPException(404, "Job not found")
-        # Shallow copy — never mutate shared job from the response path
-        out = dict(job)
+        out = dict(job) if job else None
+    if out is None:
+        # Survive API restarts when Postgres holds the job row
+        out = loop_db.get_job(job_id)
+        if out:
+            with _JOBS_LOCK:
+                JOBS.setdefault(job_id, dict(out))
+    if not out:
+        raise HTTPException(404, "Job not found")
     if isinstance(out.get("error"), str):
         out["error"] = _redact_error(out["error"])
     return out
@@ -2090,6 +2134,17 @@ def youtube_prepare(
         if rel:
             c["url"] = _media_url(run_id, rel)
     pkg["run_id"] = run_id
+    loop_db.upsert_upload_package(
+        run_id,
+        title=str(pkg.get("title") or ""),
+        description=str(pkg.get("description") or ""),
+        tags=list(pkg.get("tags") or []),
+        midroll_seconds=0,
+        privacy_status=str(pkg.get("privacy_status_default") or "private"),
+        video_rel=pkg.get("video_rel"),
+        thumbnail_rel=pkg.get("thumbnail_rel"),
+        warnings=list(pkg.get("warnings") or []),
+    )
     return pkg
 
 
@@ -2191,34 +2246,62 @@ def youtube_publish(
             note += f" · Thumbnail fehlgeschlagen: {result.get('thumbnail_error')}"
         m.notes.append(note)
         save_manifest(m)
+        loop_db.upsert_upload_package(
+            run_id,
+            title=title,
+            description=description,
+            tags=tags,
+            midroll_seconds=0,
+            privacy_status=privacy,
+            video_rel=video_meta.get("rel"),
+            thumbnail_rel=(
+                str(thumb.resolve().relative_to(run_dir.resolve()))
+                if thumb
+                else None
+            ),
+            youtube_video_id=result.get("video_id"),
+            youtube_url=result.get("url"),
+            privacy_applied=result.get("privacy_status") or privacy,
+            uploaded_at=_now(),
+        )
         return {"run": _run_payload(m), "youtube": result}
 
     job_id = str(uuid.uuid4())
-    JOBS[job_id] = {
-        "id": job_id,
-        "run_id": run_id,
-        "kind": "youtube_publish",
-        "status": "queued",
-        "created_at": _now(),
-        "video": video_meta.get("name"),
-        "quality": video_meta.get("quality"),
-    }
+    with _JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "run_id": run_id,
+            "kind": "youtube_publish",
+            "status": "queued",
+            "created_at": _now(),
+            "video": video_meta.get("name"),
+            "quality": video_meta.get("quality"),
+        }
+    _persist_job(job_id)
 
     def runner() -> None:
-        JOBS[job_id]["status"] = "running"
-        JOBS[job_id]["started_at"] = _now()
+        with _JOBS_LOCK:
+            JOBS[job_id]["status"] = "running"
+            JOBS[job_id]["started_at"] = _now()
+        _persist_job(job_id)
         try:
             payload = work()
-            JOBS[job_id]["status"] = "completed"
-            JOBS[job_id]["result"] = payload
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "completed"
+                JOBS[job_id]["result"] = payload
         except Exception as exc:  # noqa: BLE001
-            JOBS[job_id]["status"] = "failed"
-            JOBS[job_id]["error"] = str(exc)
-        JOBS[job_id]["finished_at"] = _now()
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "failed"
+                JOBS[job_id]["error"] = _redact_error(str(exc))
+        with _JOBS_LOCK:
+            JOBS[job_id]["finished_at"] = _now()
+        _persist_job(job_id)
 
     threading.Thread(target=runner, daemon=True).start()
+    with _JOBS_LOCK:
+        job_view = dict(JOBS[job_id])
     return {
-        "job": JOBS[job_id],
+        "job": job_view,
         "run": _run_payload(manifest),
         "preview": {
             "title": title,

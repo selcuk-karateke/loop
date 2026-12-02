@@ -108,6 +108,18 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
         "env": ("OPENROUTER_API_KEY",),
         "detail": "LLM für frische Themen-/Look-Beispiele; ohne Key feste Fallbacks",
     },
+    {
+        "id": "postgres",
+        "name": "Postgres",
+        "kind": "database",
+        "required": False,
+        "required_label": "Optional",
+        "env": ("DATABASE_URL",),
+        "detail": (
+            "Metadaten (Runs, Jobs, Prompts, QC, Upload-Pfade) — "
+            "Blobs bleiben im Dateisystem; ohne URL nur Dateien"
+        ),
+    },
 ]
 
 
@@ -178,6 +190,25 @@ def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
     elif yt_item:
         yt_item["api_ok"] = None
 
+    postgres_status: dict[str, Any] | None = None
+    pg_item = next((i for i in items if i["id"] == "postgres"), None)
+    if pg_item and pg_item["set"]:
+        from . import db as loop_db
+
+        postgres_status = loop_db.status()
+        if postgres_status.get("ok"):
+            pg_item["detail"] = "DATABASE_URL erreichbar — Metadaten werden gespiegelt"
+            pg_item["api_ok"] = True
+        else:
+            pg_item["api_ok"] = False
+            pg_item["api_error"] = postgres_status.get("error")
+            pg_item["detail"] = (
+                f"DATABASE_URL gesetzt, Verbindung fehlgeschlagen: "
+                f"{postgres_status.get('error')}"
+            )
+    elif pg_item:
+        pg_item["api_ok"] = None
+
     youtube_oauth: dict[str, Any] | None = None
     yt_oauth_item = next((i for i in items if i["id"] == "youtube_oauth"), None)
     if yt_oauth_item:
@@ -222,6 +253,7 @@ def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
         "warnings": warnings,
         "youtube_api": youtube_api,
         "youtube_oauth": youtube_oauth,
+        "postgres": postgres_status,
         "all_required_set": len(missing_required) == 0,
         "all_set": len(missing) == 0,
         "env_file": str(project_root() / ".env"),

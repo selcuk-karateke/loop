@@ -154,6 +154,13 @@ def save_manifest(manifest: RunManifest) -> Path:
     path.write_text(
         manifest.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
+    # Mirror metadata + storage paths into Postgres when DATABASE_URL is set
+    try:
+        from . import db as loop_db
+
+        loop_db.upsert_run(manifest)
+    except Exception:  # noqa: BLE001
+        pass
     return path
 
 
@@ -221,3 +228,32 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         if extra not in {t.casefold() for t in tags}:
             tags.append(extra)
     (out / "tags.txt").write_text("\n".join(tags) + "\n", encoding="utf-8")
+    try:
+        from . import db as loop_db
+
+        upload = (manifest.decisions or {}).get("upload") or {}
+        midroll = upload.get("midroll_seconds")
+        video_rel = None
+        if manifest.full_path:
+            try:
+                video_rel = str(
+                    Path(manifest.full_path)
+                    .resolve()
+                    .relative_to(Path(manifest.run_dir).resolve())
+                )
+            except (OSError, ValueError):
+                video_rel = str(manifest.full_path)
+        thumb = out / "thumbnail.png"
+        loop_db.upsert_upload_package(
+            manifest.run_id,
+            title=title,
+            description=description,
+            tags=tags,
+            midroll_seconds=int(midroll) if midroll is not None else 0,
+            privacy_status=str(upload.get("privacy_status") or "private"),
+            video_rel=video_rel,
+            thumbnail_rel="out/thumbnail.png" if thumb.exists() else None,
+            warnings=[],
+        )
+    except Exception:  # noqa: BLE001
+        pass

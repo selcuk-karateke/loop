@@ -1,0 +1,25 @@
+# Loop Postgres — QualiFi/Manager-Muster: DB-Service + DATABASE_URL in .env
+# Start:  docker compose up -d
+# Stop:   docker compose down
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: loop-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: loop
+      POSTGRES_PASSWORD: loop
+      POSTGRES_DB: loop
+    ports:
+      - "5432:5432"
+    volumes:
+      - loop_pg_data:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loop -d loop"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  loop_pg_data:

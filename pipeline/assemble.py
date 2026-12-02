@@ -424,9 +424,20 @@ def build_draft_30s(
     # Hard gate marker for 1080p: draft seam must exist + QC must pass
     qc["required_before_1080p"] = True
     qc["ok_for_1080p"] = bool(qc.get("passed")) and (seam_repeats - 1) >= 1
-    (run_dir / "meta" / "qc_draft.json").write_text(
-        json.dumps(qc, indent=2) + "\n", encoding="utf-8"
-    )
+    qc_draft_path = run_dir / "meta" / "qc_draft.json"
+    qc_draft_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    try:
+        from . import db as loop_db
+
+        loop_db.insert_qc(
+            manifest.run_id,
+            kind="draft",
+            payload=qc,
+            path="meta/qc_draft.json",
+            ok_for_1080p=bool(qc.get("ok_for_1080p")),
+        )
+    except Exception:  # noqa: BLE001
+        pass
     shutil.copy2(draft_path, run_dir / "out" / "draft_30s.mp4")
     shutil.copy2(seam_path, run_dir / "out" / "draft_seam_check.mp4")
 
@@ -588,6 +599,18 @@ def build_final_loop(
     (run_dir / "meta" / "qc_final_loop.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
+    try:
+        from . import db as loop_db
+
+        loop_db.insert_qc(
+            manifest.run_id,
+            kind="final_loop",
+            payload=qc,
+            path="meta/qc_final_loop.json",
+            ok_for_1080p=bool(qc.get("passed")),
+        )
+    except Exception:  # noqa: BLE001
+        pass
     manifest.stage = Stage.preview
     save_manifest(manifest)
     return {

@@ -1,0 +1,796 @@
+"""Postgres persistence for Loop metadata (paths, not blobs).
+
+Connection via DATABASE_URL in repo-root `.env` (QualiFi/Manager pattern).
+When unset or unreachable, all helpers no-op so the filesystem remains usable.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS_DIR = ROOT / "migrations"
+_LOCK = threading.RLock()
+_SCHEMA_READY = False
+_LAST_ERROR: str | None = None
+
+
+def database_url() -> str | None:
+    """Return DATABASE_URL from env (after load_project_env), or None."""
+    try:
+        from .access import load_project_env
+
+        load_project_env()
+    except Exception:  # noqa: BLE001
+        pass
+    raw = (os.environ.get("DATABASE_URL") or "").strip()
+    if not raw or raw.lower() in {"", "none", "off", "disabled"}:
+        return None
+    # Strip Prisma-style ?schema=public if present (psycopg ignores unknown opts
+    # poorly on some drivers — keep host/db/user/pass only when needed).
+    return raw
+
+
+def configured() -> bool:
+    return bool(database_url())
+
+
+def last_error() -> str | None:
+    return _LAST_ERROR
+
+
+def _set_error(exc: BaseException | str | None) -> None:
+    global _LAST_ERROR
+    if exc is None:
+        _LAST_ERROR = None
+    else:
+        _LAST_ERROR = str(exc)[:500]
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value if value is not None else None, ensure_ascii=False, default=str)
+
+
+@contextmanager
+def connect(*, autocommit: bool = False) -> Iterator[Any]:
+    """Yield a psycopg connection or raise if DB is not configured/available."""
+    url = database_url()
+    if not url:
+        raise RuntimeError("DATABASE_URL not set")
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError(
+            "psycopg not installed — pip install 'psycopg[binary]>=3.1'"
+        ) from exc
+    conn = psycopg.connect(url, autocommit=autocommit)
+    try:
+        yield conn
+        if not autocommit:
+            conn.commit()
+    except Exception:
+        if not autocommit:
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def ping() -> dict[str, Any]:
+    """Connectivity probe for /api/health and access status."""
+    url = database_url()
+    if not url:
+        return {
+            "configured": False,
+            "ok": False,
+            "error": "DATABASE_URL fehlt in .env",
+        }
+    try:
+        with connect(autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+        _set_error(None)
+        return {"configured": True, "ok": True, "error": None}
+    except Exception as exc:  # noqa: BLE001
+        _set_error(exc)
+        return {"configured": True, "ok": False, "error": str(exc)[:300]}
+
+
+def ensure_schema() -> bool:
+    """Apply migrations/001_init.sql once per process when DB is up."""
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return True
+    if not database_url():
+        return False
+    sql_path = MIGRATIONS_DIR / "001_init.sql"
+    if not sql_path.is_file():
+        logger.warning("migration file missing: %s", sql_path)
+        return False
+    with _LOCK:
+        if _SCHEMA_READY:
+            return True
+        try:
+            sql = sql_path.read_text(encoding="utf-8")
+            with connect(autocommit=True) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(sql)
+            _SCHEMA_READY = True
+            _set_error(None)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            _set_error(exc)
+            logger.warning("ensure_schema failed: %s", exc)
+            return False
+
+
+def _safe(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run a DB write; never raise into callers (filesystem remains primary)."""
+    if not database_url():
+        return None
+    try:
+        ensure_schema()
+        return fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001
+        _set_error(exc)
+        logger.warning("db.%s failed: %s", getattr(fn, "__name__", fn), exc)
+        return None
+
+
+def _rel_to_run(run_dir: Path | str, path: Path | str | None) -> str | None:
+    if not path:
+        return None
+    p = Path(path)
+    try:
+        return str(p.resolve().relative_to(Path(run_dir).resolve()))
+    except (OSError, ValueError):
+        return str(path)
+
+
+def upsert_run(manifest: Any) -> bool:
+    """Persist run row from a RunManifest (or duck-typed object)."""
+
+    def _do() -> bool:
+        run_id = str(getattr(manifest, "run_id", "") or "")
+        if not run_id:
+            return False
+        run_dir = str(getattr(manifest, "run_dir", "") or "")
+        stage = getattr(manifest, "stage", "scaffold")
+        stage_s = stage.value if hasattr(stage, "value") else str(stage or "scaffold")
+        decisions = getattr(manifest, "decisions", None) or {}
+        niche = decisions.get("niche") if isinstance(decisions, dict) else {}
+        notes = getattr(manifest, "notes", None) or []
+        research = getattr(manifest, "research", None) or {}
+        qc = getattr(manifest, "qc", None) or {}
+        tags: list[Any] = []
+        if isinstance(decisions, dict):
+            upload = decisions.get("upload") or {}
+            if isinstance(upload, dict) and upload.get("tags"):
+                tags = list(upload.get("tags") or [])
+        full_path = getattr(manifest, "full_path", None)
+        preview_path = getattr(manifest, "preview_path", None)
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (
+                      run_id, topic, theme_id, stage, duration_minutes,
+                      title, description, run_dir, full_path, preview_path,
+                      niche_json, decisions_json, notes_json, research_json,
+                      qc_json, tags_json, updated_at
+                    ) VALUES (
+                      %(run_id)s, %(topic)s, %(theme_id)s, %(stage)s, %(duration_minutes)s,
+                      %(title)s, %(description)s, %(run_dir)s, %(full_path)s, %(preview_path)s,
+                      %(niche_json)s::jsonb, %(decisions_json)s::jsonb, %(notes_json)s::jsonb,
+                      %(research_json)s::jsonb, %(qc_json)s::jsonb, %(tags_json)s::jsonb,
+                      NOW()
+                    )
+                    ON CONFLICT (run_id) DO UPDATE SET
+                      topic = EXCLUDED.topic,
+                      theme_id = EXCLUDED.theme_id,
+                      stage = EXCLUDED.stage,
+                      duration_minutes = EXCLUDED.duration_minutes,
+                      title = EXCLUDED.title,
+                      description = EXCLUDED.description,
+                      run_dir = EXCLUDED.run_dir,
+                      full_path = EXCLUDED.full_path,
+                      preview_path = EXCLUDED.preview_path,
+                      niche_json = EXCLUDED.niche_json,
+                      decisions_json = EXCLUDED.decisions_json,
+                      notes_json = EXCLUDED.notes_json,
+                      research_json = EXCLUDED.research_json,
+                      qc_json = EXCLUDED.qc_json,
+                      tags_json = EXCLUDED.tags_json,
+                      updated_at = NOW()
+                    """,
+                    {
+                        "run_id": run_id,
+                        "topic": str(getattr(manifest, "topic", "") or ""),
+                        "theme_id": str(getattr(manifest, "theme_id", "") or ""),
+                        "stage": stage_s,
+                        "duration_minutes": int(
+                            getattr(manifest, "duration_minutes", 0) or 0
+                        ),
+                        "title": str(getattr(manifest, "title", "") or ""),
+                        "description": str(getattr(manifest, "description", "") or ""),
+                        "run_dir": run_dir,
+                        "full_path": _rel_to_run(run_dir, full_path) or full_path,
+                        "preview_path": _rel_to_run(run_dir, preview_path)
+                        or preview_path,
+                        "niche_json": _json(niche or {}),
+                        "decisions_json": _json(decisions),
+                        "notes_json": _json(notes),
+                        "research_json": _json(research),
+                        "qc_json": _json(qc),
+                        "tags_json": _json(tags),
+                    },
+                )
+        # After commit: asset path index (no blobs) — separate connections need FK visible
+        assets = getattr(manifest, "assets", None) or {}
+        if isinstance(assets, dict):
+            for kind, path in assets.items():
+                upsert_asset(
+                    run_id,
+                    kind=str(kind),
+                    path=str(path),
+                    run_dir=run_dir,
+                    provenance={},
+                )
+        for prov in getattr(manifest, "provenance", None) or []:
+            if isinstance(prov, dict):
+                p = prov
+            elif hasattr(prov, "model_dump"):
+                p = prov.model_dump()
+            else:
+                continue
+            path = p.get("path")
+            if not path:
+                continue
+            upsert_asset(
+                run_id,
+                kind=str(p.get("kind") or "file"),
+                path=str(path),
+                run_dir=run_dir,
+                sha256=p.get("sha256"),
+                provenance=p,
+            )
+        return True
+
+    return bool(_safe(_do))
+
+
+def upsert_job(job: dict[str, Any]) -> bool:
+    def _do() -> bool:
+        job_id = str(job.get("id") or job.get("job_id") or "")
+        if not job_id:
+            return False
+        run_id = job.get("run_id")
+        # Ensure parent run exists (FK) — soft insert stub if missing
+        if run_id:
+            with connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO runs (run_id, updated_at)
+                        VALUES (%s, NOW())
+                        ON CONFLICT (run_id) DO NOTHING
+                        """,
+                        (str(run_id),),
+                    )
+                    result = job.get("result")
+                    # Keep result compact: drop nested full run if huge
+                    result_store: Any = result
+                    if isinstance(result, dict) and "run" in result:
+                        run_payload = result.get("run")
+                        if isinstance(run_payload, dict):
+                            result_store = {
+                                "run_id": run_payload.get("run_id") or run_id,
+                                "stage": run_payload.get("stage"),
+                                "summary": "run_payload_omitted",
+                            }
+                    cur.execute(
+                        """
+                        INSERT INTO jobs (
+                          job_id, run_id, kind, status, error, result_json,
+                          created_at, started_at, finished_at, updated_at
+                        ) VALUES (
+                          %(job_id)s, %(run_id)s, %(kind)s, %(status)s, %(error)s,
+                          %(result_json)s::jsonb,
+                          COALESCE(%(created_at)s::timestamptz, NOW()),
+                          %(started_at)s::timestamptz,
+                          %(finished_at)s::timestamptz,
+                          NOW()
+                        )
+                        ON CONFLICT (job_id) DO UPDATE SET
+                          run_id = EXCLUDED.run_id,
+                          kind = EXCLUDED.kind,
+                          status = EXCLUDED.status,
+                          error = EXCLUDED.error,
+                          result_json = EXCLUDED.result_json,
+                          started_at = COALESCE(EXCLUDED.started_at, jobs.started_at),
+                          finished_at = COALESCE(EXCLUDED.finished_at, jobs.finished_at),
+                          updated_at = NOW()
+                        """,
+                        {
+                            "job_id": job_id,
+                            "run_id": str(run_id) if run_id else None,
+                            "kind": str(job.get("kind") or "unknown"),
+                            "status": str(job.get("status") or "queued"),
+                            "error": job.get("error"),
+                            "result_json": _json(result_store if result_store is not None else {}),
+                            "created_at": job.get("created_at"),
+                            "started_at": job.get("started_at"),
+                            "finished_at": job.get("finished_at"),
+                        },
+                    )
+        else:
+            with connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO jobs (
+                          job_id, run_id, kind, status, error, result_json,
+                          created_at, started_at, finished_at, updated_at
+                        ) VALUES (
+                          %(job_id)s, NULL, %(kind)s, %(status)s, %(error)s,
+                          %(result_json)s::jsonb,
+                          COALESCE(%(created_at)s::timestamptz, NOW()),
+                          %(started_at)s::timestamptz,
+                          %(finished_at)s::timestamptz,
+                          NOW()
+                        )
+                        ON CONFLICT (job_id) DO UPDATE SET
+                          kind = EXCLUDED.kind,
+                          status = EXCLUDED.status,
+                          error = EXCLUDED.error,
+                          result_json = EXCLUDED.result_json,
+                          started_at = COALESCE(EXCLUDED.started_at, jobs.started_at),
+                          finished_at = COALESCE(EXCLUDED.finished_at, jobs.finished_at),
+                          updated_at = NOW()
+                        """,
+                        {
+                            "job_id": job_id,
+                            "kind": str(job.get("kind") or "unknown"),
+                            "status": str(job.get("status") or "queued"),
+                            "error": job.get("error"),
+                            "result_json": _json(job.get("result") or {}),
+                            "created_at": job.get("created_at"),
+                            "started_at": job.get("started_at"),
+                            "finished_at": job.get("finished_at"),
+                        },
+                    )
+        return True
+
+    return bool(_safe(_do))
+
+
+def get_job(job_id: str) -> dict[str, Any] | None:
+    def _do() -> dict[str, Any] | None:
+        with connect(autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT job_id, run_id, kind, status, error, result_json,
+                           created_at, started_at, finished_at
+                    FROM jobs WHERE job_id = %s
+                    """,
+                    (job_id,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return None
+
+        def _iso(v: Any) -> str | None:
+            if v is None:
+                return None
+            if isinstance(v, datetime):
+                if v.tzinfo is None:
+                    v = v.replace(tzinfo=timezone.utc)
+                return v.isoformat()
+            return str(v)
+
+        return {
+            "id": row[0],
+            "run_id": row[1],
+            "kind": row[2],
+            "status": row[3],
+            "error": row[4],
+            "result": row[5] if isinstance(row[5], dict) else (row[5] or {}),
+            "created_at": _iso(row[6]),
+            "started_at": _iso(row[7]),
+            "finished_at": _iso(row[8]),
+        }
+
+    return _safe(_do)
+
+
+def upsert_prompts(
+    run_id: str,
+    prompts: dict[str, str],
+    *,
+    hard_rules: dict[str, Any] | None = None,
+    files: dict[str, str] | None = None,
+) -> bool:
+    def _do() -> bool:
+        # Ensure run row exists for FK
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (run_id, updated_at)
+                    VALUES (%s, NOW()) ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id,),
+                )
+                for kind, body in (prompts or {}).items():
+                    kind_s = str(kind)
+                    if kind_s not in ("scene", "seedance", "thumbnail", "other"):
+                        kind_s = "other"
+                    path = (files or {}).get(kind) or (files or {}).get(kind_s)
+                    rules = (hard_rules or {}).get(kind) if hard_rules else None
+                    cur.execute(
+                        """
+                        INSERT INTO prompts (
+                          run_id, kind, body, hard_rules_json, path, updated_at
+                        ) VALUES (
+                          %s, %s, %s, %s::jsonb, %s, NOW()
+                        )
+                        ON CONFLICT (run_id, kind) DO UPDATE SET
+                          body = EXCLUDED.body,
+                          hard_rules_json = EXCLUDED.hard_rules_json,
+                          path = COALESCE(EXCLUDED.path, prompts.path),
+                          updated_at = NOW()
+                        """,
+                        (
+                            run_id,
+                            kind_s,
+                            str(body or ""),
+                            _json(rules if rules is not None else []),
+                            path,
+                        ),
+                    )
+        return True
+
+    return bool(_safe(_do))
+
+
+def insert_qc(
+    run_id: str,
+    *,
+    kind: str,
+    payload: dict[str, Any],
+    path: str | None = None,
+    ok_for_1080p: bool | None = None,
+) -> bool:
+    def _do() -> bool:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (run_id, updated_at)
+                    VALUES (%s, NOW()) ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id,),
+                )
+                ok = ok_for_1080p
+                if ok is None and isinstance(payload, dict):
+                    if "ok_for_1080p" in payload:
+                        ok = bool(payload.get("ok_for_1080p"))
+                    elif "passed" in payload:
+                        ok = bool(payload.get("passed"))
+                cur.execute(
+                    """
+                    INSERT INTO qc_results (
+                      run_id, kind, ok_for_1080p, payload_json, path
+                    ) VALUES (%s, %s, %s, %s::jsonb, %s)
+                    """,
+                    (run_id, kind, ok, _json(payload or {}), path),
+                )
+                # Mirror latest QC onto runs.qc_json for quick reads
+                cur.execute(
+                    """
+                    UPDATE runs SET
+                      qc_json = %s::jsonb,
+                      updated_at = NOW()
+                    WHERE run_id = %s
+                    """,
+                    (_json(payload or {}), run_id),
+                )
+        return True
+
+    return bool(_safe(_do))
+
+
+def upsert_upload_package(
+    run_id: str,
+    *,
+    title: str = "",
+    description: str = "",
+    tags: list[str] | None = None,
+    midroll_seconds: int | None = None,
+    privacy_status: str = "private",
+    video_rel: str | None = None,
+    thumbnail_rel: str | None = None,
+    warnings: list[str] | None = None,
+    youtube_video_id: str | None = None,
+    youtube_url: str | None = None,
+    privacy_applied: str | None = None,
+    uploaded_at: str | None = None,
+) -> bool:
+    def _do() -> bool:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (run_id, updated_at)
+                    VALUES (%s, NOW()) ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO upload_packages (
+                      run_id, title, description, tags_json, midroll_seconds,
+                      privacy_status, video_rel, thumbnail_rel, warnings_json,
+                      youtube_video_id, youtube_url, privacy_applied,
+                      uploaded_at, updated_at
+                    ) VALUES (
+                      %(run_id)s, %(title)s, %(description)s, %(tags_json)s::jsonb,
+                      %(midroll_seconds)s, %(privacy_status)s, %(video_rel)s,
+                      %(thumbnail_rel)s, %(warnings_json)s::jsonb,
+                      %(youtube_video_id)s, %(youtube_url)s, %(privacy_applied)s,
+                      %(uploaded_at)s::timestamptz, NOW()
+                    )
+                    ON CONFLICT (run_id) DO UPDATE SET
+                      title = EXCLUDED.title,
+                      description = EXCLUDED.description,
+                      tags_json = EXCLUDED.tags_json,
+                      midroll_seconds = COALESCE(
+                        EXCLUDED.midroll_seconds, upload_packages.midroll_seconds
+                      ),
+                      privacy_status = EXCLUDED.privacy_status,
+                      video_rel = COALESCE(EXCLUDED.video_rel, upload_packages.video_rel),
+                      thumbnail_rel = COALESCE(
+                        EXCLUDED.thumbnail_rel, upload_packages.thumbnail_rel
+                      ),
+                      warnings_json = EXCLUDED.warnings_json,
+                      youtube_video_id = COALESCE(
+                        EXCLUDED.youtube_video_id, upload_packages.youtube_video_id
+                      ),
+                      youtube_url = COALESCE(
+                        EXCLUDED.youtube_url, upload_packages.youtube_url
+                      ),
+                      privacy_applied = COALESCE(
+                        EXCLUDED.privacy_applied, upload_packages.privacy_applied
+                      ),
+                      uploaded_at = COALESCE(
+                        EXCLUDED.uploaded_at, upload_packages.uploaded_at
+                      ),
+                      updated_at = NOW()
+                    """,
+                    {
+                        "run_id": run_id,
+                        "title": title or "",
+                        "description": description or "",
+                        "tags_json": _json(tags or []),
+                        "midroll_seconds": midroll_seconds,
+                        "privacy_status": privacy_status or "private",
+                        "video_rel": video_rel,
+                        "thumbnail_rel": thumbnail_rel,
+                        "warnings_json": _json(warnings or []),
+                        "youtube_video_id": youtube_video_id,
+                        "youtube_url": youtube_url,
+                        "privacy_applied": privacy_applied,
+                        "uploaded_at": uploaded_at,
+                    },
+                )
+        return True
+
+    return bool(_safe(_do))
+
+
+def upsert_asset(
+    run_id: str,
+    *,
+    kind: str,
+    path: str,
+    run_dir: str | None = None,
+    sha256: str | None = None,
+    bytes_size: int | None = None,
+    provenance: dict[str, Any] | None = None,
+) -> bool:
+    def _do() -> bool:
+        rel = path
+        abs_path = path
+        if run_dir:
+            rel = _rel_to_run(run_dir, path) or path
+            try:
+                abs_path = str(Path(path).resolve())
+            except OSError:
+                abs_path = path
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (run_id, updated_at)
+                    VALUES (%s, NOW()) ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO assets (
+                      run_id, kind, rel_path, abs_path, sha256, bytes, provenance_json
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (run_id, kind, rel_path) DO UPDATE SET
+                      abs_path = EXCLUDED.abs_path,
+                      sha256 = COALESCE(EXCLUDED.sha256, assets.sha256),
+                      bytes = COALESCE(EXCLUDED.bytes, assets.bytes),
+                      provenance_json = EXCLUDED.provenance_json
+                    """,
+                    (
+                        run_id,
+                        kind,
+                        rel,
+                        abs_path,
+                        sha256,
+                        bytes_size,
+                        _json(provenance or {}),
+                    ),
+                )
+        return True
+
+    return bool(_safe(_do))
+
+
+def migrate_filesystem_runs(*, limit: int | None = None) -> dict[str, Any]:
+    """Backfill DB from existing runs/*/meta (manifest, prompts, qc, upload paths)."""
+    from .manifest import RUNS_DIR, load_manifest
+
+    if not database_url():
+        return {"ok": False, "error": "DATABASE_URL fehlt", "migrated": 0}
+    if not ensure_schema():
+        return {"ok": False, "error": last_error() or "schema failed", "migrated": 0}
+
+    if not RUNS_DIR.exists():
+        return {"ok": True, "migrated": 0, "skipped": 0, "errors": []}
+
+    runs = sorted(
+        [
+            p
+            for p in RUNS_DIR.iterdir()
+            if p.is_dir() and (p / "meta" / "manifest.json").exists()
+        ],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if limit is not None:
+        runs = runs[: max(0, limit)]
+
+    migrated = 0
+    skipped = 0
+    errors: list[str] = []
+    for run_dir in runs:
+        try:
+            manifest = load_manifest(run_dir)
+            upsert_run(manifest)
+            # Prompts
+            meta = run_dir / "meta"
+            prompts: dict[str, str] = {}
+            files: dict[str, str] = {}
+            for kind, name in (
+                ("scene", "scene_prompt.txt"),
+                ("seedance", "seedance_prompt.txt"),
+                ("thumbnail", "thumbnail_prompt.txt"),
+            ):
+                path = meta / name
+                if path.is_file():
+                    prompts[kind] = path.read_text(encoding="utf-8").strip()
+                    files[kind] = f"meta/{name}"
+            hard_rules = None
+            prompts_json = meta / "prompts.json"
+            if prompts_json.is_file():
+                try:
+                    sidecar = json.loads(prompts_json.read_text(encoding="utf-8"))
+                    hard_rules = sidecar.get("hard_rules")
+                except json.JSONDecodeError:
+                    hard_rules = None
+            if prompts:
+                upsert_prompts(
+                    manifest.run_id, prompts, hard_rules=hard_rules, files=files
+                )
+            # QC files
+            for kind, fname in (
+                ("draft", "qc_draft.json"),
+                ("final_loop", "qc_final_loop.json"),
+            ):
+                qc_path = meta / fname
+                if qc_path.is_file():
+                    try:
+                        payload = json.loads(qc_path.read_text(encoding="utf-8"))
+                    except json.JSONDecodeError:
+                        continue
+                    insert_qc(
+                        manifest.run_id,
+                        kind=kind,
+                        payload=payload if isinstance(payload, dict) else {},
+                        path=f"meta/{fname}",
+                    )
+            # Upload package paths (out/)
+            out = run_dir / "out"
+            title = ""
+            description = ""
+            tags: list[str] = []
+            if (out / "title.txt").is_file():
+                title = (out / "title.txt").read_text(encoding="utf-8").strip()
+            if (out / "description.txt").is_file():
+                description = (out / "description.txt").read_text(encoding="utf-8")
+            if (out / "tags.txt").is_file():
+                tags = [
+                    ln.strip()
+                    for ln in (out / "tags.txt").read_text(encoding="utf-8").splitlines()
+                    if ln.strip()
+                ]
+            video_rel = None
+            for name in (
+                "full_180min_1080p.mp4",
+                "full_90min_1080p.mp4",
+                "final_loop_1080p.mp4",
+                "draft_30s.mp4",
+            ):
+                if (out / name).is_file():
+                    video_rel = f"out/{name}"
+                    break
+            if not video_rel and out.is_dir():
+                for p in sorted(out.glob("full_*min_1080p.mp4")):
+                    video_rel = f"out/{p.name}"
+                    break
+            if getattr(manifest, "full_path", None):
+                video_rel = _rel_to_run(run_dir, manifest.full_path) or video_rel
+            thumb_rel = "out/thumbnail.png" if (out / "thumbnail.png").is_file() else None
+            wizard = (manifest.research or {}).get("wizard") or {}
+            upsert_upload_package(
+                manifest.run_id,
+                title=title or (manifest.title or ""),
+                description=description or (manifest.description or ""),
+                tags=tags,
+                midroll_seconds=0,
+                privacy_status="private",
+                video_rel=video_rel,
+                thumbnail_rel=thumb_rel,
+                youtube_video_id=wizard.get("youtube_video_id"),
+                youtube_url=wizard.get("youtube_url"),
+            )
+            migrated += 1
+        except Exception as exc:  # noqa: BLE001
+            skipped += 1
+            errors.append(f"{run_dir.name}: {exc}")
+    return {
+        "ok": True,
+        "migrated": migrated,
+        "skipped": skipped,
+        "errors": errors[:20],
+        "total_seen": len(runs),
+    }
+
+
+def status() -> dict[str, Any]:
+    probe = ping()
+    return {
+        "configured": probe["configured"],
+        "ok": probe["ok"],
+        "error": probe.get("error") or last_error(),
+        "schema_ready": _SCHEMA_READY,
+        "env_var": "DATABASE_URL",
+        "migrations_dir": str(MIGRATIONS_DIR),
+    }

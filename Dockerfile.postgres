@@ -1,0 +1,9 @@
+# Optional custom Postgres image (QualiFi-style Dockerfile + env connection).
+# Prefer docker-compose.yml for day-to-day; this image bakes in the schema.
+FROM postgres:16-alpine
+
+ENV POSTGRES_USER=loop \
+    POSTGRES_PASSWORD=loop \
+    POSTGRES_DB=loop
+
+COPY migrations/001_init.sql /docker-entrypoint-initdb.d/001_init.sql

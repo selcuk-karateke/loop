@@ -5,7 +5,8 @@
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
 - Lange Schritte (Szenen, Seedance/Audio, Draft, Final-Loop) laufen als Hintergrund-Jobs (`POST` → `GET /api/jobs/{id}`); die UI pollt, statt Minuten-lange Requests offen zu halten (vermeidet „Failed to fetch“)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, OpenRouter, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
-- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`)
+- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`, `DATABASE_URL`)
+- **Postgres** (optional, QualiFi/Manager-Muster): `docker compose up -d` oder lokaler Postgres + `DATABASE_URL` in `.env`. Speichert Metadaten (Runs, Jobs, Prompts, QC, Upload-Pakete, Asset-**Pfade**) — keine Media-Blobs. Ohne URL bleibt alles dateibasiert. API spiegelt beim Start (`LOOP_DB_MIGRATE_ON_START=1`) vorhandene `runs/*/meta` → DB; manuell: `sleep-video db-migrate`
 - OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Chips nur aus OpenRouter
 - Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche
@@ -29,7 +30,7 @@
 - FFmpeg: Mix, Draft, Seam-Checks, Loudnorm, QC, 1080p-Export
 - CLI: `sleep-video start` / `generate` / `preview` / `continue --yes`
 - Runs unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
-- Keine Datenbank; YouTube-Upload nur nach bewusstem OAuth-Consent (nicht automatisch)
+- Metadaten optional in Postgres (`DATABASE_URL`); Media weiterhin unter `runs/`; YouTube-Upload nur nach bewusstem OAuth-Consent (nicht automatisch)
 - Theme-YAML nur als Referenz unter `themes/examples/` — Runtime lädt keine YAML
 
 ## YouTube OAuth Upload
@@ -63,6 +64,25 @@ YouTube trennt inzwischen Buckets (Stand Doku 2025/2026):
 
 Bei Quota-Erschöpfung: Upload schlägt mit klarer API-Fehlermeldung fehl; Recherche bleibt separat betroffen.
 
+## Postgres
+
+```bash
+# Variante A — Docker (compose + Dockerfile.postgres)
+docker compose up -d
+
+# Variante B — lokaler Postgres
+# CREATE USER loop WITH PASSWORD 'loop'; CREATE DATABASE loop OWNER loop;
+
+# .env (siehe .env.example)
+DATABASE_URL=postgresql://loop:loop@127.0.0.1:5432/loop
+
+# Schema + bestehende Runs spiegeln
+sleep-video db-migrate
+```
+
+Tabellen: `runs`, `jobs`, `prompts`, `qc_results`, `upload_packages`, `assets`, `schema_migrations`.  
+Nur Metadaten und Storage-Pfade — keine Media-Blobs.
+
 ## Start
 
 ```bash
@@ -77,6 +97,7 @@ cd web && npm install && npm run dev   # :4317
 
 # CLI
 sleep-video doctor
+sleep-video db-migrate   # optional: runs/*/meta → Postgres
 sleep-video start --topic "Dein Thema" --minutes 180
 sleep-video generate --run runs/<id>   # Higgsfield HTTP (Credits auf API-Key)
 sleep-video preview --run runs/<id>

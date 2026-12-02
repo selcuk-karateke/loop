@@ -273,7 +273,34 @@ def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
     (meta / "prompts.json").write_text(
         json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    _persist_prompts_db(run_dir, enforced, sidecar.get("hard_rules"), paths)
     return paths
+
+
+def _persist_prompts_db(
+    run_dir: Path,
+    prompts: dict[str, str],
+    hard_rules: Any,
+    files: dict[str, str],
+) -> None:
+    try:
+        from . import db as loop_db
+        from .manifest import load_manifest
+
+        run_id = None
+        try:
+            run_id = load_manifest(run_dir).run_id
+        except Exception:  # noqa: BLE001
+            run_id = Path(run_dir).name
+        if run_id:
+            loop_db.upsert_prompts(
+                run_id,
+                prompts,
+                hard_rules=hard_rules if isinstance(hard_rules, dict) else None,
+                files=files,
+            )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def read_prompt_files(run_dir: Path) -> dict[str, str]:
@@ -315,6 +342,12 @@ def apply_prompt_overrides(
     sidecar["files"] = {k: f"meta/{PROMPT_FILES[k]}" for k in current}
     sidecar_path.write_text(
         json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    _persist_prompts_db(
+        run_dir,
+        current,
+        sidecar.get("hard_rules"),
+        {k: f"meta/{PROMPT_FILES[k]}" for k in current},
     )
     return current
 

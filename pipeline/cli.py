@@ -66,6 +66,36 @@ def doctor() -> None:
         console.print(f"Letzter Run: {latest}")
     else:
         console.print("Noch keine Runs.")
+    from . import db as loop_db
+
+    pg = loop_db.status()
+    if not pg.get("configured"):
+        console.print("[yellow]Postgres:[/yellow] DATABASE_URL fehlt — nur Dateisystem")
+    elif pg.get("ok"):
+        console.print("[green]✓[/green] Postgres erreichbar (DATABASE_URL)")
+    else:
+        console.print(f"[red]Postgres:[/red] {pg.get('error')}")
+
+
+@app.command("db-migrate")
+def db_migrate(
+    limit: Optional[int] = typer.Option(
+        None, "--limit", help="Max. Anzahl Runs aus runs/ spiegeln"
+    ),
+) -> None:
+    """Schema anlegen und bestehende runs/*/meta nach Postgres spiegeln."""
+    from . import db as loop_db
+
+    if not loop_db.configured():
+        console.print("[red]DATABASE_URL fehlt in .env[/red]")
+        raise typer.Exit(1)
+    if not loop_db.ensure_schema():
+        console.print(f"[red]Schema fehlgeschlagen:[/red] {loop_db.last_error()}")
+        raise typer.Exit(1)
+    result = loop_db.migrate_filesystem_runs(limit=limit)
+    console.print(result)
+    if not result.get("ok"):
+        raise typer.Exit(1)
 
 
 @app.command("start")
