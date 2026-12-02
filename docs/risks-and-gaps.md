@@ -21,7 +21,7 @@
 6. **Lautheit −16 LUFS / True Peak −1.5 dB** — **eigene Loop-Werte** in Theme/Mix.
 7. **Job-IDs und Prompts in `meta/provenance.json`** für Reproduzierbarkeit und Credits-Audit.
 8. **SFX-Gains trennen** nur bei getrennten Spuren; bei Seedance-`sfx_clip` nur Gesamtlautstärke.
-9. **Projekt Zero nicht hineinzwingen** — anderes Produkt (Social/Spotify); nur Ideen klauen.
+9. **Projekt Zero nicht hineinzwingen** — anderes Produkt (Social/Spotify); nur Ideen klauen. Langfristig: gemeinsamer Kern + Plattform-Adapter (`docs/architecture-shared-core.md`), kein Merge.
 10. **Rechtliches / KI-Kennzeichnung** und stabile Upload-Metadaten (Titel, Beschreibung, Tags) vor dem manuellen Upload.
 
 # Projekt Zero & bestehende Repos

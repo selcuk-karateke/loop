@@ -1,0 +1,22 @@
+---
+description: Langfristige Content-Pipeline-Architektur — gemeinsamer Kern, dünne Plattform-Adapter
+alwaysApply: true
+---
+
+# Shared Content Core (Architektur-Regel)
+
+Langfristige Vision für Content-Pipelines in diesem Workspace (Loop und verwandte Pipelines):
+
+1. **Gemeinsames Datenmodell** für Assets und Metadaten — eine Quelle speist Instagram-Posts und YouTube-Videos (sowie Spotify wo relevant).
+2. **Upload-Abstraktion** — Interface pro Plattform; der Kern ruft keine Plattform-APIs direkt auf, nur Adapter.
+3. **Ein Job-Runner** für alle Pipelines — ein Job-Status und eine Debug-Stelle für alles.
+
+Zielbild: Content einmal anlegen, gezielt auf YouTube, Instagram und Spotify verteilen; plattformspezifische Anpassungen nur in den Adaptern.
+
+## Verbindliche Abgrenzung
+
+- **Projekt Zero nicht in Loop hineinzwingen.** Anderes Produkt (Social-Cards vs. Sleep-Loops). Nur Ideen klauen (Packaging, Credential-Trennung, wiederholbare Stages).
+- Konvergenz heißt: geteilter Kern + Adapter — nicht Zero-Code nach Loop kopieren oder Loop auf Zero umbauen.
+- Kurzfristig Loop eigenständig und lauffähig halten; Architektur-Schritte nur bewusst und inkrementell.
+
+Bei neuen Upload-/Publish-/Job-Features: Adapter-Grenze und gemeinsames Asset/Metadaten-Modell bevorzugen statt neuer Direkt-Integrationen im Kern.

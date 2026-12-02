@@ -1,6 +1,6 @@
 # Vor der Umsetzung — verbindliche Korrekturen
 
-**Loop bleibt eigenständig.** Fremd-Repos (Project Zero, BGM-Pipelines usw.) wurden hier nicht als Quelle übernommen; was sich daraus lohnt, bleibt offen.
+**Loop bleibt eigenständig.** Fremd-Repos (Project Zero, BGM-Pipelines usw.) wurden hier nicht als Quelle übernommen; was sich daraus lohnt, bleibt offen. Langfristige Vision: geteilter Kern + dünne Plattform-Adapter — siehe `docs/architecture-shared-core.md` (Zero nicht hineinzwingen).
 
 Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächsten Implementierungsschritt (Higgsfield-Worker, belastbarer Testlauf).
 
