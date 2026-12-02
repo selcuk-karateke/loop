@@ -44,6 +44,39 @@ function dbToLinearVolume(db: number): number {
   return Math.min(1, Math.max(0, Math.pow(10, db / 20)));
 }
 
+/** Map backend draft/Seedance errors to a clear German line for creators. */
+function friendlyDraftError(raw: string): string {
+  const msg = raw.trim();
+  if (
+    /raw\/loop\.mp4|Video-Loop|Videoloop|Seedance-Videoloop fehlt/i.test(msg)
+  ) {
+    return (
+      "Seedance-Videoloop fehlt — meist MCP-Timeout (Inbox wartet auf Result) " +
+      "oder Higgsfield nicht verbunden. Unter Verbindungen MCP autorisieren, " +
+      "dann „Ambiente-Audio erzeugen“ erneut — oder Testmodus für Sample-Loop."
+    );
+  }
+  if (/MCP-Job .+ Timeout|MCP-Timeout|mcp_inbox/i.test(msg)) {
+    return (
+      "Seedance per MCP abgelaufen (Timeout/Inbox). " +
+      "Kein reiner UI-Fehler — Higgsfield-MCP verbinden oder Inbox-Result ablegen."
+    );
+  }
+  return msg.replace(/^Audio ok,\s*/i, "");
+}
+
+/** Human labels for audio option rows coming from the API. */
+function audioOptionLabel(opt: { label?: string; kind?: string }): string {
+  const raw = (opt.label || "").trim();
+  if (/piano-layer/i.test(raw) || raw === "Klavier-Layer") {
+    return raw.replace(/Piano-Layer/i, "Klavier-Layer");
+  }
+  if (opt.kind === "music" && /unter Ambient/i.test(raw)) {
+    return "Klavier-Layer";
+  }
+  return raw || (opt.kind === "music" ? "Klavier-Layer" : "Audio");
+}
+
 /** <audio> whose volume tracks a live gain_db (preview only; mix still uses API). */
 function LiveGainAudio({
   src,
@@ -677,7 +710,7 @@ export default function App() {
         force: true,
       });
       setRun(updated);
-    }, testMode ? "Test-Optionen (Sample)…" : "Generiere Optionen…");
+    }, testMode ? "Sample-Option erzeugen…" : "Option generieren…");
 
   const pickScene = (id: string) =>
     wrap(async () => {
@@ -701,22 +734,27 @@ export default function App() {
           setMusicGainDb(musicOpt.gain_db);
         }
       }
-    }, "Warte auf Seedance / Audio laden…");
+    }, "Ambiente-Audio erzeugen…");
 
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.approveAudio(
-        run.run_id,
-        approved,
-        musicGainDb ?? undefined,
-      );
-      setRun(updated);
-      if (!approved) {
-        setLocalError("Audio abgelehnt — Schritt bleibt offen.");
-        return;
+      try {
+        const updated = await api.approveAudio(
+          run.run_id,
+          approved,
+          musicGainDb ?? undefined,
+        );
+        setRun(updated);
+        if (!approved) {
+          setLocalError("Audio abgelehnt — Schritt bleibt offen.");
+          return;
+        }
+        if (updated.urls.draft || updated.urls.preview) setStep(5);
+      } catch (e) {
+        const raw = e instanceof Error ? e.message : String(e);
+        throw new Error(friendlyDraftError(raw));
       }
-      if (updated.urls.draft || updated.urls.preview) setStep(5);
     }, approved ? "Audio freigeben & Draft bauen…" : "Audio ablehnen…");
 
   const makePreview = () =>
@@ -1181,7 +1219,6 @@ export default function App() {
                   "Beispiele per KI neu"
                 )}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
               <p className="text-xs text-ash">
                 Quelle:{" "}
                 <span className="text-mist">
@@ -1529,7 +1566,6 @@ export default function App() {
                   "Run starten"
                 )}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
           </section>
         )}
@@ -1612,7 +1648,6 @@ export default function App() {
                   "Recherche aktualisieren"
                 )}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {run.research.trends_proxy ||
             run.research.volume_rank ||
@@ -1838,17 +1873,21 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
             <p className="text-ash">
-              Prompts prüfen, dann „Optionen generieren“ — ruft Higgsfield Open API
-              (soul) auf. Creator-Regeln stehen in den Texten; Thumbnail mit kurzem Text
-              (2–4 Wörter). Ohne Guthaben bleibt der Schritt offen.
+              Prompts prüfen, dann „Option generieren“ — Higgsfield erzeugt
+              Szenenbilder. Thumbnail: kurzer Text (2–4 Wörter). Ohne Guthaben
+              bleibt der Schritt offen.
             </p>
-            <label className="flex items-center gap-2 text-sm text-ash">
+            <label className="flex items-start gap-2 text-sm text-ash">
               <input
                 type="checkbox"
+                className="mt-1"
                 checked={testMode}
                 onChange={(e) => setTestMode(e.target.checked)}
               />
-              Testmodus: drei Sample-Kopien (kein Higgsfield)
+              <span>
+                Testmodus: nutzt lokale Sample-Bilder statt Higgsfield — nur zum
+                Durchklicken der Pipeline, nicht für echte Produktion.
+              </span>
             </label>
             <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
               <p className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -1911,24 +1950,17 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={genScenes}
-                aria-busy={busy && Boolean(statusLabel?.includes("Optionen"))}
+                aria-busy={
+                  busy &&
+                  Boolean(
+                    statusLabel?.includes("Option") ||
+                      statusLabel?.includes("Sample"),
+                  )
+                }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                {busy &&
-                (statusLabel?.includes("Optionen") ||
-                  statusLabel?.includes("Bild") ||
-                  statusLabel?.includes("Sample")) ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel ?? "Generiere Optionen…"}</span>
-                  </>
-                ) : testMode ? (
-                  "Test-Optionen (Sample)"
-                ) : (
-                  "Optionen generieren"
-                )}
+                {testMode ? "Sample-Option erzeugen" : "Option generieren"}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               {sceneOptions.map((opt) => {
@@ -1973,17 +2005,17 @@ export default function App() {
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
               {run.wizard.audio_source === "clip"
-                ? "Umgebungston kommt aus dem Video-Draft als eine gemeinsame Tonspur (Rollen nicht einzeln trennbar)."
-                : "Separate Umgebungsgeräusche plus Musik-WAV — Einzelgains möglich."}{" "}
-              Fehlt brauchbarer Ton, als Testlauf mit Beispieldaten markieren oder auf Ersatz warten.
+                ? "Umgebungston kommt aus dem Seedance-Video als eine Spur (nicht einzeln trennbar)."
+                : "Getrennte Tonspuren (Ambiente + Musik) — Lautstärke einzeln regelbar."}{" "}
+              Fehlt brauchbarer Ton: Testmodus oder erneut erzeugen.
             </p>
             {run.wizard.audio_source ? (
               <p className="text-xs text-ash">
                 Audio-Quelle:{" "}
                 <span className="text-mist">
                   {run.wizard.audio_source === "clip"
-                    ? "clip (eine Spur → nur Gesamtgain vs. Musik)"
-                    : "separate (Beds)"}
+                    ? "eine Spur aus dem Video (nur Gesamtgain vs. Musik)"
+                    : "Getrennte Tonspuren (Ambiente + Musik)"}
                 </span>
               </p>
             ) : null}
@@ -1992,23 +2024,17 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={genAudio}
-                aria-busy={busy && Boolean(statusLabel?.includes("Seedance"))}
+                aria-busy={
+                  busy && Boolean(statusLabel?.includes("Ambiente-Audio"))
+                }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                {busy && statusLabel?.includes("Seedance") ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel}</span>
-                  </>
-                ) : (
-                  "Audio laden"
-                )}
+                Ambiente-Audio erzeugen
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {audioOptions.length === 0 ? (
               <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
-                Noch keine Audio-Dateien — zuerst „Audio laden“ drücken.
+                Noch keine Audio-Dateien — zuerst „Ambiente-Audio erzeugen“.
               </p>
             ) : null}
             <ul className="space-y-5">
@@ -2030,12 +2056,28 @@ export default function App() {
                 return (
                 <li key={opt.id} className="rounded-md border border-mist/10 bg-panel p-4">
                   <p className="font-medium text-mist">
-                    {opt.label}{" "}
-                    <span className="text-xs text-ash">({opt.kind})</span>
+                    {audioOptionLabel(opt)}{" "}
+                    <span className="text-xs text-ash">
+                      (
+                      {opt.kind === "music"
+                        ? "Musik"
+                        : opt.kind === "clip"
+                          ? "Ambiente aus Video"
+                          : opt.kind === "ambience"
+                            ? "Ambiente"
+                            : opt.kind}
+                      )
+                    </span>
                     {opt.is_sample || opt.sample ? (
                       <span className="ml-2 text-xs text-ember">Beispieldaten</span>
                     ) : null}
                   </p>
+                  {opt.kind === "music" ? (
+                    <p className="mt-1 text-xs text-ash">
+                      Leiser Klavier-Akkord unter dem Ambiente (eigene Spur,
+                      Lautstärke separat).
+                    </p>
+                  ) : null}
                   {playUrl ? (
                     <LiveGainAudio src={playUrl} gainDb={liveGainDb} />
                   ) : (
@@ -2073,7 +2115,7 @@ export default function App() {
                     </label>
                   ) : opt.kind === "music" ? (
                     <p className="mt-3 text-xs text-ash">
-                      Lautstärke erscheint nach „Audio laden“ (Wert aus API).
+                      Lautstärke erscheint nach „Ambiente-Audio erzeugen“.
                     </p>
                   ) : null}
                   {opt.kind === "clip" ? (
@@ -2151,12 +2193,15 @@ export default function App() {
               >
                 Nein — Schritt bleibt offen
               </button>
-              <StatusHint
-                busy={busy}
-                match="Audio"
-                label={statusLabel}
-              />
             </div>
+            {run.wizard.draft_error ? (
+              <p
+                className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist"
+                role="alert"
+              >
+                {friendlyDraftError(String(run.wizard.draft_error))}
+              </p>
+            ) : null}
             <Nav busy={busy} onBack={() => setStep(3)} hideNext />
           </section>
         )}
@@ -2181,6 +2226,14 @@ export default function App() {
                 Generatoren: Bild/Video → Higgsfield · Musik → music_gen · Schnitt → FFmpeg
               </p>
             )}
+            {run.wizard.draft_error ? (
+              <p
+                className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist"
+                role="alert"
+              >
+                {friendlyDraftError(String(run.wizard.draft_error))}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2189,16 +2242,8 @@ export default function App() {
                 aria-busy={busy && Boolean(statusLabel?.includes("Draft"))}
                 className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                {busy && statusLabel?.includes("Draft") ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel}</span>
-                  </>
-                ) : (
-                  "30s-Draft erneut rendern"
-                )}
+                30s-Draft erneut rendern
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <div className="space-y-2">
@@ -2255,7 +2300,6 @@ export default function App() {
               >
                 Nein — Schritt bleibt offen
               </button>
-              <StatusHint busy={busy} match="freigeben" label={statusLabel} />
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />
           </section>
@@ -2289,7 +2333,6 @@ export default function App() {
                   "Final-Loop 1080p rendern"
                 )}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {(run.urls.final_loop_seam || run.urls.final_loop) ? (
               <div className="space-y-2">
@@ -2339,7 +2382,6 @@ export default function App() {
                   "Langvideo starten"
                 )}
               </button>
-              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {jobStatus ? (
               <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
@@ -2963,22 +3005,6 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
   );
 }
 
-function StatusHint({
-  busy,
-  label,
-}: {
-  busy: boolean;
-  match?: string;
-  label: string | null | undefined;
-}) {
-  if (!busy || !label) return null;
-  return (
-    <span className="inline-flex items-center gap-2 text-xs text-mist">
-      <span className="spinner" aria-hidden />
-      {label}
-    </span>
-  );
-}
 
 function AccessBar({ access }: { access: AccessStatus | null }) {
   if (!access) {

@@ -912,7 +912,7 @@ def _seed_options(
     music_label = (
         str(music_prof.get("ui_label"))
         if music_prof and music_prof.get("ui_label")
-        else "Piano-Layer (unter Ambient)"
+        else "Klavier-Layer"
     )
     if music_path.exists():
         # Prefer compact MP3 for the browser player (full WAV is ~35 MB)
@@ -921,10 +921,13 @@ def _seed_options(
             if music_preview.exists()
             else "raw/music_bed.wav"
         )
-        note = "Zweite Ebene unter Ambient — Kurzvorschau; volle WAV im Draft."
+        note = (
+            "Klavier-Layer: leiser gehaltener Akkord unter dem Ambiente — "
+            "Kurzvorschau; volle WAV im Draft."
+        )
         if music_prof:
             note = (
-                f"Profil {music_prof.get('label')} · "
+                f"Klavier-Layer ({music_prof.get('label')}) · "
                 "pro Thema/Run anders — Kurzvorschau; volle WAV im Draft."
             )
         audio.append(
@@ -950,14 +953,17 @@ def _seed_options(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": "Piano-Layer (unter Ambient)",
+                "label": "Klavier-Layer",
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": None,
                 "url": None,
                 "sample": True,
                 "enabled_default": True,
-                "note": "Noch nicht erzeugt — „Audio laden“ legt eine thema-eigene Ebene an.",
+                "note": (
+                    "Leiser Klavier-Akkord unter dem Ambiente (3 Min). "
+                    "Noch nicht erzeugt — „Ambiente-Audio erzeugen“ legt ihn an."
+                ),
             }
         )
 
@@ -1477,9 +1483,16 @@ def _generate_audio_sync(run_id: str) -> dict[str, Any]:
     except HiggsfieldError as exc:
         msg = str(exc)
         code = 402 if "credit" in msg.lower() else 503
+        hint = msg
+        if "timeout" in msg.lower() or "mcp" in msg.lower():
+            hint = (
+                f"{msg} — MCP-Timeout/Inbox, kein reiner Codefehler. "
+                "Higgsfield unter Verbindungen autorisieren oder "
+                "meta/mcp_inbox/loop.result.json ablegen."
+            )
         raise HTTPException(
             code,
-            f"Seedance/Audio fehlgeschlagen: {msg}. Schritt bleibt offen.",
+            f"Seedance/Ambiente-Audio fehlgeschlagen: {hint} Schritt bleibt offen.",
         ) from exc
     except FileNotFoundError as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -1639,7 +1652,10 @@ def _approve_audio_draft_sync(
             scene_selected=scene_selected,
         )
         save_manifest(manifest)
-        raise HTTPException(500, f"Audio ok, Draft fehlgeschlagen: {exc}") from exc
+        raise HTTPException(
+            500,
+            f"Audio ok, 30s-Draft fehlgeschlagen: {exc}",
+        ) from exc
     return _run_payload(_load(run_id))
 
 
@@ -1672,7 +1688,12 @@ def _ensure_loop(
             shutil.copy2(bundled, run_dir / "raw" / "loop.mp4")
             return
     raise FileNotFoundError(
-        "Kein Video-Loop in raw/loop.mp4 — Seedance erzeugen oder Testmodus nutzen"
+        "Seedance-Videoloop fehlt (raw/loop.mp4). "
+        "Meist MCP-Timeout oder Inbox ohne Result "
+        "(meta/mcp_inbox/loop.request.json wartet auf loop.result.json) — "
+        "kein reiner Codefehler. Unter „Verbindungen“ Higgsfield-MCP "
+        "autorisieren, dann Ambiente-Audio erneut erzeugen; "
+        "oder Testmodus für Sample-Loop nutzen."
     )
 
 

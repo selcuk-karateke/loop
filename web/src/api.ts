@@ -407,6 +407,7 @@ export type RunPayload = {
     audio_approved?: boolean | null;
     preview_approved?: boolean | null;
     draft_approved?: boolean | null;
+    draft_error?: string | null;
     loop_final_approved?: boolean | null;
     audio_source?: "clip" | "separate" | string | null;
     finalize_mode?: string | null;
@@ -688,8 +689,8 @@ export const api = {
         body: JSON.stringify(body ?? { test_mode: false, force: true }),
       },
       body?.test_mode
-        ? "Test-Optionen (Sample)…"
-        : "Generiere Optionen…",
+        ? "Sample-Option erzeugen…"
+        : "Option generieren…",
     ),
   selectScene: (runId: string, option_id: string) =>
     request<RunPayload>(
@@ -716,7 +717,7 @@ export const api = {
     requestRunJob(
       `/api/runs/${runId}/audio/generate`,
       { method: "POST" },
-      "Warte auf Seedance / Audio laden…",
+      "Ambiente-Audio erzeugen…",
     ),
   approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
     approved

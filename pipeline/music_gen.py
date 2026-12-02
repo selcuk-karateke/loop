@@ -110,7 +110,7 @@ def music_profile(topic: str = "", *, seed: str = "") -> dict[str, Any]:
         "brightness": brightness,
         "label": label,
         "fingerprint": fingerprint,
-        "ui_label": f"Piano-Layer ({label})",
+        "ui_label": f"Klavier-Layer ({label})",
     }
 
 
