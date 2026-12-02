@@ -42,6 +42,8 @@ export default function App() {
   } | null>(null);
   const [musicGainDb, setMusicGainDb] = useState(-18);
   const [access, setAccess] = useState<AccessStatus | null>(null);
+  const [examplesSource, setExamplesSource] = useState<string>("fallback");
+  const [examplesModel, setExamplesModel] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -55,6 +57,17 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
+    // Fresh LLM examples on app start (falls back without OpenRouter)
+    api
+      .generateExamples({ topic: "", per_category: 3 })
+      .then((res) => {
+        setExamples(res.examples ?? []);
+        setExamplesSource(res.source ?? "fallback");
+        setExamplesModel(res.model ?? null);
+      })
+      .catch(() => {
+        /* keep health fallback examples */
+      });
     // Load latest run that already has music/draft so steps 4–5 work immediately
     api
       .preferredRun()
@@ -312,6 +325,35 @@ export default function App() {
               Freies Thema und Look eingeben. Beispiele nur als Vorlage —
               Schlaf, Affirmation, Ambient und andere Loop-Typen.
             </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  wrap(async () => {
+                    const res = await api.generateExamples({
+                      topic,
+                      per_category: 3,
+                    });
+                    setExamples(res.examples ?? []);
+                    setExamplesSource(res.source ?? "fallback");
+                    setExamplesModel(res.model ?? null);
+                    if (res.error) setError(res.error);
+                  })
+                }
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
+              >
+                {busy ? "Generiert…" : "Beispiele per KI neu"}
+              </button>
+              <p className="text-xs text-ash">
+                Quelle:{" "}
+                <span className="text-mist">
+                  {examplesSource === "openrouter"
+                    ? `OpenRouter (${examplesModel ?? "Modell"})`
+                    : "feste Fallbacks"}
+                </span>
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2">
               {examples.map((ex) => (
                 <button
@@ -870,7 +912,7 @@ function AccessBar({ access }: { access: AccessStatus | null }) {
     return (
       <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
         <p className="mx-auto max-w-6xl text-xs text-mist">
-          Zugänge: alle gesetzt (FFmpeg, Higgsfield, YouTube Data API)
+          Zugänge: alle gesetzt (FFmpeg, Higgsfield, YouTube Data API, OpenRouter)
         </p>
       </div>
     );

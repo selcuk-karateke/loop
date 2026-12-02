@@ -87,6 +87,15 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
         "env": ("YOUTUBE_API_KEY", "YOUTUBE_DATA_API_KEY", "GOOGLE_API_KEY"),
         "detail": "Recherche mit Views; ohne Key nur HTML-Scrape oder Skip",
     },
+    {
+        "id": "openrouter",
+        "name": "OpenRouter",
+        "kind": "api_key",
+        "required": False,
+        "required_label": "Optional",
+        "env": ("OPENROUTER_API_KEY",),
+        "detail": "LLM für frische Themen-/Look-Beispiele; ohne Key feste Fallbacks",
+    },
 ]
 
 

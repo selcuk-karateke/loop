@@ -16,6 +16,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .access import access_status, load_project_env
+from .llm import (
+    DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL,
+    FALLBACK_EXAMPLES,
+    generate_look_examples,
+    openrouter_api_key,
+    resolve_model,
+)
 
 load_project_env()
 from .assemble import (
@@ -50,38 +57,8 @@ app.add_middleware(
 
 FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
 JOBS: dict[str, dict[str, Any]] = {}
-LOOK_EXAMPLES = [
-    {
-        "id": "schlaf-regen",
-        "category": "Schlaf",
-        "topic": "Regen & Kamin",
-        "look": "Holzhütte, Kaminlicht, Regen am Fenster, ruhige Amber-Töne",
-    },
-    {
-        "id": "affirmation-morgen",
-        "category": "Affirmation",
-        "topic": "Morgen-Affirmationen",
-        "look": "Helles Softlicht, sanfte Pastelltöne, ruhige Textflächen, clean",
-    },
-    {
-        "id": "ambient-weltraum",
-        "category": "Ambient",
-        "topic": "Weltraum Ambient",
-        "look": "Tiefer Weltraum, langsame Sterne, kühle Blau-Schwarz-Palette",
-    },
-    {
-        "id": "lofi-studie",
-        "category": "Lofi",
-        "topic": "Lofi Study Room",
-        "look": "Schreibtisch bei Nacht, warmes Lampenlicht, Regenfenster, analog",
-    },
-    {
-        "id": "natur-bach",
-        "category": "Natur",
-        "topic": "Bachlauf im Wald",
-        "look": "Moosiger Wald, fließendes Wasser, weiches Tageslicht, Grün-Töne",
-    },
-]
+# Static fallback; dynamic examples come from pipeline.llm via OpenRouter
+LOOK_EXAMPLES = list(FALLBACK_EXAMPLES)
 
 
 class StartBody(BaseModel):
@@ -109,6 +86,12 @@ class MusicGainBody(BaseModel):
 class LookUpdate(BaseModel):
     topic: str
     look: str
+
+
+class ExamplesGenerateBody(BaseModel):
+    topic: str = ""
+    model: str | None = None
+    per_category: int = Field(default=3, ge=3, le=5)
 
 
 def _now() -> str:
@@ -187,6 +170,9 @@ def health() -> dict[str, Any]:
         "error": ffmpeg_error,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
         "examples": LOOK_EXAMPLES,
+        "examples_source": "fallback",
+        "openrouter_configured": bool(openrouter_api_key()),
+        "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
         "access": access,
     }
 
@@ -199,7 +185,35 @@ def get_access() -> dict[str, Any]:
 
 @app.get("/api/examples")
 def examples() -> dict[str, Any]:
-    return {"examples": LOOK_EXAMPLES}
+    """Return static fallback examples (no LLM call)."""
+    return {
+        "examples": LOOK_EXAMPLES,
+        "source": "fallback",
+        "model": None,
+        "openrouter_configured": bool(openrouter_api_key()),
+        "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
+    }
+
+
+@app.post("/api/examples/generate")
+def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any]:
+    """Generate fresh topic/look examples via OpenRouter, or fall back to static list."""
+    body = body or ExamplesGenerateBody()
+    result = generate_look_examples(
+        topic_hint=body.topic,
+        model=body.model,
+        per_category=body.per_category,
+    )
+    return {
+        "examples": result.get("examples") or LOOK_EXAMPLES,
+        "source": result.get("source") or "fallback",
+        "model": result.get("model") or resolve_model(body.model),
+        "ok": bool(result.get("ok")),
+        "error": result.get("error"),
+        "note": result.get("note"),
+        "openrouter_configured": bool(openrouter_api_key()),
+        "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
+    }
 
 
 @app.post("/api/runs")

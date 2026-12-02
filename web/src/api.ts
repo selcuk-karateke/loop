@@ -163,8 +163,24 @@ export const api = {
       examples: Example[];
       full_minutes_default: number;
       access?: AccessStatus;
+      openrouter_configured?: boolean;
+      openrouter_default_model?: string;
     }>("/api/health"),
   access: () => request<AccessStatus>("/api/access"),
+  generateExamples: (body?: { topic?: string; model?: string; per_category?: number }) =>
+    request<{
+      examples: Example[];
+      source: string;
+      model?: string | null;
+      ok?: boolean;
+      error?: string | null;
+      note?: string;
+      openrouter_configured?: boolean;
+      openrouter_default_model?: string;
+    }>("/api/examples/generate", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
   listRuns: () =>
     request<{ runs: { run_id: string; topic: string; stage: string; updated_at: string }[] }>(
       "/api/runs",
