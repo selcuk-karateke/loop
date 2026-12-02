@@ -2104,6 +2104,7 @@ def youtube_oauth_status() -> dict[str, Any]:
     return status
 
 
+@app.post("/api/youtube/oauth/start")
 @app.get("/api/youtube/oauth/start")
 def youtube_oauth_start() -> dict[str, Any]:
     from .youtube_upload import SETUP_HELP, build_auth_url, oauth_configured

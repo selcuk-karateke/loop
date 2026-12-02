@@ -117,9 +117,19 @@ export default function App() {
   const [examplesSource, setExamplesSource] = useState<string>("openrouter");
   const [examplesModel, setExamplesModel] = useState<string | null>(null);
   const [testMode, setTestMode] = useState(false);
+  const [mainPanel, setMainPanel] = useState<"pipeline" | "connections">(
+    "pipeline",
+  );
   const [ytOAuth, setYtOAuth] = useState<{
     configured: boolean;
     authorized: boolean;
+    redirect_uri: string;
+    setup_help?: string | null;
+  } | null>(null);
+  const [hfOAuth, setHfOAuth] = useState<{
+    configured: boolean;
+    authorized: boolean;
+    access_token_valid?: boolean;
     redirect_uri: string;
     setup_help?: string | null;
   } | null>(null);
@@ -389,6 +399,12 @@ export default function App() {
           .then(setYtOAuth)
           .catch(() => undefined);
       }
+      if (ev.data?.type === "loop-higgsfield-mcp-oauth" && ev.data?.ok) {
+        void api
+          .higgsfieldOAuthStatus()
+          .then(setHfOAuth)
+          .catch(() => undefined);
+      }
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
@@ -414,6 +430,48 @@ export default function App() {
       });
   }, []);
 
+  // After Higgsfield MCP OAuth callback → /?higgsfield_oauth=ok
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("higgsfield_oauth") !== "ok") return;
+    setMainPanel("connections");
+    void api
+      .higgsfieldOAuthStatus()
+      .then((s) => {
+        setHfOAuth(s);
+        if (s.authorized) setLocalError(null);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        params.delete("higgsfield_oauth");
+        const next = `${window.location.pathname}${
+          params.toString() ? `?${params}` : ""
+        }${window.location.hash}`;
+        window.history.replaceState({}, "", next);
+      });
+  }, []);
+
+  // Connections panel: always refresh both OAuth statuses when opened
+  useEffect(() => {
+    if (mainPanel !== "connections") return;
+    let cancelled = false;
+    void api
+      .youtubeOAuthStatus()
+      .then((s) => {
+        if (!cancelled) setYtOAuth(s);
+      })
+      .catch(() => undefined);
+    void api
+      .higgsfieldOAuthStatus()
+      .then((s) => {
+        if (!cancelled) setHfOAuth(s);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mainPanel]);
+
   const connectYouTube = () =>
     wrap(async () => {
       const status = await api.youtubeOAuthStatus();
@@ -433,9 +491,39 @@ export default function App() {
         );
         return;
       }
-      // Full redirect to Google — no manual URL copy
-      window.location.assign(start.auth_url);
+      // Keep opener so callback can postMessage status refresh
+      const popup = window.open(
+        start.auth_url,
+        "loop-youtube-oauth",
+        "width=560,height=720",
+      );
+      if (!popup) {
+        window.location.assign(start.auth_url);
+      }
     }, "YouTube autorisieren…");
+
+  const connectHiggsfield = () =>
+    wrap(async () => {
+      const status = await api.higgsfieldOAuthStatus();
+      setHfOAuth(status);
+      const start = await api.higgsfieldOAuthStart();
+      if (!start.ok || !start.auth_url) {
+        setLocalError(
+          start.error ||
+            start.setup_help ||
+            "Higgsfield-OAuth-Start fehlgeschlagen",
+        );
+        return;
+      }
+      const popup = window.open(
+        start.auth_url,
+        "loop-higgsfield-oauth",
+        "width=560,height=720",
+      );
+      if (!popup) {
+        window.location.assign(start.auth_url);
+      }
+    }, "Higgsfield autorisieren…");
 
   const publishToYouTube = () =>
     wrap(async () => {
@@ -718,36 +806,71 @@ export default function App() {
               Sieben Schritte · CLI-Backend · kein Upload
             </p>
           </div>
-          {run ? (
-            <div className="text-right text-xs text-ash">
-              <p>
-                Run <span className="text-mist">{run.run_id}</span>
-              </p>
-              <p className="mt-1">Status · {run.stage}</p>
-              {run.wizard?.is_sample_run ? (
-                <p className="mt-1 text-ember">Beispieldaten</p>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        <ol className="mx-auto mt-6 flex max-w-6xl gap-2 overflow-x-auto pb-1">
-          {STAGES.map((s) => (
-            <li key={s.id}>
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
+                data-testid="nav-pipeline"
                 disabled={busy}
-                onClick={() => goToStep(s.id)}
-                className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-                  step === s.id
+                onClick={() => setMainPanel("pipeline")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                  mainPanel === "pipeline"
                     ? "bg-ember text-ink"
                     : "bg-panel text-ash hover:text-mist"
                 }`}
               >
-                {s.id}. {s.title}
+                Pipeline
               </button>
-            </li>
-          ))}
-        </ol>
+              <button
+                type="button"
+                data-testid="nav-connections"
+                disabled={busy}
+                onClick={() => setMainPanel("connections")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                  mainPanel === "connections"
+                    ? "bg-ember text-ink"
+                    : "bg-panel text-ash hover:text-mist"
+                }`}
+              >
+                Verbindungen
+              </button>
+            </div>
+            {run ? (
+              <div className="text-right text-xs text-ash">
+                <p>
+                  Run <span className="text-mist">{run.run_id}</span>
+                </p>
+                <p className="mt-1">Status · {run.stage}</p>
+                {run.wizard?.is_sample_run ? (
+                  <p className="mt-1 text-ember">Beispieldaten</p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {mainPanel === "pipeline" ? (
+          <ol className="mx-auto mt-6 flex max-w-6xl gap-2 overflow-x-auto pb-1">
+            {STAGES.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMainPanel("pipeline");
+                    goToStep(s.id);
+                  }}
+                  className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+                    step === s.id
+                      ? "bg-ember text-ink"
+                      : "bg-panel text-ash hover:text-mist"
+                  }`}
+                >
+                  {s.id}. {s.title}
+                </button>
+              </li>
+            ))}
+          </ol>
+        ) : null}
       </header>
 
       <main className="mx-auto max-w-6xl px-5 py-10 md:px-10">
@@ -769,7 +892,150 @@ export default function App() {
             </button>
           </div>
         ) : null}
-        {step === 1 && (
+        {mainPanel === "connections" ? (
+          <section
+            className="animate-rise space-y-8"
+            data-testid="connections-panel"
+          >
+            <div>
+              <h1 className="font-display text-4xl text-glow">Verbindungen</h1>
+              <p className="mt-2 max-w-2xl text-ash">
+                OAuth für Higgsfield-MCP (Plan-Credits) und YouTube-Upload —
+                einmal verbinden, danach nutzt die Pipeline die Tokens
+                automatisch.
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <article className="space-y-4 rounded-md border border-mist/15 bg-panel/40 p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-2xl text-mist">
+                      Higgsfield
+                    </h2>
+                    <p className="mt-1 text-sm text-ash">
+                      MCP Plan-Credits · Bearer für direkten MCP-HTTP
+                    </p>
+                  </div>
+                  <span
+                    data-testid="higgsfield-oauth-status"
+                    className={`shrink-0 rounded-md border px-2.5 py-1 text-xs ${
+                      hfOAuth?.authorized
+                        ? "border-ember/50 bg-ember/15 text-ember"
+                        : "border-mist/20 text-ash"
+                    }`}
+                  >
+                    {hfOAuth == null
+                      ? "Status…"
+                      : hfOAuth.authorized
+                        ? "verbunden"
+                        : "nicht verbunden"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="higgsfield-connect-btn"
+                  disabled={busy || hfOAuth?.authorized === true}
+                  onClick={() => void connectHiggsfield()}
+                  className="rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 hover:bg-mist/15 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("Higgsfield")
+                    ? statusLabel
+                    : hfOAuth?.authorized
+                      ? "Higgsfield verbunden"
+                      : "Higgsfield verbinden"}
+                </button>
+                {hfOAuth?.authorized ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="ml-2 rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash"
+                    onClick={() =>
+                      wrap(async () => {
+                        await api.higgsfieldOAuthDisconnect();
+                        setHfOAuth(await api.higgsfieldOAuthStatus());
+                      }, "Higgsfield trennen…")
+                    }
+                  >
+                    Trennen
+                  </button>
+                ) : null}
+                {hfOAuth ? (
+                  <p className="text-xs text-ash">
+                    {hfOAuth.authorized
+                      ? "Access-Token aktiv (HIGGSFIELD_MCP_BEARER / cache)."
+                      : "Noch kein Token — Button öffnet den Higgsfield-Login."}
+                    {" · "}Redirect: {hfOAuth.redirect_uri}
+                  </p>
+                ) : null}
+              </article>
+
+              <article className="space-y-4 rounded-md border border-mist/15 bg-panel/40 p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-2xl text-mist">YouTube</h2>
+                    <p className="mt-1 text-sm text-ash">
+                      Upload-OAuth · getrennt vom YouTube Data API-Key
+                    </p>
+                  </div>
+                  <span
+                    data-testid="youtube-oauth-status"
+                    className={`shrink-0 rounded-md border px-2.5 py-1 text-xs ${
+                      ytOAuth?.authorized
+                        ? "border-ember/50 bg-ember/15 text-ember"
+                        : "border-mist/20 text-ash"
+                    }`}
+                  >
+                    {ytOAuth == null
+                      ? "Status…"
+                      : ytOAuth.authorized
+                        ? "verbunden"
+                        : "nicht verbunden"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="youtube-connect-btn-connections"
+                  disabled={busy || ytOAuth?.authorized === true}
+                  onClick={() => void connectYouTube()}
+                  className="rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 hover:bg-mist/15 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("YouTube autorisieren")
+                    ? statusLabel
+                    : ytOAuth?.authorized
+                      ? "YouTube verbunden"
+                      : "YouTube verbinden"}
+                </button>
+                {ytOAuth?.authorized ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="ml-2 rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash"
+                    onClick={() =>
+                      wrap(async () => {
+                        await api.youtubeOAuthDisconnect();
+                        setYtOAuth(await api.youtubeOAuthStatus());
+                      }, "YouTube trennen…")
+                    }
+                  >
+                    Trennen
+                  </button>
+                ) : null}
+                {ytOAuth ? (
+                  <p className="text-xs text-ash">
+                    {ytOAuth.authorized
+                      ? "Konto autorisiert — Refresh-Token lokal unter cache/youtube_oauth/"
+                      : ytOAuth.configured
+                        ? "Client gesetzt — noch nicht autorisiert."
+                        : "Kein OAuth-Client — YOUTUBE_OAUTH_CLIENT_ID/SECRET in .env."}
+                    {" · "}Redirect: {ytOAuth.redirect_uri}
+                  </p>
+                ) : null}
+              </article>
+            </div>
+          </section>
+        ) : null}
+        {mainPanel === "pipeline" && step === 1 && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
             <p className="max-w-2xl text-ash">
@@ -1034,7 +1300,7 @@ export default function App() {
           <p className="text-ash">Lade vorhandenen Run… oder starte Schritt 1.</p>
         ) : null}
 
-        {step === 2 && run && (
+        {mainPanel === "pipeline" && step === 2 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
             <p className="text-ash">
@@ -1331,7 +1597,7 @@ export default function App() {
           </section>
         )}
 
-        {step === 3 && run && (
+        {mainPanel === "pipeline" && step === 3 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
             <p className="text-ash">
@@ -1465,7 +1731,7 @@ export default function App() {
           </section>
         )}
 
-        {step === 4 && run && (
+        {mainPanel === "pipeline" && step === 4 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
@@ -1658,7 +1924,7 @@ export default function App() {
           </section>
         )}
 
-        {step === 5 && run && (
+        {mainPanel === "pipeline" && step === 5 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">5 · 30s-Draft</h1>
             <p className="text-ash">
@@ -1758,7 +2024,7 @@ export default function App() {
           </section>
         )}
 
-        {step === 6 && run && (
+        {mainPanel === "pipeline" && step === 6 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">6 · Final-Loop & Langvideo</h1>
             <p className="text-ash">
@@ -1845,7 +2111,7 @@ export default function App() {
           </section>
         )}
 
-        {step === 7 && run && (
+        {mainPanel === "pipeline" && step === 7 && run && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">7 · Ausgabe & Download</h1>
             <p className="text-ash">
@@ -2134,10 +2400,8 @@ export default function App() {
                   {busy && statusLabel?.includes("autorisieren")
                     ? statusLabel
                     : ytOAuth?.authorized
-                      ? "Mit YouTube verbunden"
-                      : ytOAuth?.configured
-                        ? "Mit YouTube verbinden · Autorisieren"
-                        : "Mit YouTube verbinden"}
+                      ? "YouTube verbunden"
+                      : "YouTube verbinden"}
                 </button>
                 <label className="text-xs text-ash">
                   Sichtbarkeit{" "}

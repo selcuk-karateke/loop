@@ -779,11 +779,43 @@ export const api = {
       auth_url: string | null;
       error?: string;
       setup_help?: string | null;
-    }>("/api/youtube/oauth/start", undefined, "YouTube-Login starten…"),
+    }>("/api/youtube/oauth/start", { method: "POST" }, "YouTube-Login starten…"),
   youtubeOAuthDisconnect: () =>
     request<{ ok: boolean }>("/api/youtube/oauth/disconnect", {
       method: "POST",
     }, "YouTube trennen…"),
+  higgsfieldOAuthStatus: () =>
+    request<{
+      configured: boolean;
+      authorized: boolean;
+      access_token_valid: boolean;
+      has_refresh_token: boolean;
+      redirect_uri: string;
+      scopes: string;
+      client_id_set?: boolean;
+      client_id?: string | null;
+      expires_at?: number | null;
+      env_bearer_set?: boolean;
+      setup_help?: string | null;
+    }>("/api/higgsfield/oauth/status", undefined, "Higgsfield-OAuth Status…"),
+  higgsfieldOAuthStart: () =>
+    request<{
+      ok: boolean;
+      auth_url: string | null;
+      state?: string;
+      redirect_uri?: string;
+      client_id?: string;
+      error?: string;
+      setup_help?: string | null;
+    }>(
+      "/api/higgsfield/oauth/start",
+      { method: "POST" },
+      "Higgsfield-Login starten…",
+    ),
+  higgsfieldOAuthDisconnect: () =>
+    request<{ ok: boolean }>("/api/higgsfield/oauth/disconnect", {
+      method: "POST",
+    }, "Higgsfield trennen…"),
   youtubePrepare: (runId: string, allowLowQuality = false) =>
     request<YouTubePrepare>(
       `/api/runs/${runId}/youtube/prepare?allow_low_quality=${
