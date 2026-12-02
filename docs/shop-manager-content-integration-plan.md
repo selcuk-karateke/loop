@@ -110,6 +110,20 @@ Ware · Einkauf · Katalog · Verkauf · Einstellungen · Produktpflege · Funne
 
 ---
 
+## Unabhängige Prüfung (2026-12-02)
+
+Ergebnisoffener Vergleich A/B/C durch [Zero vs Loop vs Manager](bc-e292c5de-fb62-5a81-bb2c-c66743a3f4a2):
+
+| Option | Urteil |
+|--------|--------|
+| A Zero→Loop | Abgelehnt — Stack-Mismatch, Plan verbietet Merge, kein Mandant |
+| B Loop→Zero | Abgelehnt — Zero ungeeignet als Host (Auth/Tenant/Jobs) |
+| **C Module in Manager** | **Bestätigt** — mit Präzisierung: kein Blind-Merge; Loop kurz nutzbar; Zero nur Muster; lange Jobs als Satellite-Worker |
+
+Offene Prüfpunkte der Analyse: Zero `npm ci`/Build mit User-PAT; Loop Doctor+YT-Smoke; Manager Upload-Scope-Gap vs Metrics-OAuth; Media-Blob-Store; Job-Timeouts.
+
+---
+
 ## Kurz: Beziehung der Docs
 
 | Doc | Rolle |
