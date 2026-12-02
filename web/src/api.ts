@@ -412,6 +412,26 @@ export type RunPayload = {
     error_code?: string | null;
     error_reason?: string | null;
     error_message?: string | null;
+    trends_proxy?: {
+      ok?: boolean;
+      proxy?: boolean;
+      absolute_volume?: boolean;
+      disclaimer?: string;
+      gprop?: string | null;
+      timeframe?: string | null;
+      from_cache?: boolean;
+      cache_origin?: "db" | "file" | string | null;
+      error_message?: string | null;
+      series?: {
+        keyword: string;
+        role?: "winner" | "overheated" | string;
+        niche_id?: string | null;
+        label?: string;
+        snapshot?: string | null;
+        latest?: number | null;
+        latest_date?: string | null;
+      }[];
+    };
   };
   niche?: {
     ok?: boolean;

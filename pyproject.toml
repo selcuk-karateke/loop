@@ -15,6 +15,7 @@ dependencies = [
   "python-multipart>=0.0.9",
   "python-dotenv>=1.0.0",
   "psycopg[binary]>=3.1.0",
+  "pytrends>=4.9.2",
 ]
 
 [project.scripts]

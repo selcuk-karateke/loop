@@ -255,6 +255,108 @@ def upsert_youtube_research_cache(
     _safe(_inner)
 
 
+def get_google_trends_proxy(
+    *,
+    keywords: list[str],
+    gprop: str,
+    geo: str,
+    timeframe: str,
+) -> list[dict[str, Any]] | None:
+    """Non-expired trend points for the full keyword set, or None if incomplete."""
+
+    def _inner() -> list[dict[str, Any]] | None:
+        if not keywords:
+            return None
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT keyword, point_date, interest, gprop, geo, timeframe,
+                           fetched_at, expires_at
+                    FROM google_trends_proxy
+                    WHERE keyword = ANY(%s)
+                      AND gprop = %s
+                      AND geo = %s
+                      AND timeframe = %s
+                      AND expires_at > NOW()
+                    ORDER BY keyword, point_date
+                    """,
+                    (keywords, gprop, geo, timeframe),
+                )
+                rows = cur.fetchall()
+        if not rows:
+            return None
+        found = {row[0] for row in rows}
+        if found != set(keywords):
+            return None
+        out: list[dict[str, Any]] = []
+        for keyword, point_date, interest, gp, geo_v, tf, fetched_at, expires_at in rows:
+            date_s = point_date.isoformat() if hasattr(point_date, "isoformat") else str(point_date)
+            out.append(
+                {
+                    "keyword": keyword,
+                    "date": date_s[:10],
+                    "interest": int(interest),
+                    "gprop": gp,
+                    "geo": geo_v,
+                    "timeframe": tf,
+                    "fetched_at": fetched_at,
+                    "expires_at": expires_at,
+                }
+            )
+        return out
+
+    return _safe(_inner)
+
+
+def replace_google_trends_proxy(
+    *,
+    points: list[dict[str, Any]],
+    keywords: list[str],
+    gprop: str,
+    geo: str,
+    timeframe: str,
+    fetched_at: datetime,
+    expires_at: datetime,
+) -> None:
+    """Replace cached 0–100 points for this comparison set."""
+
+    def _inner() -> None:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM google_trends_proxy
+                    WHERE keyword = ANY(%s)
+                      AND gprop = %s
+                      AND geo = %s
+                      AND timeframe = %s
+                    """,
+                    (keywords, gprop, geo, timeframe),
+                )
+                for row in points:
+                    cur.execute(
+                        """
+                        INSERT INTO google_trends_proxy (
+                          keyword, point_date, interest, gprop, geo, timeframe,
+                          fetched_at, expires_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            row["keyword"],
+                            row["date"],
+                            int(row["interest"]),
+                            gprop,
+                            geo,
+                            timeframe,
+                            fetched_at,
+                            expires_at,
+                        ),
+                    )
+
+    _safe(_inner)
+
+
 def _safe(fn: Any, *args: Any, **kwargs: Any) -> Any:
     """Run a DB write; never raise into callers (filesystem remains primary)."""
     if not database_url():

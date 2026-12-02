@@ -30,5 +30,6 @@ runs/*/out/
 .ruff_cache/
 # YouTube research cache (24h TTL) — keep folder, ignore payloads
 cache/youtube/*.json
+cache/google_trends/*.json
 # YouTube OAuth refresh tokens (never commit)
 cache/youtube_oauth/

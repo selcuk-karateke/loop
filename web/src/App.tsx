@@ -1070,6 +1070,61 @@ export default function App() {
               </button>
               <StatusHint busy={busy} label={statusLabel} />
             </div>
+            {run.research.trends_proxy ? (
+              <div className="space-y-3 rounded-md border border-mist/15 bg-panel/60 p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-ember">
+                  Relativer Proxy, keine absoluten Volumen
+                </p>
+                <p className="text-sm text-ash">
+                  {run.research.trends_proxy.disclaimer
+                    ?? "Google Trends, Skala 0–100 im Vergleichsset — kein Suchvolumen."}
+                  {run.research.trends_proxy.gprop
+                    ? ` Quelle: Google Trends (${run.research.trends_proxy.gprop}).`
+                    : ""}
+                  {run.research.trends_proxy.from_cache
+                    ? ` Cache (${run.research.trends_proxy.cache_origin === "db" ? "Postgres" : "Datei"}).`
+                    : ""}
+                </p>
+                {run.research.trends_proxy.error_message ? (
+                  <p className="text-sm text-ember">
+                    {run.research.trends_proxy.error_message}
+                  </p>
+                ) : null}
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[32rem] text-left text-sm text-mist">
+                    <thead className="text-xs uppercase tracking-wide text-ash">
+                      <tr>
+                        <th className="py-2 pr-3 font-medium">Keyword</th>
+                        <th className="py-2 pr-3 font-medium">Snapshot</th>
+                        <th className="py-2 pr-3 font-medium">Trend 0–100</th>
+                        <th className="py-2 font-medium">Datum</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(run.research.trends_proxy.series ?? []).map((row) => (
+                        <tr key={row.keyword} className="border-t border-mist/10">
+                          <td className="py-2 pr-3">
+                            {row.label ?? row.keyword}
+                            <span className="ml-2 text-[10px] uppercase tracking-wide text-ash">
+                              {row.role === "overheated" ? "überhitzt" : "Nische"}
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 text-ash">
+                            {row.snapshot ?? "—"}
+                          </td>
+                          <td className="py-2 pr-3 tabular-nums">
+                            {row.latest != null ? row.latest : "—"}
+                          </td>
+                          <td className="py-2 text-ash">
+                            {row.latest_date ?? "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
             <ul className="space-y-3">
               {(run.research.items ?? []).length === 0 ? (
                 <li className="text-ash">

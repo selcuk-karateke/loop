@@ -9,7 +9,7 @@
 - **Postgres** (optional, QualiFi/Manager-Muster): `docker compose up -d` oder lokaler Postgres + `DATABASE_URL` in `.env`. Speichert Metadaten (Runs, Jobs, Prompts, QC, Upload-Pakete, Asset-**Pfade**) — keine Media-Blobs. Ohne URL bleibt alles dateibasiert. API spiegelt beim Start (`LOOP_DB_MIGRATE_ON_START=1`) vorhandene `runs/*/meta` → DB; manuell: `sleep-video db-migrate`
 - OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Chips nur aus OpenRouter
-- Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche
+- Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche. Daneben ein **Google-Trends-Proxy** (0–100, kein absolutes Suchvolumen) — siehe unten.
 - Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben
 - Schritt 4: Audio laden
   - **Umgebungston:** aus der Seedance-Video-Tonspur (vor der Audio-Abnahme extrahiert → `raw/sfx_clip.wav`); Fallback nur lokale Sample-Beds
@@ -64,6 +64,14 @@ YouTube trennt inzwischen Buckets (Stand Doku 2025/2026):
 
 Bei Quota-Erschöpfung: Upload schlägt mit klarer API-Fehlermeldung fehl; Recherche bleibt separat betroffen.
 
+## Google Trends (relativer Proxy)
+
+`pipeline/research.py` → `fetch_google_trends_proxy` holt über **pytrends** das relative Interesse (Skala **0–100**) für die Gewinner-Nischen Rain+Fireplace, Cozy Jazz, Fantasy Worlds und die überhitzten Keywords white noise, rain sounds, relaxing jazz. Filter `gprop=youtube`, solange Google dort ein Signal liefert; sonst Web-Suche.
+
+Das ist **kein** Suchvolumen und **keine** Keyword-Planner-Zahl. 100 ist nur der Peak in diesem Vergleichsset im Fenster `today 3-m`. Die Guru-Snapshot-Zahlen in der UI bleiben getrennt daneben stehen.
+
+Punkte liegen pro Keyword und Datum in Postgres (`google_trends_proxy`) und unter `cache/google_trends/proxy.json` (TTL 7 Tage, wie der YouTube-Suchcache). Die Recherche-UI kennzeichnet die Spalte ausdrücklich als relativen Proxy.
+
 ## Postgres
 
 ```bash
@@ -80,7 +88,7 @@ DATABASE_URL=postgresql://loop:loop@127.0.0.1:5432/loop
 sleep-video db-migrate
 ```
 
-Tabellen: `runs`, `jobs`, `prompts`, `qc_results`, `upload_packages`, `assets`, `schema_migrations`.  
+Tabellen: `runs`, `jobs`, `prompts`, `qc_results`, `upload_packages`, `assets`, `youtube_research_cache`, `google_trends_proxy`, `schema_migrations`.  
 Nur Metadaten und Storage-Pfade — keine Media-Blobs.
 
 ## Start

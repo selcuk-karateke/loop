@@ -387,6 +387,7 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
             "cache_expires_at",
             "cache_ttl_days",
             "cache_origin",
+            "trends_proxy",
         }
     }
     topic_s = (topic or "").strip()
@@ -629,6 +630,420 @@ def _research_via_html(topic: str) -> dict[str, Any]:
     return result
 
 
+# Google Trends interest is relative (0–100 inside one comparison), never absolute volume.
+TRENDS_DISCLAIMER = (
+    "Relativer Proxy, keine absoluten Volumen. "
+    "Google Trends skaliert 0–100 innerhalb dieses Vergleichssets "
+    "(Gewinner-Nischen + überhitzte Keywords), nicht als Suchvolumen."
+)
+TRENDS_TIMEFRAME = "today 3-m"
+TRENDS_GEO = ""
+TRENDS_GPROP = "youtube"
+TRENDS_CACHE_DIR = project_root() / "cache" / "google_trends"
+_TREND_KEYWORD_BY_NICHE = {
+    "rain_fireplace": "rain fireplace",
+    "cozy_jazz": "cozy jazz",
+    "fantasy_worlds": "fantasy worlds",
+}
+
+
+def _trend_specs() -> list[dict[str, Any]]:
+    """Winning niches plus overheated keywords, with Guru snapshot hints."""
+    from .niches import NICHE_CATALOG, OVERHEATED_TERMS
+
+    specs: list[dict[str, Any]] = []
+    for niche in NICHE_CATALOG:
+        keyword = _TREND_KEYWORD_BY_NICHE.get(str(niche.get("id")))
+        if not keyword:
+            continue
+        specs.append(
+            {
+                "keyword": keyword,
+                "role": "winner",
+                "niche_id": niche.get("id"),
+                "label": niche.get("label_en") or keyword,
+                "snapshot": niche.get("hint_volume"),
+            }
+        )
+    for term in OVERHEATED_TERMS:
+        specs.append(
+            {
+                "keyword": term,
+                "role": "overheated",
+                "niche_id": None,
+                "label": term,
+                "snapshot": None,
+            }
+        )
+    return specs
+
+
+def _trends_failure(message: str) -> dict[str, Any]:
+    series = [
+        {**spec, "latest": None, "latest_date": None, "points": []}
+        for spec in _trend_specs()
+    ]
+    return {
+        "ok": False,
+        "proxy": True,
+        "absolute_volume": False,
+        "disclaimer": TRENDS_DISCLAIMER,
+        "gprop": None,
+        "timeframe": TRENDS_TIMEFRAME,
+        "from_cache": False,
+        "cache_origin": None,
+        "error_message": message,
+        "notes": [message],
+        "series": series,
+    }
+
+
+def _points_by_keyword(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["keyword"]), []).append(
+            {"date": str(row["date"])[:10], "interest": int(row["interest"])}
+        )
+    for pts in grouped.values():
+        pts.sort(key=lambda p: p["date"])
+    return grouped
+
+
+def _trends_payload(
+    points_by_kw: dict[str, list[dict[str, Any]]],
+    *,
+    gprop: str,
+    from_cache: bool,
+    cache_origin: str | None,
+    fetched_at: str | None,
+    expires_at: str | None,
+    notes: list[str],
+) -> dict[str, Any]:
+    series: list[dict[str, Any]] = []
+    for spec in _trend_specs():
+        pts = points_by_kw.get(spec["keyword"]) or []
+        latest = pts[-1] if pts else None
+        series.append(
+            {
+                **spec,
+                "latest": latest["interest"] if latest else None,
+                "latest_date": latest["date"] if latest else None,
+                "points": pts,
+            }
+        )
+    return {
+        "ok": any(s["points"] for s in series),
+        "proxy": True,
+        "absolute_volume": False,
+        "disclaimer": TRENDS_DISCLAIMER,
+        "gprop": gprop,
+        "timeframe": TRENDS_TIMEFRAME,
+        "geo": TRENDS_GEO or "worldwide",
+        "from_cache": from_cache,
+        "cache_origin": cache_origin,
+        "fetched_at": fetched_at,
+        "expires_at": expires_at,
+        "notes": notes,
+        "series": series,
+        "error_message": None,
+    }
+
+
+def _trends_cache_path() -> Path:
+    return TRENDS_CACHE_DIR / "proxy.json"
+
+
+def _read_trends_cache_db() -> dict[str, Any] | None:
+    try:
+        from . import db as loop_db
+    except Exception:  # noqa: BLE001
+        return None
+    if not loop_db.configured():
+        return None
+    keywords = [s["keyword"] for s in _trend_specs()]
+    for gprop in (TRENDS_GPROP, ""):
+        rows = loop_db.get_google_trends_proxy(
+            keywords=keywords,
+            gprop=gprop,
+            geo=TRENDS_GEO,
+            timeframe=TRENDS_TIMEFRAME,
+        )
+        if not rows:
+            continue
+        fetched = rows[0].get("fetched_at")
+        expires = rows[0].get("expires_at")
+        fetched_s = fetched.isoformat() if hasattr(fetched, "isoformat") else None
+        expires_s = expires.isoformat() if hasattr(expires, "isoformat") else None
+        return _trends_payload(
+            _points_by_keyword(rows),
+            gprop=gprop or "web",
+            from_cache=True,
+            cache_origin="db",
+            fetched_at=fetched_s,
+            expires_at=expires_s,
+            notes=["Google-Trends-Proxy aus Postgres — kein neuer Abruf."],
+        )
+    return None
+
+
+def _read_trends_cache_file() -> dict[str, Any] | None:
+    path = _trends_cache_path()
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    expires_at = _parse_iso(data.get("expires_at"))
+    if expires_at is None or datetime.now(timezone.utc) > expires_at:
+        return None
+    series = data.get("series")
+    if not isinstance(series, list):
+        return None
+    points: dict[str, list[dict[str, Any]]] = {}
+    for row in series:
+        if not isinstance(row, dict):
+            continue
+        pts = row.get("points") or []
+        if isinstance(pts, list) and pts:
+            points[str(row.get("keyword"))] = pts
+    expected = {s["keyword"] for s in _trend_specs()}
+    if not expected.issubset(points.keys()):
+        return None
+    return _trends_payload(
+        points,
+        gprop=str(data.get("gprop") or TRENDS_GPROP),
+        from_cache=True,
+        cache_origin="file",
+        fetched_at=str(data.get("fetched_at") or ""),
+        expires_at=expires_at.isoformat(),
+        notes=["Google-Trends-Proxy aus Datei-Cache — kein neuer Abruf."],
+    )
+
+
+def _read_trends_cache() -> dict[str, Any] | None:
+    hit = _read_trends_cache_db()
+    if hit is not None and hit.get("ok"):
+        return hit
+    return _read_trends_cache_file()
+
+
+def _write_trends_cache(payload: dict[str, Any]) -> None:
+    if not payload.get("ok"):
+        return
+    now = datetime.now(timezone.utc)
+    ttl = _cache_ttl()
+    expires_at = now + ttl
+    gprop = payload.get("gprop") or TRENDS_GPROP
+    gprop_db = "" if gprop == "web" else str(gprop)
+    points: list[dict[str, Any]] = []
+    for series in payload.get("series") or []:
+        keyword = series.get("keyword")
+        for pt in series.get("points") or []:
+            points.append(
+                {
+                    "keyword": keyword,
+                    "date": str(pt.get("date"))[:10],
+                    "interest": int(pt.get("interest") or 0),
+                }
+            )
+    TRENDS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    envelope = {
+        "fetched_at": now.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "gprop": gprop,
+        "timeframe": TRENDS_TIMEFRAME,
+        "disclaimer": TRENDS_DISCLAIMER,
+        "series": payload.get("series") or [],
+    }
+    _trends_cache_path().write_text(
+        json.dumps(envelope, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        from . import db as loop_db
+
+        if loop_db.configured():
+            loop_db.replace_google_trends_proxy(
+                points=points,
+                keywords=[s["keyword"] for s in _trend_specs()],
+                gprop=gprop_db,
+                geo=TRENDS_GEO,
+                timeframe=TRENDS_TIMEFRAME,
+                fetched_at=now,
+                expires_at=expires_at,
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    payload["expires_at"] = expires_at.isoformat()
+    payload["fetched_at"] = now.isoformat()
+
+
+def _frame_to_points(df: Any, keywords: list[str]) -> dict[str, list[dict[str, Any]]]:
+    if df is None or getattr(df, "empty", True):
+        return {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for keyword in keywords:
+        if keyword not in getattr(df, "columns", []):
+            continue
+        pts: list[dict[str, Any]] = []
+        for ts, val in df[keyword].items():
+            try:
+                interest = float(val)
+            except (TypeError, ValueError):
+                continue
+            date_s = ts.date().isoformat() if hasattr(ts, "date") else str(ts)[:10]
+            pts.append({"date": date_s, "interest": interest})
+        if pts:
+            out[keyword] = pts
+    return out
+
+
+def _batch_has_signal(points: dict[str, list[dict[str, Any]]]) -> bool:
+    return any(p["interest"] > 0 for pts in points.values() for p in pts)
+
+
+def _fetch_trends_batch(keywords: list[str], gprop: str) -> dict[str, list[dict[str, Any]]]:
+    """One pytrends compare (max 5 keywords). retries=0 avoids urllib3 Retry breakage."""
+    from pytrends.request import TrendReq
+
+    py = TrendReq(hl="en-US", tz=0, timeout=(10, 30), retries=0, backoff_factor=0)
+    py.build_payload(
+        keywords,
+        timeframe=TRENDS_TIMEFRAME,
+        geo=TRENDS_GEO,
+        gprop=gprop,
+    )
+    return _frame_to_points(py.interest_over_time(), keywords)
+
+
+def _scale_to_anchor(
+    extra: dict[str, list[dict[str, Any]]],
+    anchor: str,
+    reference: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Put a second Trends batch on the same relative scale as the first."""
+    ref = {p["date"]: float(p["interest"]) for p in reference}
+    src = {p["date"]: float(p["interest"]) for p in extra.get(anchor, [])}
+    ratios = [ref[d] / src[d] for d in src if src[d] > 0 and ref.get(d, 0) > 0]
+    factor = sum(ratios) / len(ratios) if ratios else 1.0
+    scaled: dict[str, list[dict[str, Any]]] = {}
+    for keyword, pts in extra.items():
+        if keyword == anchor:
+            continue
+        scaled[keyword] = [
+            {"date": p["date"], "interest": float(p["interest"]) * factor} for p in pts
+        ]
+    return scaled
+
+
+def _clamp_interest(
+    points: dict[str, list[dict[str, Any]]],
+) -> dict[str, list[dict[str, Any]]]:
+    peak = max(
+        (float(p["interest"]) for pts in points.values() for p in pts),
+        default=0.0,
+    )
+    if peak <= 0:
+        peak = 1.0
+    out: dict[str, list[dict[str, Any]]] = {}
+    for keyword, pts in points.items():
+        out[keyword] = [
+            {
+                "date": p["date"],
+                "interest": max(0, min(100, int(round(float(p["interest"]) / peak * 100)))),
+            }
+            for p in pts
+        ]
+    return out
+
+
+def _fetch_trends_live() -> dict[str, Any]:
+    """
+    Relative Google Trends interest for the three winning niches and the
+    overheated keywords. YouTube property when the response has signal.
+    """
+    specs = _trend_specs()
+    keywords = [s["keyword"] for s in specs]
+    anchor = keywords[0]
+    head = keywords[:5]
+    tail = keywords[5:]
+    notes = [
+        "Google Trends ist ein relativer Proxy (0–100), kein absolutes Suchvolumen."
+    ]
+    gprop_used = TRENDS_GPROP
+    try:
+        first = _fetch_trends_batch(head, TRENDS_GPROP)
+    except Exception as exc:  # noqa: BLE001
+        first = {}
+        notes.append(f"YouTube-Filter fehlgeschlagen ({exc}).")
+    if not _batch_has_signal(first):
+        first = _fetch_trends_batch(head, "")
+        gprop_used = "web"
+        notes.append("YouTube-Filter ohne Signal — Web-Suche als Proxy verwendet.")
+    else:
+        notes.append("YouTube-Filter (gprop=youtube).")
+
+    merged = {kw: list(pts) for kw, pts in first.items()}
+    if tail:
+        second_kws = [anchor, *tail]
+        try:
+            second = _fetch_trends_batch(second_kws, "" if gprop_used == "web" else TRENDS_GPROP)
+        except Exception as exc:  # noqa: BLE001
+            second = {}
+            notes.append(f"Zweiter Vergleich nicht geladen ({exc}).")
+        if _batch_has_signal(second) and anchor in merged:
+            merged.update(_scale_to_anchor(second, anchor, merged[anchor]))
+        elif _batch_has_signal(second):
+            for kw, pts in second.items():
+                if kw != anchor:
+                    merged[kw] = pts
+    merged = _clamp_interest(merged)
+    return _trends_payload(
+        merged,
+        gprop=gprop_used,
+        from_cache=False,
+        cache_origin=None,
+        fetched_at=datetime.now(timezone.utc).isoformat(),
+        expires_at=None,
+        notes=notes,
+    )
+
+
+def fetch_google_trends_proxy(*, force_refresh: bool = False) -> dict[str, Any]:
+    """
+    Relative Trends proxy (0–100) for Rain+Fireplace, Cozy Jazz, Fantasy Worlds,
+    and overheated terms white noise / rain sounds / relaxing jazz.
+    Cached 7 days in Postgres (google_trends_proxy) and cache/google_trends/proxy.json.
+    """
+    if not force_refresh:
+        cached = _read_trends_cache()
+        if cached is not None:
+            return cached
+    try:
+        payload = _fetch_trends_live()
+    except Exception as exc:  # noqa: BLE001
+        return _trends_failure(str(exc))
+    if payload.get("ok"):
+        _write_trends_cache(payload)
+        payload["from_cache"] = False
+    elif not payload.get("error_message"):
+        payload["error_message"] = "Google Trends lieferte keine Werte."
+        payload["ok"] = False
+    return payload
+
+
+def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
+    out = dict(result)
+    try:
+        out["trends_proxy"] = fetch_google_trends_proxy()
+    except Exception as exc:  # noqa: BLE001
+        out["trends_proxy"] = _trends_failure(str(exc))
+    return out
+
+
 def research_topic(
     topic: str,
     out_dir: Path,
@@ -655,6 +1070,7 @@ def research_topic(
                 ok=True,
                 message=f"YouTube-Cache-Treffer — {len(cached.get('items') or [])} Videos",
             )
+            cached = _with_trends(cached)
             (out_dir / "research.json").write_text(
                 json.dumps(cached, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
@@ -681,6 +1097,7 @@ def research_topic(
             message="Kein API-Key — HTML-Scrape oder Recherche übersprungen",
         )
 
+    result = _with_trends(result)
     (out_dir / "research.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
