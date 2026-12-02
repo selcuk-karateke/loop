@@ -511,7 +511,7 @@ export const api = {
     skip_research?: boolean;
     allow_niche_warning?: boolean;
   }) =>
-    request<RunPayload>(
+    requestRunJob(
       "/api/runs",
       { method: "POST", body: JSON.stringify(body) },
       "Run starten…",
@@ -651,12 +651,15 @@ export const api = {
       job: { id: string; status: string; minutes: number };
       run: RunPayload;
     }>(`/api/runs/${runId}/full`, { method: "POST" }, "Langvideo starten…"),
+  /** Quiet poll — no activity error spam on transient Failed to fetch. */
   job: (jobId: string) =>
-    request<{ id: string; status: string; error?: string; result?: unknown }>(
-      `/api/jobs/${jobId}`,
-      undefined,
-      "Render-Status…",
-    ),
+    rawRequest<{
+      id: string;
+      status: string;
+      error?: string;
+      result?: unknown;
+      run_id?: string;
+    }>(`/api/jobs/${jobId}`),
   output: (runId: string, allowSample = false) =>
     request<{
       title: string;

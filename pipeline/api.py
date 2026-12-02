@@ -443,15 +443,103 @@ def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
     return niches_mod.check_niche(topic)
 
 
+def _create_run_finish(
+    run_id: str,
+    *,
+    look: str,
+    minutes: int,
+    skip_research: bool,
+    reuse_assets_from: str | None,
+) -> dict[str, Any]:
+    """
+    Background work for create_run: OpenRouter prompt build + optional research.
+    Keeps the HTTP request short so the UI does not hit Failed to fetch.
+    """
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    topic = manifest.topic
+    theme = load_theme(theme_id=manifest.theme_id, topic=topic)
+    if look.strip():
+        theme.description_de = (
+            f"{theme.description_de.strip()}\nLook: {look.strip()}"
+        )
+    try:
+        built = build_and_write(
+            run_dir, topic=topic, look=look, theme=theme
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+    if built.get("topic"):
+        topic = str(built["topic"])
+        theme.title = topic
+        theme.title_de = topic
+        theme.id = slugify(topic)
+        manifest.topic = topic
+        manifest.theme_id = theme.id
+        manifest.title = topic
+
+    theme.scene_prompt = built["prompts"]["scene"]
+    theme.video_prompt = built["prompts"]["seedance"]
+    theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+    manifest.description = theme.description_de
+    manifest.duration_minutes = minutes
+
+    _set_wizard(
+        manifest,
+        look=look,
+        prompts=built["prompts"],
+        prompt_source=built.get("source"),
+        prompt_slots=built.get("slots") or {},
+        hard_rules=hard_rules_report(built["prompts"]),
+        step=1,
+    )
+    write_generation_plan(run_dir, theme, minutes)
+
+    if reuse_assets_from:
+        src = Path(reuse_assets_from)
+        if not src.is_absolute():
+            src = ROOT / src
+        raw = src / "raw"
+        if raw.exists():
+            for item in raw.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, run_dir / "raw" / item.name)
+            manifest.notes.append(f"reused assets from {src}")
+
+    if not skip_research:
+        research = research_topic(topic, run_dir / "meta")
+        wizard = _wizard(manifest)
+        manifest.research = {**research, "wizard": wizard}
+    else:
+        manifest.research = {
+            "query": topic,
+            "items": [],
+            "ok": True,
+            "skipped": True,
+            "notes": [
+                "Recherche übersprungen — optional in Schritt 2 nachholen. "
+                "Themenwahl liegt vor der Recherche (App-Reihenfolge)."
+            ],
+            "source": "skipped",
+            "source_label": "Übersprungen (optional)",
+            "wizard": _wizard(manifest),
+        }
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
 @app.post("/api/runs")
 def create_run(body: StartBody) -> dict[str, Any]:
+    """
+    Start a run as a background job (OpenRouter prompts can take minutes).
+    Poll GET /api/jobs/{id} — avoids browser Failed to fetch on long create.
+    """
     if not body.topic.strip():
         raise HTTPException(400, "Thema fehlt")
-    # Fix common typos (glabe→glaube) before slug / prompts / research query
     topic = normalize_topic(body.topic)
     body.topic = topic
 
-    # Guru-Nischen-Check immer vor Run (auch bei skip_research).
     niche_check = niches_mod.check_niche(topic)
     if not niche_check.get("ok") and not body.allow_niche_warning:
         raise HTTPException(
@@ -474,23 +562,6 @@ def create_run(body: StartBody) -> dict[str, Any]:
         )
 
     run_dir = new_run_dir(topic)
-    try:
-        built = build_and_write(
-            run_dir, topic=topic, look=body.look, theme=theme
-        )
-    except RuntimeError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    if built.get("topic"):
-        topic = str(built["topic"])
-        body.topic = topic
-        theme.title = topic
-        theme.title_de = topic
-        theme.id = slugify(topic)
-    # Keep theme object aligned with built prompts for plan/seed helpers
-    theme.scene_prompt = built["prompts"]["scene"]
-    theme.video_prompt = built["prompts"]["seedance"]
-    theme.thumbnail_prompt = built["prompts"]["thumbnail"]
-
     manifest = RunManifest(
         run_id=run_dir.name,
         topic=topic,
@@ -518,12 +589,11 @@ def create_run(body: StartBody) -> dict[str, Any]:
         is_sample_run=False,
         allow_sample_export=False,
         full_job_id=None,
-        prompts=built["prompts"],
-        prompt_source=built.get("source"),
-        prompt_slots=built.get("slots") or {},
+        prompts={},
+        prompt_source="pending",
+        prompt_slots={},
         test_mode=False,
     )
-    # Creator guide: short text on thumbnail
     manifest.decisions["thumbnail_no_text"] = False
     manifest.decisions.setdefault("notes", {})["thumbnail_no_text"] = (
         "Creator: kurzer Text (2–4 Wörter) im Thumbnail"
@@ -545,44 +615,33 @@ def create_run(body: StartBody) -> dict[str, Any]:
         json.dumps(niche_check, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    write_generation_plan(run_dir, theme, body.minutes)
-
-    if body.reuse_assets_from:
-        src = Path(body.reuse_assets_from)
-        if not src.is_absolute():
-            src = ROOT / src
-        raw = src / "raw"
-        if raw.exists():
-            for item in raw.iterdir():
-                if item.is_file():
-                    shutil.copy2(item, run_dir / "raw" / item.name)
-            manifest.notes.append(f"reused assets from {src}")
-
-    # Do not seed fake scene triples here — wait for „Optionen generieren“
+    manifest.research = {
+        "query": topic,
+        "items": [],
+        "ok": True,
+        "skipped": True,
+        "notes": ["Prompt-Bau läuft im Hintergrund-Job…"],
+        "source": "pending",
+        "source_label": "Run wird vorbereitet",
+        "wizard": _wizard(manifest),
+    }
     save_manifest(manifest)
 
-    if not body.skip_research:
-        research = research_topic(body.topic, run_dir / "meta")
-        wizard = _wizard(manifest)
-        manifest.research = {**research, "wizard": wizard}
-        save_manifest(manifest)
-    else:
-        manifest.research = {
-            "query": body.topic,
-            "items": [],
-            "ok": True,
-            "skipped": True,
-            "notes": [
-                "Recherche übersprungen — optional in Schritt 2 nachholen. "
-                "Themenwahl liegt vor der Recherche (App-Reihenfolge)."
-            ],
-            "source": "skipped",
-            "source_label": "Übersprungen (optional)",
-            "wizard": _wizard(manifest),
-        }
-        save_manifest(manifest)
-
-    return _run_payload(manifest)
+    look = body.look
+    minutes = body.minutes
+    skip_research = body.skip_research
+    reuse = body.reuse_assets_from
+    return _spawn_run_job(
+        "create_run",
+        run_dir.name,
+        lambda: _create_run_finish(
+            run_dir.name,
+            look=look,
+            minutes=minutes,
+            skip_research=skip_research,
+            reuse_assets_from=reuse,
+        ),
+    )
 
 
 def _seed_options(
@@ -846,6 +905,11 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         for k, v in (manifest.research or {}).items()
         if k != "wizard"
     }
+    # Disk prompts win (hard-rules enforced); wizard fills gaps
+    merged_prompts = {
+        **(wizard.get("prompts") or {}),
+        **(read_prompt_files(run_dir) or {}),
+    }
     return {
         "run_id": manifest.run_id,
         "topic": manifest.topic,
@@ -909,9 +973,8 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "approvals": [a.model_dump() for a in manifest.approvals],
         "decisions": manifest.decisions,
         "higgsfield_http": hf_configured(),
-        "prompts": wizard.get("prompts")
-        or read_prompt_files(run_dir)
-        or None,
+        "prompts": merged_prompts or None,
+        "hard_rules": hard_rules_report(merged_prompts) if merged_prompts else None,
         "status": {
             "stage": manifest.stage.value,
             "scene_selected": wizard.get("scene_selected"),
