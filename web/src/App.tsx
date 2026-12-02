@@ -203,19 +203,10 @@ export default function App() {
     };
   }, [jobId, run]);
 
-  // Step 7: load export package as soon as the user opens the page
+  // Step 7: load export + OAuth status (OAuth panel is always shown; output may be gated)
   useEffect(() => {
     if (step !== 7 || !run?.run_id) return;
-    if (run.wizard?.is_sample_run && !run.wizard?.allow_sample_export) return;
     let cancelled = false;
-    void api
-      .output(run.run_id, Boolean(run.wizard?.allow_sample_export))
-      .then((out) => {
-        if (!cancelled) setOutput(out);
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setLocalError(e.message);
-      });
     void api
       .youtubeOAuthStatus()
       .then((s) => {
@@ -223,6 +214,19 @@ export default function App() {
       })
       .catch(() => {
         /* optional */
+      });
+    if (run.wizard?.is_sample_run && !run.wizard?.allow_sample_export) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    void api
+      .output(run.run_id, Boolean(run.wizard?.allow_sample_export))
+      .then((out) => {
+        if (!cancelled) setOutput(out);
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setLocalError(e.message);
       });
     return () => {
       cancelled = true;
@@ -1483,154 +1487,161 @@ export default function App() {
                   </ul>
                 </div>
 
-                <div className="space-y-3 border border-mist/15 bg-panel/40 px-4 py-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
-                      YouTube veröffentlichen
-                    </h2>
-                    <span
-                      className={`rounded-md border px-2.5 py-1 text-xs ${
-                        ytOAuth?.authorized
-                          ? "border-ember/50 bg-ember/15 text-ember"
-                          : ytOAuth?.configured
-                            ? "border-mist/25 text-mist"
-                            : "border-ash/40 text-ash"
-                      }`}
-                    >
-                      {!ytOAuth
-                        ? "Status wird geladen…"
-                        : ytOAuth.authorized
-                          ? "Verbunden · Refresh-Token gespeichert"
-                          : ytOAuth.configured
-                            ? "Nicht verbunden · Autorisierung nötig"
-                            : "OAuth-Client fehlt"}
-                    </span>
-                  </div>
-                  <p className="text-sm text-ash">
-                    Zuerst mit Google verbinden (Scope youtube.upload), dann
-                    veröffentlichen. Titel und Beschreibung kommen aus dem
-                    Paket. Download bleibt unabhängig davon.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={busy || ytOAuth?.authorized === true}
-                      onClick={() => void connectYouTube()}
-                      className="rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 hover:bg-mist/15 disabled:opacity-40"
-                    >
-                      {busy && statusLabel?.includes("autorisieren")
-                        ? statusLabel
-                        : ytOAuth?.authorized
-                          ? "Mit YouTube verbunden"
-                          : ytOAuth?.configured
-                            ? "Mit YouTube verbinden · Autorisieren"
-                            : "Mit YouTube verbinden"}
-                    </button>
-                    <label className="text-xs text-ash">
-                      Sichtbarkeit{" "}
-                      <select
-                        className="ml-1 rounded border border-mist/20 bg-ink px-2 py-1 text-mist"
-                        value={ytPrivacy}
-                        onChange={(e) =>
-                          setYtPrivacy(
-                            e.target.value as "private" | "unlisted" | "public",
-                          )
-                        }
-                      >
-                        <option value="private">Privat</option>
-                        <option value="unlisted">Unlisted</option>
-                        <option value="public">Öffentlich</option>
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy || !ytOAuth?.authorized}
-                      onClick={() => void publishToYouTube()}
-                      className="rounded-md border border-ember/60 bg-ember/20 px-4 py-2 text-sm text-ember hover:bg-ember/30 disabled:opacity-40"
-                    >
-                      {busy && statusLabel?.includes("hochladen")
-                        ? statusLabel
-                        : "Auf YouTube veröffentlichen"}
-                    </button>
-                    {ytOAuth?.authorized ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash"
-                        onClick={() =>
-                          wrap(async () => {
-                            await api.youtubeOAuthDisconnect();
-                            setYtOAuth(await api.youtubeOAuthStatus());
-                            setYtResult(null);
-                          }, "YouTube trennen…")
-                        }
-                      >
-                        Trennen
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist"
-                      onClick={() => setYtSetupOpen((v) => !v)}
-                    >
-                      {ytSetupOpen ? "Setup ausblenden" : "OAuth-Setup zeigen"}
-                    </button>
-                  </div>
-                  {ytOAuth ? (
-                    <p className="text-xs text-ash">
-                      {ytOAuth.authorized
-                        ? "Konto autorisiert — Refresh-Token lokal unter cache/youtube_oauth/"
-                        : ytOAuth.configured
-                          ? "Client gesetzt — noch kein Refresh-Token (Button „Mit YouTube verbinden“)."
-                          : "Kein OAuth-Client — Publish/Verbinden blockiert."}
-                      {" · "}Redirect: {ytOAuth.redirect_uri}
-                    </p>
-                  ) : null}
-                  {(ytSetupOpen || (ytOAuth && !ytOAuth.configured)) && (
-                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-ember/30 bg-ink/80 p-3 text-xs text-mist">
-                      {ytOAuth?.setup_help ||
-                        `YouTube-Upload braucht OAuth-Client-ID und -Secret in .env
-(YOUTUBE_OAUTH_CLIENT_ID / YOUTUBE_OAUTH_CLIENT_SECRET).
-Redirect URI: ${ytOAuth?.redirect_uri ?? "http://127.0.0.1:4317/api/youtube/oauth/callback"}
-Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
-                    </pre>
-                  )}
-                  {ytResult?.url ? (
-                    <p className="text-sm text-mist">
-                      Hochgeladen:{" "}
-                      <a
-                        className="text-ember underline"
-                        href={ytResult.url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {ytResult.url}
-                      </a>
-                      {ytResult.studio_url ? (
-                        <>
-                          {" · "}
-                          <a
-                            className="text-ember underline"
-                            href={ytResult.studio_url}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Studio
-                          </a>
-                        </>
-                      ) : null}
-                      {ytResult.privacy_status
-                        ? ` · ${ytResult.privacy_status}`
-                        : null}
-                    </p>
-                  ) : null}
-                </div>
-
                 <p className="text-sm text-ash">{output.note}</p>
               </div>
             ) : (
               <p className="text-ash">Ausgabe wird geladen…</p>
             )}
+
+            {/* Always visible on step 7 — not gated on output load */}
+            <div
+              data-testid="youtube-publish-panel"
+              className="space-y-3 border border-mist/15 bg-panel/40 px-4 py-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
+                  YouTube veröffentlichen
+                </h2>
+                <span
+                  className={`rounded-md border px-2.5 py-1 text-xs ${
+                    ytOAuth?.authorized
+                      ? "border-ember/50 bg-ember/15 text-ember"
+                      : ytOAuth?.configured
+                        ? "border-mist/25 text-mist"
+                        : "border-ash/40 text-ash"
+                  }`}
+                >
+                  {!ytOAuth
+                    ? "Status wird geladen…"
+                    : ytOAuth.authorized
+                      ? "Verbunden · Refresh-Token gespeichert"
+                      : ytOAuth.configured
+                        ? "Nicht verbunden · Autorisierung nötig"
+                        : "OAuth-Client fehlt"}
+                </span>
+              </div>
+              <p className="text-sm text-ash">
+                Zuerst mit Google verbinden (Scope youtube.upload), dann
+                veröffentlichen. Titel und Beschreibung kommen aus dem Paket.
+                Download bleibt unabhängig davon.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  data-testid="youtube-connect-btn"
+                  disabled={busy || ytOAuth?.authorized === true}
+                  onClick={() => void connectYouTube()}
+                  className="rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 hover:bg-mist/15 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("autorisieren")
+                    ? statusLabel
+                    : ytOAuth?.authorized
+                      ? "Mit YouTube verbunden"
+                      : ytOAuth?.configured
+                        ? "Mit YouTube verbinden · Autorisieren"
+                        : "Mit YouTube verbinden"}
+                </button>
+                <label className="text-xs text-ash">
+                  Sichtbarkeit{" "}
+                  <select
+                    className="ml-1 rounded border border-mist/20 bg-ink px-2 py-1 text-mist"
+                    value={ytPrivacy}
+                    onChange={(e) =>
+                      setYtPrivacy(
+                        e.target.value as "private" | "unlisted" | "public",
+                      )
+                    }
+                  >
+                    <option value="private">Privat</option>
+                    <option value="unlisted">Unlisted</option>
+                    <option value="public">Öffentlich</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  data-testid="youtube-publish-btn"
+                  disabled={busy || !ytOAuth?.authorized}
+                  onClick={() => void publishToYouTube()}
+                  className="rounded-md border border-ember/60 bg-ember/20 px-4 py-2 text-sm text-ember hover:bg-ember/30 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("hochladen")
+                    ? statusLabel
+                    : "Auf YouTube veröffentlichen"}
+                </button>
+                {ytOAuth?.authorized ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash"
+                    onClick={() =>
+                      wrap(async () => {
+                        await api.youtubeOAuthDisconnect();
+                        setYtOAuth(await api.youtubeOAuthStatus());
+                        setYtResult(null);
+                      }, "YouTube trennen…")
+                    }
+                  >
+                    Trennen
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist"
+                  onClick={() => setYtSetupOpen((v) => !v)}
+                >
+                  {ytSetupOpen ? "Setup ausblenden" : "OAuth-Setup zeigen"}
+                </button>
+              </div>
+              {ytOAuth ? (
+                <p className="text-xs text-ash">
+                  {ytOAuth.authorized
+                    ? "Konto autorisiert — Refresh-Token lokal unter cache/youtube_oauth/"
+                    : ytOAuth.configured
+                      ? "Client gesetzt — noch kein Refresh-Token (Button „Mit YouTube verbinden“)."
+                      : "Kein OAuth-Client — Publish/Verbinden blockiert."}
+                  {" · "}Redirect: {ytOAuth.redirect_uri}
+                </p>
+              ) : null}
+              {(ytSetupOpen || (ytOAuth && !ytOAuth.configured)) && (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-ember/30 bg-ink/80 p-3 text-xs text-mist">
+                  {ytOAuth?.setup_help ||
+                    `YouTube-Upload braucht OAuth-Client-ID und -Secret in .env
+(YOUTUBE_OAUTH_CLIENT_ID / YOUTUBE_OAUTH_CLIENT_SECRET).
+Redirect URI: ${ytOAuth?.redirect_uri ?? "http://127.0.0.1:4317/api/youtube/oauth/callback"}
+Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
+                </pre>
+              )}
+              {ytResult?.url ? (
+                <p className="text-sm text-mist">
+                  Hochgeladen:{" "}
+                  <a
+                    className="text-ember underline"
+                    href={ytResult.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {ytResult.url}
+                  </a>
+                  {ytResult.studio_url ? (
+                    <>
+                      {" · "}
+                      <a
+                        className="text-ember underline"
+                        href={ytResult.studio_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Studio
+                      </a>
+                    </>
+                  ) : null}
+                  {ytResult.privacy_status
+                    ? ` · ${ytResult.privacy_status}`
+                    : null}
+                </p>
+              ) : null}
+            </div>
+
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />
           </section>
         )}
