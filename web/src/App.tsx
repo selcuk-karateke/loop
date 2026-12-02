@@ -232,12 +232,58 @@ export default function App() {
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
       if (ev.data?.type === "loop-youtube-oauth" && ev.data?.ok) {
-        void api.youtubeOAuthStatus().then(setYtOAuth).catch(() => undefined);
+        void api
+          .youtubeOAuthStatus()
+          .then(setYtOAuth)
+          .catch(() => undefined);
       }
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
   }, []);
+
+  // After Google redirects back via callback → /?youtube_oauth=ok
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("youtube_oauth") !== "ok") return;
+    void api
+      .youtubeOAuthStatus()
+      .then((s) => {
+        setYtOAuth(s);
+        if (s.authorized) setLocalError(null);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        params.delete("youtube_oauth");
+        const next = `${window.location.pathname}${
+          params.toString() ? `?${params}` : ""
+        }${window.location.hash}`;
+        window.history.replaceState({}, "", next);
+      });
+  }, []);
+
+  const connectYouTube = () =>
+    wrap(async () => {
+      const status = await api.youtubeOAuthStatus();
+      setYtOAuth(status);
+      if (!status.configured) {
+        setYtSetupOpen(true);
+        setLocalError(
+          "YouTube-OAuth nicht konfiguriert — Client-ID/Secret in .env setzen.",
+        );
+        return;
+      }
+      const start = await api.youtubeOAuthStart();
+      if (!start.ok || !start.auth_url) {
+        setYtSetupOpen(true);
+        setLocalError(
+          start.error || start.setup_help || "OAuth-Start fehlgeschlagen",
+        );
+        return;
+      }
+      // Full redirect to Google — no manual URL copy
+      window.location.assign(start.auth_url);
+    }, "YouTube autorisieren…");
 
   const publishToYouTube = () =>
     wrap(async () => {
@@ -252,15 +298,8 @@ export default function App() {
         return;
       }
       if (!status.authorized) {
-        const start = await api.youtubeOAuthStart();
-        if (!start.ok || !start.auth_url) {
-          setYtSetupOpen(true);
-          setLocalError(start.error || start.setup_help || "OAuth-Start fehlgeschlagen");
-          return;
-        }
-        window.open(start.auth_url, "loop-youtube-oauth", "width=520,height=720");
         setLocalError(
-          "Google-Fenster öffnen, Zugang erlauben, dann den Button erneut klicken.",
+          "Zuerst „Mit YouTube verbinden“ — dann erneut veröffentlichen.",
         );
         return;
       }
@@ -1445,15 +1484,48 @@ export default function App() {
                 </div>
 
                 <div className="space-y-3 border border-mist/15 bg-panel/40 px-4 py-4">
-                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
-                    YouTube veröffentlichen
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
+                      YouTube veröffentlichen
+                    </h2>
+                    <span
+                      className={`rounded-md border px-2.5 py-1 text-xs ${
+                        ytOAuth?.authorized
+                          ? "border-ember/50 bg-ember/15 text-ember"
+                          : ytOAuth?.configured
+                            ? "border-mist/25 text-mist"
+                            : "border-ash/40 text-ash"
+                      }`}
+                    >
+                      {!ytOAuth
+                        ? "Status wird geladen…"
+                        : ytOAuth.authorized
+                          ? "Verbunden · Refresh-Token gespeichert"
+                          : ytOAuth.configured
+                            ? "Nicht verbunden · Autorisierung nötig"
+                            : "OAuth-Client fehlt"}
+                    </span>
+                  </div>
                   <p className="text-sm text-ash">
-                    Download bleibt. Zusätzlich kannst du das Video per OAuth
-                    (Scope youtube.upload) hochladen — Titel und Beschreibung aus
-                    dem Paket. Ohne OAuth-Client erscheint ein klarer Setup-Hinweis.
+                    Zuerst mit Google verbinden (Scope youtube.upload), dann
+                    veröffentlichen. Titel und Beschreibung kommen aus dem
+                    Paket. Download bleibt unabhängig davon.
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={busy || ytOAuth?.authorized === true}
+                      onClick={() => void connectYouTube()}
+                      className="rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 hover:bg-mist/15 disabled:opacity-40"
+                    >
+                      {busy && statusLabel?.includes("autorisieren")
+                        ? statusLabel
+                        : ytOAuth?.authorized
+                          ? "Mit YouTube verbunden"
+                          : ytOAuth?.configured
+                            ? "Mit YouTube verbinden · Autorisieren"
+                            : "Mit YouTube verbinden"}
+                    </button>
                     <label className="text-xs text-ash">
                       Sichtbarkeit{" "}
                       <select
@@ -1472,11 +1544,11 @@ export default function App() {
                     </label>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !ytOAuth?.authorized}
                       onClick={() => void publishToYouTube()}
                       className="rounded-md border border-ember/60 bg-ember/20 px-4 py-2 text-sm text-ember hover:bg-ember/30 disabled:opacity-40"
                     >
-                      {busy && statusLabel?.includes("YouTube")
+                      {busy && statusLabel?.includes("hochladen")
                         ? statusLabel
                         : "Auf YouTube veröffentlichen"}
                     </button>
@@ -1493,7 +1565,7 @@ export default function App() {
                           }, "YouTube trennen…")
                         }
                       >
-                        Konto trennen
+                        Trennen
                       </button>
                     ) : null}
                     <button
@@ -1506,12 +1578,11 @@ export default function App() {
                   </div>
                   {ytOAuth ? (
                     <p className="text-xs text-ash">
-                      Status:{" "}
-                      {ytOAuth.configured
-                        ? ytOAuth.authorized
-                          ? "OAuth bereit · Konto verbunden"
-                          : "OAuth-Client gesetzt · noch nicht autorisiert"
-                        : "OAuth-Client fehlt"}
+                      {ytOAuth.authorized
+                        ? "Konto autorisiert — Refresh-Token lokal unter cache/youtube_oauth/"
+                        : ytOAuth.configured
+                          ? "Client gesetzt — noch kein Refresh-Token (Button „Mit YouTube verbinden“)."
+                          : "Kein OAuth-Client — Publish/Verbinden blockiert."}
                       {" · "}Redirect: {ytOAuth.redirect_uri}
                     </p>
                   ) : null}
