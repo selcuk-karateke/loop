@@ -145,9 +145,10 @@ def chat_completion(
 
 
 def _slug(value: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9äöüÄÖÜß\-]+", "-", value.strip().lower())
-    s = re.sub(r"-+", "-", s).strip("-")
-    return s[:48] or "beispiel"
+    # Share German transliteration + typo fixes (glabe→glaube) with run slugs
+    from .manifest import slugify
+
+    return (slugify(value) or "beispiel")[:48]
 
 
 def _parse_examples_json(content: str) -> list[dict[str, str]]:

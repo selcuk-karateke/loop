@@ -24,6 +24,13 @@ REQUIRED_RAW = {
 
 DRAFT_SECONDS = 30.0
 MUSIC_SECONDS = 180.0
+# Seedance draft:true is 480p — never upscale the 30s Prüfvorschau to 720p.
+DRAFT_WIDTH = 854
+DRAFT_HEIGHT = 480
+# ≥3 repeats → ≥2 xfade seams (chapters-14 / risks-and-gaps).
+DRAFT_MIN_REPEATS = 3
+# Short unit so a 30s window can contain multiple visible loop transitions.
+DRAFT_LOOP_UNIT_SECONDS = 5.0
 
 
 def _first_existing(folder: Path, names: tuple[str, ...]) -> Path | None:
@@ -272,12 +279,42 @@ def mix_mode_for_assets(assets: dict[str, Path]) -> str:
     return "none"
 
 
-def _repeats_for_duration(clip_dur: float, target: float, xfade: float = 0.6) -> int:
+def _repeats_for_duration(clip_dur: float, target: float, xfade: float = 0.5) -> int:
     if clip_dur <= xfade + 0.2:
-        return max(2, int(math.ceil(target / max(clip_dur, 0.1))))
+        return max(DRAFT_MIN_REPEATS, int(math.ceil(target / max(clip_dur, 0.1))))
     # target ≈ clip*r - xfade*(r-1)
     r = (target - xfade) / (clip_dur - xfade)
-    return max(2, int(math.ceil(r)))
+    return max(DRAFT_MIN_REPEATS, int(math.ceil(r)))
+
+
+def _draft_loop_unit(run_dir: Path, loop_clip: Path) -> tuple[Path, float]:
+    """
+    Keep a short loop unit (~5s) so the 30s draft can contain ≥2 visible seams.
+    Longer Seedance clips are trimmed to the first DRAFT_LOOP_UNIT_SECONDS.
+    """
+    dur = ffmpeg_ops.media_duration(loop_clip)
+    if dur <= DRAFT_LOOP_UNIT_SECONDS + 0.35:
+        return loop_clip, dur
+    unit = run_dir / "preview" / "draft_loop_unit.mp4"
+    ffmpeg_ops.run(
+        [
+            ffmpeg_ops.require_ffmpeg()[0],
+            "-y",
+            "-i",
+            str(loop_clip),
+            "-t",
+            f"{DRAFT_LOOP_UNIT_SECONDS:.3f}",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-an",
+            "-movflags",
+            "+faststart",
+            str(unit),
+        ]
+    )
+    return unit, float(DRAFT_LOOP_UNIT_SECONDS)
 
 
 def build_draft_30s(
@@ -286,7 +323,7 @@ def build_draft_30s(
     *,
     music_gain_db: float | None = None,
 ) -> dict[str, Any]:
-    """30s draft with ≥1 loop transition; playable for Ja/Nein before full render."""
+    """30s 480p draft with ≥2 visible xfade loop transitions (no 720p upscale)."""
     run_dir = Path(manifest.run_dir)
     assets = discover_assets(run_dir)
     gaps = asset_gaps(assets)
@@ -307,8 +344,10 @@ def build_draft_30s(
         music_gain_db=music_gain_db,
         clip_gain_db=float(clip_gain) if clip_gain is not None else None,
     )
-    loop_dur = ffmpeg_ops.media_duration(assets["loop"])
-    repeats = _repeats_for_duration(loop_dur, DRAFT_SECONDS)
+    loop_unit, unit_dur = _draft_loop_unit(run_dir, assets["loop"])
+    xfade = 0.5
+    repeats = _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=xfade)
+    seam_repeats = DRAFT_MIN_REPEATS  # exactly ≥2 seams for the Prüfvorschau
     bed_path = run_dir / "preview" / "draft_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -318,64 +357,54 @@ def build_draft_30s(
         true_peak_db=float(mix_cfg.get("true_peak_db", -1.5)),
     )
     draft_path = run_dir / "preview" / "draft_30s.mp4"
-    # If the source loop is already ~30s (Seedance draft), use it as the base clip
-    # and only remux with the approved mix bed; else assemble to ~30s from short loops.
-    if 28.0 <= loop_dur <= 32.0:
-        ffmpeg_ops.run(
-            [
-                ffmpeg_ops.require_ffmpeg()[0],
-                "-y",
-                "-i",
-                str(assets["loop"]),
-                "-i",
-                str(bed_path),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-t",
-                f"{DRAFT_SECONDS:.3f}",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-shortest",
-                "-movflags",
-                "+faststart",
-                str(draft_path),
-            ]
-        )
-        repeats = 1
-    else:
-        ffmpeg_ops.build_xfade_loop_preview(
-            loop_clip=assets["loop"],
-            audio_bed=bed_path,
-            out_path=draft_path,
-            repeats=repeats,
-            width=1280,
-            height=720,
-        )
-        trimmed = run_dir / "preview" / "draft_30s_trim.mp4"
-        ffmpeg_ops.run(
-            [
-                ffmpeg_ops.require_ffmpeg()[0],
-                "-y",
-                "-i",
-                str(draft_path),
-                "-t",
-                f"{DRAFT_SECONDS:.3f}",
-                "-c",
-                "copy",
-                str(trimmed),
-            ]
-        )
-        trimmed.replace(draft_path)
+    # Always xfade-assemble at native Seedance draft resolution (480p).
+    ffmpeg_ops.build_xfade_loop_preview(
+        loop_clip=loop_unit,
+        audio_bed=bed_path,
+        out_path=draft_path,
+        repeats=repeats,
+        xfade_seconds=xfade,
+        width=DRAFT_WIDTH,
+        height=DRAFT_HEIGHT,
+        transition="fade",
+    )
+    trimmed = run_dir / "preview" / "draft_30s_trim.mp4"
+    ffmpeg_ops.run(
+        [
+            ffmpeg_ops.require_ffmpeg()[0],
+            "-y",
+            "-i",
+            str(draft_path),
+            "-t",
+            f"{DRAFT_SECONDS:.3f}",
+            "-c",
+            "copy",
+            str(trimmed),
+        ]
+    )
+    trimmed.replace(draft_path)
 
-    # Prüfvorschau: Draft mindestens zweimal abspielen (Ende→Anfang hör-/sichtbar)
+    # Seam-Check: 3 Loops / 2 Übergänge — fadeblack = sichtbar + ohne Geisterbild-Doppelfläche
     seam_path = run_dir / "preview" / "draft_seam_check.mp4"
-    ffmpeg_ops.concat_play_twice(draft_path, seam_path)
+    seam_bed = run_dir / "preview" / "draft_seam_bed.wav"
+    seam_dur = unit_dur * seam_repeats - xfade * (seam_repeats - 1) + 0.5
+    ffmpeg_ops.mix_ambient_audio(
+        sources=sources,
+        out_path=seam_bed,
+        duration_seconds=seam_dur,
+        target_lufs=float(mix_cfg.get("target_lufs", -16)),
+        true_peak_db=float(mix_cfg.get("true_peak_db", -1.5)),
+    )
+    ffmpeg_ops.build_xfade_loop_preview(
+        loop_clip=loop_unit,
+        audio_bed=seam_bed,
+        out_path=seam_path,
+        repeats=seam_repeats,
+        xfade_seconds=0.4,
+        width=DRAFT_WIDTH,
+        height=DRAFT_HEIGHT,
+        transition="fadeblack",
+    )
 
     music_seam = None
     if "music" in assets:
@@ -383,6 +412,11 @@ def build_draft_30s(
         ffmpeg_ops.music_seam_preview(assets["music"], music_seam)
 
     qc = ffmpeg_ops.qc_preview(seam_path)
+    qc["draft_width"] = DRAFT_WIDTH
+    qc["draft_height"] = DRAFT_HEIGHT
+    qc["loop_transitions"] = seam_repeats - 1
+    qc["draft_repeats"] = repeats
+    qc["draft_unit_seconds"] = unit_dur
     (run_dir / "meta" / "qc_draft.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
@@ -402,7 +436,10 @@ def build_draft_30s(
         "repeats": repeats,
         "qc": qc,
         "has_music": "music" in assets,
-        "plays_twice": True,
+        "plays_twice": False,
+        "loop_transitions": seam_repeats - 1,
+        "width": DRAFT_WIDTH,
+        "height": DRAFT_HEIGHT,
     }
 
 
@@ -439,7 +476,10 @@ def build_preview(manifest: RunManifest, theme: Theme) -> dict[str, Any]:
         "draft": result["draft"],
         "seam_check": result.get("seam_check"),
         "music_seam_check": result.get("music_seam_check"),
-        "plays_twice": True,
+        "plays_twice": False,
+        "loop_transitions": result.get("loop_transitions"),
+        "width": result.get("width"),
+        "height": result.get("height"),
         "qc": result["qc"],
         "thumbnail": str(thumb_out) if thumb_out else None,
     }

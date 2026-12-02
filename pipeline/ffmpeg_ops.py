@@ -114,8 +114,8 @@ def build_looped_video(
     audio_bed: Path,
     out_path: Path,
     loops: int,
-    width: int = 1280,
-    height: int = 720,
+    width: int = 854,
+    height: int = 480,
     crf: int = 20,
 ) -> Path:
     """Concatenate the short clip N times and mux the ambient bed."""
@@ -177,19 +177,36 @@ def build_xfade_loop_preview(
     audio_bed: Path,
     out_path: Path,
     repeats: int = 3,
-    xfade_seconds: float = 0.6,
-    width: int = 1280,
-    height: int = 720,
+    xfade_seconds: float = 0.5,
+    width: int = 854,
+    height: int = 480,
     crf: int = 20,
+    transition: str = "fade",
 ) -> Path:
     """
     Build a short preview that plays the loop with xfade seams so the
     transition is visible at least twice (repeats=3 → 2 seams).
+
+    Default 854×480 matches Seedance draft:true — do not upscale to 720p.
+    transition=fadeblack makes seams obvious for QC without ghosting overlays.
     """
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if repeats < 2:
         raise FFmpegError("repeats must be >= 2 to show a loop transition")
+    # Even dimensions required for yuv420p
+    width = int(width) - (int(width) % 2)
+    height = int(height) - (int(height) % 2)
+    allowed = {
+        "fade",
+        "fadeblack",
+        "fadewhite",
+        "dissolve",
+        "smoothleft",
+        "smoothright",
+    }
+    if transition not in allowed:
+        transition = "fade"
 
     clip_dur = media_duration(loop_clip)
     if clip_dur <= xfade_seconds + 0.2:
@@ -209,7 +226,7 @@ def build_xfade_loop_preview(
         cmd += ["-i", str(loop_clip)]
     cmd += ["-i", str(audio_bed)]
 
-    # Scale each video input first
+    # Scale each video input first (downscale OK; avoid inventing 720p detail)
     filters: list[str] = []
     for i in range(repeats):
         filters.append(
@@ -222,7 +239,7 @@ def build_xfade_loop_preview(
     for i in range(1, repeats):
         out_label = f"vx{i}"
         filters.append(
-            f"[{current}][v{i}]xfade=transition=fade:duration={xfade_seconds}:offset={offset:.3f}[{out_label}]"
+            f"[{current}][v{i}]xfade=transition={transition}:duration={xfade_seconds}:offset={offset:.3f}[{out_label}]"
         )
         current = out_label
         offset += clip_dur - xfade_seconds

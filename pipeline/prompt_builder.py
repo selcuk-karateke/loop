@@ -34,16 +34,20 @@ SCENE_TEMPLATE = (
     "oder kühleres Licht — klarer Kontrast warm innen / kalt außen. "
     "Tageszeit und Licht: {licht}. "
     "Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
+    "Wenn das Ankerobjekt Schrift zeigt: exakte deutsche Schreibweise "
+    "(z. B. „Glaube an dich selbst“, niemals „glabe“ oder englisch „self“). "
     "Die Kamera zeigt {perspektive}. "
     "Keine Personen. Kein Text im Standbild (Text nur im Thumbnail)."
 )
 
 SEEDANCE_TEMPLATE = (
-    "Animiere die Szene mit fester Kamera. "
+    "Animiere die Szene mit fester Kamera (kein Zoom, kein Schwenk). "
     "Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; "
-    "die Szene kehrt zur Ausgangskomposition zurück. "
-    "Nur {bewegte_elemente} bewegen sich langsam und gleichmäßig. "
-    "Perspektive, Komposition und Licht bleiben stabil. "
+    "die Szene kehrt fließend zur Ausgangskomposition zurück — "
+    "geeignet für saubere Loop-Übergänge ohne Geisterbild. "
+    "Erkennbare Bewegung ist Pflicht (kein Standbild): nur {bewegte_elemente} "
+    "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer. "
+    "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
     "Draft-Vorschau: 480p mit draft:true; Finalisierung später auf 1080p. "
     "Ton: Seedance erzeugt nur die Umgebungsgeräusche ({geraeusche}) — "
     "gleichmäßiger Pegel, keine abrupten Geräusche, keine Stimmen. "
@@ -82,7 +86,19 @@ def _infer_slots(topic: str, look: str, theme: Theme | None = None) -> dict[str,
     fire = any(k in blob for k in ("kamin", "fire", "fireplace", "feuer"))
     cabin = any(k in blob for k in ("cabin", "hütte", "huette", "lodge", "zimmer", "room"))
     night = any(k in blob for k in ("nacht", "night", "abend", "evening", "dunkel"))
-    affirm = any(k in blob for k in ("affirm", "morgen", "morning", "meditation"))
+    affirm = any(
+        k in blob
+        for k in (
+            "affirm",
+            "morgen",
+            "morning",
+            "meditation",
+            "glaube",
+            "believe",
+            "selbst",
+            "motivation",
+        )
+    )
 
     if rainy and fire:
         schauplatz = (
@@ -106,13 +122,23 @@ def _infer_slots(topic: str, look: str, theme: Theme | None = None) -> dict[str,
         bewegte_elemente = "sanft flackernde Flammen und glühende Glut"
         geraeusche = "knisterndes Kaminfeuer"
     elif affirm:
+        # Orientierung am Creator-Look / Nutzer-Referenz: warmes Zimmer,
+        # großes Fenster, kühler nebliger Garten außen, Ankerobjekt zentral.
         schauplatz = (
-            "ruhiger Innenraum mit großem Fenster; "
-            "innen weiches warmes Licht, außen kühleres Morgenlicht"
+            "gemütlicher Innenraum mit warmen hellen Wänden und einem großen "
+            "breiten Fenster; Blick auf einen kühlen, nebligen Garten mit "
+            "kahlen Bäumen — klarer Kontrast warm innen / kalt außen"
         )
-        motiv = "Fensterlicht und ruhige Flächen als Anker"
-        bewegte_elemente = "langsames Lichtwandern, dezente Partikel oder Vorhangbewegung"
-        geraeusche = "leises Raumrauschen, sanfter Wind außen"
+        motiv = (
+            "zentrales Ankerobjekt vor dem Fenster "
+            "(Holztafel oder Ständer mit kurzem Affirmations-Motiv), klar lesbar"
+        )
+        bewegte_elemente = (
+            "langsam ziehender Nebel und leichte Baumzweig-Bewegung draußen, "
+            "sanft wanderndes Licht auf der Wand und dem Ankerobjekt innen — "
+            "durchgehend sichtbar, kein eingefrorenes Standbild"
+        )
+        geraeusche = "leises Raumrauschen, sanfter Wind und Nebel draußen"
     else:
         schauplatz = (
             f"{topic or (theme.title_de if theme else 'ruhige Sleep-Szene')} — "

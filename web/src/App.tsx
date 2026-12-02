@@ -987,8 +987,9 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">5 · 30s-Draft</h1>
             <p className="text-ash">
-              Prüfvorschau spielt den 30s-Rohclip mindestens zweimal (Ende→Anfang hör- und sichtbar).
-              Musik-Übergang der 3-Minuten-WAV separat prüfen — lavfi/Loudnorm allein reicht nicht.
+              30s-Draft in 480p mit mindestens zwei sichtbaren Loop-Übergängen (xfade).
+              Seam-Check zeigt drei Loops / zwei Übergänge klar (fadeblack, ohne Hochskalierung).
+              Musik-Übergang der 3-Minuten-WAV separat prüfen.
             </p>
             {(run.generators?.length ?? 0) > 0 ? (
               <p className="text-xs leading-relaxed text-ash">
@@ -1024,7 +1025,7 @@ export default function App() {
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <div className="space-y-2">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Seam-Check (≥2× abspielen)
+                  Seam-Check (≥2 Loop-Übergänge, 480p)
                 </p>
                 <video
                   className="aspect-video w-full rounded-md bg-black object-cover"

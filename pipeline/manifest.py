@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,13 +14,74 @@ ROOT = Path(__file__).resolve().parents[1]
 THEMES_DIR = ROOT / "themes"
 RUNS_DIR = ROOT / "runs"
 
+# Common topic typos / speech-to-text errors → correct German spelling (word tokens).
+_TOPIC_WORD_FIXES = {
+    "glabe": "glaube",
+    "glaub": "glaube",
+    "glauber": "glaube",
+    "selbt": "selbst",
+    "selbs": "selbst",
+    "self": "selbst",  # English slip on Affirmation boards / topics
+    "ueber": "über",
+    "fuer": "für",
+}
+
+
+def normalize_topic(text: str) -> str:
+    """
+    Normalize free-topic strings before slugify / prompts.
+    Fixes known misspellings (e.g. glabe→glaube) while keeping intended casing
+    of the overall phrase via simple title-unaware token replace.
+    """
+    raw = unicodedata.normalize("NFKC", (text or "").strip())
+    if not raw:
+        return ""
+
+    def fix_token(token: str) -> str:
+        # Keep punctuation glued to words: "glabe," → "glaube,"
+        m = re.match(r"^([^\w]*)(.*?)([^\w]*)$", token, flags=re.UNICODE)
+        if not m:
+            return token
+        prefix, core, suffix = m.group(1), m.group(2), m.group(3)
+        if not core:
+            return token
+        key = core.casefold()
+        # ASCII-fold for lookup so "GLABE" / "Glabe" match
+        key_ascii = (
+            key.replace("ä", "ae")
+            .replace("ö", "oe")
+            .replace("ü", "ue")
+            .replace("ß", "ss")
+        )
+        fixed = _TOPIC_WORD_FIXES.get(key) or _TOPIC_WORD_FIXES.get(key_ascii)
+        if not fixed:
+            return token
+        # Preserve capitalization style of the original token
+        if core.isupper():
+            fixed_out = fixed.upper()
+        elif core[:1].isupper():
+            fixed_out = fixed[:1].upper() + fixed[1:]
+        else:
+            fixed_out = fixed
+        return f"{prefix}{fixed_out}{suffix}"
+
+    parts = re.split(r"(\s+)", raw)
+    return "".join(fix_token(p) if not p.isspace() else p for p in parts)
+
 
 def slugify(text: str) -> str:
-    s = text.lower().strip()
-    s = re.sub(r"[äÄ]", "ae", s)
-    s = re.sub(r"[öÖ]", "oe", s)
-    s = re.sub(r"[üÜ]", "ue", s)
-    s = re.sub(r"[ß]", "ss", s)
+    """ASCII slug with German transliteration; applies topic spelling fixes first."""
+    s = normalize_topic(text).casefold().strip()
+    # Prefer explicit German mappings before generic accents
+    s = (
+        s.replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+    # Strip remaining diacritics (é→e) without eating ASCII letters
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = re.sub(r"[^a-z0-9]+", "-", s)
     return s.strip("-") or "run"
 
@@ -37,6 +99,7 @@ def _dynamic_theme(topic: str, *, theme_id: str | None = None) -> Theme:
     base = _theme_from_yaml("regen-kamin")
     if base is None:
         raise FileNotFoundError("Default theme regen-kamin.yaml fehlt")
+    topic = normalize_topic(topic or "")
     base.id = theme_id or slugify(topic or "custom")
     base.title = topic or base.title
     base.title_de = topic or base.title_de
@@ -49,8 +112,10 @@ def _dynamic_theme(topic: str, *, theme_id: str | None = None) -> Theme:
         "16:9, warm soft lighting, no people, calm atmosphere"
     )
     base.video_prompt = (
-        f"Seamless looping sleep ambience video about {topic}, slow gentle motion, "
-        "photorealistic cinematic, no cuts, no people"
+        f"Seamless looping sleep ambience video about {topic}, fixed camera, "
+        "start frame equals end frame, continuous visible gentle motion "
+        "(mist, light, foliage — never a frozen still), photorealistic cinematic, "
+        "no cuts, no people, draft 480p"
     )
     # Creator guide: short text on thumbnail (2–4 words)
     short = (topic or "Sleep").strip()

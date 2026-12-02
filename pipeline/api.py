@@ -49,6 +49,7 @@ from .manifest import (
     load_manifest,
     load_theme,
     new_run_dir,
+    normalize_topic,
     save_manifest,
     write_package_copy,
 )
@@ -294,15 +295,18 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
 def create_run(body: StartBody) -> dict[str, Any]:
     if not body.topic.strip():
         raise HTTPException(400, "Thema fehlt")
-    theme = load_theme(theme_id=body.theme_id, topic=body.topic)
+    # Fix common typos (glabe→glaube) before slug / prompts / research query
+    topic = normalize_topic(body.topic)
+    body.topic = topic
+    theme = load_theme(theme_id=body.theme_id, topic=topic)
     if body.look.strip():
         theme.description_de = (
             f"{theme.description_de.strip()}\nLook: {body.look.strip()}"
         )
 
-    run_dir = new_run_dir(body.topic)
+    run_dir = new_run_dir(topic)
     built = build_and_write(
-        run_dir, topic=body.topic, look=body.look, theme=theme
+        run_dir, topic=topic, look=body.look, theme=theme
     )
     # Keep theme object aligned with built prompts for plan/seed helpers
     theme.scene_prompt = built["prompts"]["scene"]
@@ -311,7 +315,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
 
     manifest = RunManifest(
         run_id=run_dir.name,
-        topic=body.topic,
+        topic=topic,
         theme_id=theme.id,
         duration_minutes=body.minutes,
         stage=Stage.research,
