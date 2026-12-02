@@ -1,0 +1,7 @@
+{
+  "attempted_at": "2026-12-02T00:25:20Z",
+  "endpoint": "POST https://api.higgsfield.ai/higgsfield-ai/soul/standard",
+  "auth": "Authorization: Key (HIGGSFIELD_API_KEY)",
+  "result": "403 not_enough_credits",
+  "interpretation": "HTTP-Worker und Auth funktionieren; Credits reichen für den ersten belastbaren Job nicht. Keine request_id ohne erfolgreichen Submit."
+}

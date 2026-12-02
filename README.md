@@ -19,16 +19,17 @@
   - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
 - Schritt 7: Ausgabe — Thumbnail aus dem Szenenbild (drei Varianten, eine exportieren); Titel/Beschreibung aus dem gewählten Thema; kein Upload
 - Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
-- Higgsfield: Bild/Szene und Video-Loop (Seedance inkl. Umgebungsgeräusche)
-- `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal, kein Kauf) — kein Epidemic Sound
-
-- FFmpeg: Audio-Mix, Draft-/Loop-Zusammenschnitt, Seam-Checks, Loudnorm, QC, 1080p-Export
-- CLI bleibt Backend (`sleep-video start` / `preview` / `continue --yes`); kompatibel zur App
-- Runs liegen als Dateiordner auf der Platte unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
-- Keine Datenbank
-- Nichts wird auf YouTube veröffentlicht (nur lokales Paket zur manuellen Prüfung)
-- Themes/Vorlagen unter `themes/` (z. B. `regen-kamin.yaml`)
-- Kein eigener Editor/Generator-UI jenseits der Schritt-App
+- Higgsfield HTTP-Worker (`pipeline/higgsfield.py`): `sleep-video generate` / `POST /api/runs/{id}/generate` — submit, poll, download, finalize; Rohdateien mit Provenance wiederverwenden
+- Seedance-Clip-Tonspur: eine Spur → nur `clip_gain_db` vs. Musik; getrennte Beds nur wenn `sfx_rain`/`sfx_fireplace` vorliegen
+- Freigaben an Datei-Hashes gebunden; `continue --yes` setzt keine Freigabe, prüft nur den Stand
+- Kurzer 1080p-Unit einmal encodieren, Langvideo per Stream-Copy; Musik-Bed separat
+- Eigene Mix-Entscheidungen: Thumbnail ohne Text, −16 LUFS, True Peak −1.5 dB
+- `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal) — kein Epidemic Sound
+- FFmpeg: Mix, Draft, Seam-Checks, Loudnorm, QC, 1080p-Export
+- CLI: `sleep-video start` / `generate` / `preview` / `continue --yes`
+- Runs unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
+- Keine Datenbank; nichts wird auf YouTube veröffentlicht
+- Themes unter `themes/` (z. B. `regen-kamin.yaml`)
 
 ## Start
 
@@ -45,8 +46,10 @@ cd web && npm install && npm run dev   # :4317
 # CLI
 sleep-video doctor
 sleep-video start --topic "Regen & Kamin" --minutes 180
-sleep-video preview
-sleep-video continue --yes
+sleep-video generate --run runs/<id>   # Higgsfield HTTP (Credits auf API-Key)
+sleep-video preview --run runs/<id>
+# Draft + Final-Loop in der App freigeben, dann:
+sleep-video continue --yes --run runs/<id>
 ```
 
 ## Run-Ordner

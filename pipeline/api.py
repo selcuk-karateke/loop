@@ -32,10 +32,13 @@ from .assemble import (
     build_preview,
     discover_assets,
     ensure_music_bed,
+    mix_mode_for_assets,
     write_generation_plan,
 )
 from . import ffmpeg_ops
 from .ffmpeg_ops import require_ffmpeg
+from .higgsfield import configured as hf_configured
+from .higgsfield import generate_assets as hf_generate_assets
 from .manifest import (
     ROOT,
     load_manifest,
@@ -45,6 +48,11 @@ from .manifest import (
     write_package_copy,
 )
 from .models import RunManifest, Stage
+from .provenance import (
+    bind_approval,
+    clear_bindings_from,
+    write_provenance_sidecar,
+)
 from .research import research_topic
 
 app = FastAPI(title="Loop API", version="0.2.0")
@@ -81,6 +89,16 @@ class ApproveBody(BaseModel):
 
 class MusicGainBody(BaseModel):
     music_gain_db: float = Field(default=-18.0, ge=-40.0, le=0.0)
+
+
+class ClipGainBody(BaseModel):
+    clip_gain_db: float = Field(default=-3.0, ge=-40.0, le=6.0)
+
+
+class GenerateBody(BaseModel):
+    force_scene: bool = False
+    force_loop: bool = False
+    finalize: bool = False
 
 
 class LookUpdate(BaseModel):
@@ -129,6 +147,7 @@ def _invalidate_downstream(
 ) -> None:
     """Clear dependent approvals when earlier inputs change (App + CLI share manifest)."""
     clears: dict[str, Any] = {}
+    stages: list[str] = []
     if from_scene:
         clears.update(
             {
@@ -138,6 +157,7 @@ def _invalidate_downstream(
                 "loop_final_approved": None,
             }
         )
+        stages.extend(["draft", "final_loop"])
     if from_audio:
         clears.update(
             {
@@ -146,8 +166,11 @@ def _invalidate_downstream(
                 "loop_final_approved": None,
             }
         )
+        stages.extend(["draft", "final_loop"])
     if clears:
         _set_wizard(manifest, **clears)
+    if stages:
+        clear_bindings_from(manifest, stages)
 
 
 def _media_url(run_id: str, rel: str) -> str:
@@ -355,17 +378,22 @@ def _seed_options(manifest: RunManifest, theme: Any) -> None:
     clip_sfx = raw / "sfx_clip.wav"
     if clip_sfx.exists():
         audio_source = "clip"
+        clip_gain = float(_wizard(manifest).get("clip_gain_db", -3.0))
         audio.append(
             {
                 "id": "sfx-clip",
                 "role": "clip",
-                "label": "Umgebungston aus Video-Clip",
-                "kind": "ambience",
-                "gain_db": -3.0,
+                "label": "Umgebungston aus Video-Clip (eine Spur)",
+                "kind": "clip",
+                "gain_db": clip_gain,
                 "file": "raw/sfx_clip.wav",
                 "url": _media_url(manifest.run_id, "raw/sfx_clip.wav"),
                 "sample": False,
                 "is_sample": False,
+                "note": (
+                    "Regen und Kamin sitzen in einer gemeinsamen Tonspur — "
+                    "nur Gesamtlautstärke gegenüber der Musik regelbar."
+                ),
             }
         )
     for role, label, gain in sfx_map:
@@ -501,7 +529,8 @@ def _artifact_generators(manifest: RunManifest, run_dir: Path) -> list[dict[str,
 
 def _run_payload(manifest: RunManifest) -> dict[str, Any]:
     run_dir = Path(manifest.run_dir)
-    assets = {k: str(v) for k, v in discover_assets(run_dir).items()}
+    discovered = discover_assets(run_dir)
+    assets = {k: str(v) for k, v in discovered.items()}
     wizard = _wizard(manifest)
     research = {
         k: v
@@ -565,6 +594,11 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
                 else None
             ),
         },
+        "mix_mode": mix_mode_for_assets(discovered),
+        "provenance": [p.model_dump() for p in manifest.provenance],
+        "approvals": [a.model_dump() for a in manifest.approvals],
+        "decisions": manifest.decisions,
+        "higgsfield_http": hf_configured(),
         "status": {
             "stage": manifest.stage.value,
             "scene_selected": wizard.get("scene_selected"),
@@ -573,9 +607,12 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
             "draft_approved": wizard.get("draft_approved"),
             "loop_final_approved": wizard.get("loop_final_approved"),
             "audio_source": wizard.get("audio_source"),
+            "mix_mode": mix_mode_for_assets(discovered),
             "finalize_mode": wizard.get("finalize_mode", "local_ffmpeg_1080p"),
             "is_sample_run": bool(wizard.get("is_sample_run")),
             "allow_sample_export": bool(wizard.get("allow_sample_export")),
+            "clip_gain_db": wizard.get("clip_gain_db"),
+            "music_gain_db": wizard.get("music_gain_db"),
         },
     }
 
@@ -786,6 +823,25 @@ def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
     return _run_payload(manifest)
 
 
+@app.post("/api/runs/{run_id}/audio/clip-gain")
+def set_clip_gain(run_id: str, body: ClipGainBody) -> dict[str, Any]:
+    """Gesamtlautstärke der kombinierten Seedance-Tonspur (kein getrennter Regen/Kamin)."""
+    manifest = _load(run_id)
+    prev = _wizard(manifest).get("clip_gain_db")
+    _set_wizard(manifest, clip_gain_db=body.clip_gain_db)
+    wizard = _wizard(manifest)
+    opts = list(wizard.get("audio_options") or [])
+    for opt in opts:
+        if opt.get("kind") == "clip" or opt.get("id") == "clip":
+            opt["gain_db"] = body.clip_gain_db
+    _set_wizard(manifest, audio_options=opts)
+    if prev is not None and float(prev) != float(body.clip_gain_db):
+        _invalidate_downstream(manifest, from_audio=True)
+        _set_wizard(manifest, audio_approved=None)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
 @app.post("/api/runs/{run_id}/audio/approve")
 def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
@@ -899,8 +955,27 @@ def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
             draft_approved=False,
             step=5,
         )
+        clear_bindings_from(manifest, ["draft", "final_loop"])
         save_manifest(manifest)
         return _run_payload(manifest)
+    run_dir = Path(manifest.run_dir)
+    draft = run_dir / "preview" / "draft_30s.mp4"
+    if not draft.exists():
+        raise HTTPException(400, "Kein Draft zum Freigeben — zuerst rendern")
+    bind_approval(
+        manifest,
+        stage="draft",
+        paths={
+            "draft": draft,
+            "seam": run_dir / "preview" / "draft_seam_check.mp4",
+            "bed": run_dir / "preview" / "draft_bed.wav",
+            "loop": run_dir / "raw" / "loop.mp4",
+            "music": run_dir / "raw" / "music_bed.wav",
+            "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
+        },
+        extra={"kind": "preview_approve"},
+    )
+    clear_bindings_from(manifest, ["final_loop"])
     _set_wizard(
         manifest,
         preview_approved=True,
@@ -908,6 +983,7 @@ def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
         loop_final_approved=None,
         step=6,
     )
+    write_provenance_sidecar(manifest)
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -953,13 +1029,57 @@ def approve_final_loop(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
     if not body.approved:
         _set_wizard(manifest, loop_final_approved=False, step=6)
+        clear_bindings_from(manifest, ["final_loop"])
         save_manifest(manifest)
         return _run_payload(manifest)
-    if not (Path(manifest.run_dir) / "preview" / "final_loop_1080p.mp4").exists():
+    run_dir = Path(manifest.run_dir)
+    final = run_dir / "preview" / "final_loop_1080p.mp4"
+    if not final.exists():
         raise HTTPException(400, "Zuerst Final-Loop rendern")
+    bind_approval(
+        manifest,
+        stage="final_loop",
+        paths={
+            "final_loop": final,
+            "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
+            "unit": run_dir / "preview" / "final_unit_1080p.mp4",
+            "unit_video": run_dir / "preview" / "final_unit_1080p_video.mp4",
+            "loop": run_dir / "raw" / "loop.mp4",
+            "music": run_dir / "raw" / "music_bed.wav",
+            "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
+        },
+        extra={"kind": "final_loop_approve", "requires_recheck_after_1080p": True},
+    )
     _set_wizard(manifest, loop_final_approved=True, step=6)
+    write_provenance_sidecar(manifest)
     save_manifest(manifest)
     return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/generate")
+def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[str, Any]:
+    """Backend-Worker: Higgsfield HTTP submit/poll/download (nicht nur MCP-Plan)."""
+    body = body or GenerateBody()
+    if not hf_configured():
+        raise HTTPException(503, "Higgsfield API Key fehlt")
+    manifest = _load(run_id)
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    try:
+        result = hf_generate_assets(
+            manifest,
+            theme,
+            force_scene=body.force_scene,
+            force_loop=body.force_loop,
+            finalize=body.finalize,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(500, str(exc)) from exc
+    if body.force_scene or body.force_loop:
+        _invalidate_downstream(manifest, from_scene=True)
+    _set_wizard(manifest, is_sample_run=False, step=max(int(_wizard(manifest).get("step") or 3), 3))
+    write_provenance_sidecar(manifest)
+    save_manifest(manifest)
+    return {"result": result, "run": _run_payload(manifest)}
 
 
 @app.post("/api/runs/{run_id}/thumbnails/select")
@@ -1022,6 +1142,8 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
 
 @app.post("/api/runs/{run_id}/full")
 def make_full(run_id: str) -> dict[str, Any]:
+    from .provenance import binding_still_valid
+
     manifest = _load(run_id)
     wizard = _wizard(manifest)
     if wizard.get("preview_approved") is not True:
@@ -1030,6 +1152,33 @@ def make_full(run_id: str) -> dict[str, Any]:
         raise HTTPException(
             400,
             "Final-Loop (1080p) zuerst prüfen und freigeben — erst dann Langvideo",
+        )
+    run_dir = Path(manifest.run_dir)
+    ok_d, reasons_d = binding_still_valid(
+        manifest,
+        "draft",
+        paths={
+            "draft": run_dir / "preview" / "draft_30s.mp4",
+            "seam": run_dir / "preview" / "draft_seam_check.mp4",
+        },
+        music_gain_db=wizard.get("music_gain_db"),
+        clip_gain_db=wizard.get("clip_gain_db"),
+    )
+    ok_f, reasons_f = binding_still_valid(
+        manifest,
+        "final_loop",
+        paths={
+            "final_loop": run_dir / "preview" / "final_loop_1080p.mp4",
+            "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
+        },
+        music_gain_db=wizard.get("music_gain_db"),
+        clip_gain_db=wizard.get("clip_gain_db"),
+    )
+    if not ok_d or not ok_f:
+        raise HTTPException(
+            409,
+            "Freigabe passt nicht mehr zum Stand: "
+            + "; ".join(reasons_d + reasons_f),
         )
     minutes = manifest.duration_minutes or FULL_MINUTES_DEFAULT
     job_id = str(uuid.uuid4())

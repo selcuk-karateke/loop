@@ -133,16 +133,23 @@ def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) ->
             },
         ],
         "notes": [
-            "IMPORTANT: This plan is descriptive. The Loop API does NOT yet call Higgsfield, wait on jobs, or download assets — place files in raw/ via MCP/agent or a future HTTP client.",
-            "For higgsfield_same_draft: create Seedance with draft:true (480p), store request_id, then finalize-draft at 1080p.",
-            "Do not re-generate if raw files already exist — saves credits.",
+            "Plan + optional HTTP-Worker (pipeline.higgsfield). MCP alone ≠ unattended run.",
+            "For higgsfield_same_draft: draft:true (480p), store request_id, then finalize-draft at 1080p.",
+            "Do not re-generate if raw files already exist with matching provenance — saves credits.",
             "Never publish to YouTube from this pipeline.",
         ],
         "execution": {
-            "higgsfield_backend": False,
+            "higgsfield_backend": True,
+            "higgsfield_module": "pipeline.higgsfield",
+            "cli": "sleep-video generate --run <dir>",
+            "api": "POST /api/runs/{id}/generate",
             "openrouter_examples": True,
             "music_gen": True,
             "ffmpeg": True,
+            "notes": [
+                "MCP-Plan allein belegt keinen automatischen Lauf.",
+                "Worker nutzt offizielle HTTP-API (submit/poll/download/finalize).",
+            ],
         },
     }
     path = run_dir / "meta" / "generation_plan.json"
@@ -177,10 +184,19 @@ def collect_mix_sources(
     theme: Theme,
     *,
     music_gain_db: float | None = None,
+    clip_gain_db: float | None = None,
     prefer_clip: bool = True,
 ) -> list[tuple[Path, float]]:
+    """
+    Build mix sources. If only sfx_clip exists (combined Seedance stem),
+    a single clip_gain applies — rain/fireplace cannot be separated.
+    """
     gains = default_sfx_gains(theme)
-    gains.setdefault("clip", -3.0)
+    default_clip = float(gains.get("clip", -3.0))
+    if clip_gain_db is not None:
+        gains["clip"] = float(clip_gain_db)
+    else:
+        gains.setdefault("clip", default_clip)
     sources: list[tuple[Path, float]] = []
     sfx_items = [
         (key, path)
@@ -216,6 +232,21 @@ def collect_mix_sources(
     return sources
 
 
+def mix_mode_for_assets(assets: dict[str, Path]) -> str:
+    """Return 'clip' | 'stems' | 'none' for UI / gating."""
+    has_clip = any(p.stem == "sfx_clip" for k, p in assets.items() if k.startswith("sfx_"))
+    has_stems = any(
+        p.stem.startswith("sfx_") and p.stem != "sfx_clip"
+        for k, p in assets.items()
+        if k.startswith("sfx_")
+    )
+    if has_clip and not has_stems:
+        return "clip"
+    if has_stems:
+        return "stems"
+    return "none"
+
+
 def _repeats_for_duration(clip_dur: float, target: float, xfade: float = 0.6) -> int:
     if clip_dur <= xfade + 0.2:
         return max(2, int(math.ceil(target / max(clip_dur, 0.1))))
@@ -243,7 +274,14 @@ def build_draft_30s(
         assets = discover_assets(run_dir)
 
     mix_cfg = theme.mix or {}
-    sources = collect_mix_sources(assets, theme, music_gain_db=music_gain_db)
+    wizard = (manifest.research or {}).get("wizard") or {}
+    clip_gain = wizard.get("clip_gain_db")
+    sources = collect_mix_sources(
+        assets,
+        theme,
+        music_gain_db=music_gain_db,
+        clip_gain_db=float(clip_gain) if clip_gain is not None else None,
+    )
     loop_dur = ffmpeg_ops.media_duration(assets["loop"])
     repeats = _repeats_for_duration(loop_dur, DRAFT_SECONDS)
     bed_path = run_dir / "preview" / "draft_bed.wav"
@@ -415,7 +453,14 @@ def build_final_loop(
             else None
         )
     )
-    sources = collect_mix_sources(assets, theme, music_gain_db=gain)
+    clip_gain = (
+        float(wizard["clip_gain_db"])
+        if wizard.get("clip_gain_db") is not None
+        else None
+    )
+    sources = collect_mix_sources(
+        assets, theme, music_gain_db=gain, clip_gain_db=clip_gain
+    )
     bed_path = run_dir / "preview" / "final_loop_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -424,16 +469,29 @@ def build_final_loop(
         target_lufs=float(theme.mix.get("target_lufs", -16)),
         true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
     )
-    out_path = run_dir / "preview" / "final_loop_1080p.mp4"
-    ffmpeg_ops.build_looped_video(
-        loop_clip=assets["loop"],
-        audio_bed=bed_path,
-        out_path=out_path,
-        loops=max(2, _repeats_for_duration(ffmpeg_ops.media_duration(assets["loop"]), DRAFT_SECONDS)),
-        width=1920,
-        height=1080,
-        crf=18,
+
+    # Prefer Higgsfield-finalized 1080p raw loop when present; else encode unit once
+    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
+    loop_src = hf_1080 if hf_1080.exists() else assets["loop"]
+    if finalize_mode == "higgsfield_same_draft" and not hf_1080.exists():
+        # Caller may have replaced raw/loop.mp4 with finalized file
+        loop_src = assets["loop"]
+
+    unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    ffmpeg_ops.encode_unit_1080p_video_only(loop_src, unit_video, crf=18)
+    unit_mux = run_dir / "preview" / "final_unit_1080p.mp4"
+    unit_dur = ffmpeg_ops.media_duration(unit_video)
+    ffmpeg_ops.mux_video_copy_with_audio(
+        video=unit_video,
+        audio=bed_path,
+        out_path=unit_mux,
+        duration_seconds=min(unit_dur, DRAFT_SECONDS),
     )
+
+    # Short 1080p check: play unit ≥2× via stream-copy (no second video encode)
+    out_path = run_dir / "preview" / "final_loop_1080p.mp4"
+    repeats = max(2, _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=0.0))
+    ffmpeg_ops.concat_stream_copy(unit_mux, out_path, times=repeats)
     trimmed = run_dir / "preview" / "final_loop_1080p_trim.mp4"
     ffmpeg_ops.run(
         [
@@ -452,6 +510,7 @@ def build_final_loop(
     seam = run_dir / "preview" / "final_loop_seam_check.mp4"
     ffmpeg_ops.concat_play_twice(out_path, seam)
     shutil.copy2(out_path, run_dir / "out" / "final_loop_1080p.mp4")
+    shutil.copy2(unit_mux, run_dir / "out" / "final_unit_1080p.mp4")
 
     qc = ffmpeg_ops.qc_preview(seam)
     (run_dir / "meta" / "qc_final_loop.json").write_text(
@@ -461,16 +520,24 @@ def build_final_loop(
     save_manifest(manifest)
     return {
         "final_loop": str(out_path),
+        "final_unit": str(unit_mux),
         "seam_check": str(seam),
         "finalize_mode": finalize_mode,
         "qc": qc,
         "mix_preserved": True,
+        "video_reencoded": "once_for_unit",
+        "extend_method": "stream_copy",
         "width": 1920,
         "height": 1080,
+        "note": "xfade is video-only; this check uses hard concat + separate audio bed",
     }
 
 
 def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) -> dict[str, Any]:
+    """
+    Extend the approved short 1080p unit without re-encoding video.
+    Music is mixed on its own bed length (separate takt), then muxed.
+    """
     run_dir = Path(manifest.run_dir)
     assets = discover_assets(run_dir)
     gaps = asset_gaps(assets)
@@ -483,18 +550,18 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
 
     minutes = minutes or manifest.duration_minutes or int(theme.full.get("default_minutes", 60))
     target_seconds = minutes * 60
-    loop_dur = ffmpeg_ops.media_duration(assets["loop"])
-    loops = max(1, int(target_seconds / loop_dur) + 1)
 
     wizard = (manifest.research or {}).get("wizard") or {}
     music_gain = wizard.get("music_gain_db")
-    # Same approved mix path as draft / final-loop check
+    clip_gain = wizard.get("clip_gain_db")
     sources = collect_mix_sources(
         assets,
         theme,
         music_gain_db=float(music_gain) if music_gain is not None else None,
+        clip_gain_db=float(clip_gain) if clip_gain is not None else None,
     )
 
+    # Audio bed: ambience + music (music loops on its own file period inside mix)
     bed_path = run_dir / "full" / "ambient_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -504,32 +571,27 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
         true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
     )
 
-    full_path = run_dir / "full" / f"full_{minutes}min_1080p.mp4"
-    ffmpeg_ops.build_looped_video(
-        loop_clip=assets["loop"],
-        audio_bed=bed_path,
-        out_path=full_path,
-        loops=loops,
-        width=1920,
-        height=1080,
-        crf=18,
-    )
+    # Prefer approved final unit (encoded once); else build unit now
+    unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    if not unit.exists():
+        loop_src = assets["loop"]
+        hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
+        if hf_1080.exists():
+            loop_src = hf_1080
+        ffmpeg_ops.encode_unit_1080p_video_only(loop_src, unit, crf=18)
 
-    trimmed = run_dir / "full" / f"full_{minutes}min_1080p_trim.mp4"
-    ffmpeg_ops.run(
-        [
-            ffmpeg_ops.require_ffmpeg()[0],
-            "-y",
-            "-i",
-            str(full_path),
-            "-t",
-            str(target_seconds),
-            "-c",
-            "copy",
-            str(trimmed),
-        ]
+    unit_dur = ffmpeg_ops.media_duration(unit)
+    times = max(1, int(target_seconds / max(unit_dur, 0.1)) + 1)
+    video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
+    ffmpeg_ops.concat_stream_copy(unit, video_long, times=times)
+
+    full_path = run_dir / "full" / f"full_{minutes}min_1080p.mp4"
+    ffmpeg_ops.mux_video_copy_with_audio(
+        video=video_long,
+        audio=bed_path,
+        out_path=full_path,
+        duration_seconds=float(target_seconds),
     )
-    trimmed.replace(full_path)
 
     thumb_src = assets.get("thumbnail") or assets["scene"]
     thumb_out = run_dir / "out" / "thumbnail.png"
@@ -541,4 +603,11 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     manifest.stage = Stage.full
     write_package_copy(manifest, theme)
     save_manifest(manifest)
-    return {"full": str(full_path), "minutes": minutes, "has_music": "music" in assets}
+    return {
+        "full": str(full_path),
+        "minutes": minutes,
+        "has_music": "music" in assets,
+        "extend_method": "stream_copy_unit",
+        "unit": str(unit),
+        "video_reencode": False,
+    }

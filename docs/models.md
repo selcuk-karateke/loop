@@ -6,7 +6,7 @@ Werte aus dem Code und (wo vermerkt) aus der Higgsfield-HTTP-API gelesen. Nichts
 
 | Punkt | Ist-Stand im Repo |
 |-------|-------------------|
-| **Higgsfield-Aufruf** | `write_generation_plan` schreibt nur `meta/generation_plan.json`. **Kein** Backend-Modul führt den Plan aus, wartet auf Jobs oder lädt Ergebnisse herunter. Szene/Loop kommen heute aus Sample-Dateien oder manueller MCP-/Agent-Ablage in `raw/`. |
+| **Higgsfield-Aufruf** | Plan in `meta/generation_plan.json` **plus** HTTP-Worker `pipeline/higgsfield.py` (`sleep-video generate`, `POST /api/runs/{id}/generate`). MCP allein ≠ unbeaufsichtigter Lauf. |
 | **Seedance-Loop** | Plan nannte bisher nur Startbild (`omni_reference` / `start_image`). **Endbild fehlte** — laut Original und HTTP-API soll dasselbe Bild als Start **und** Ende dienen (`end_image_url`). 5s-Rohclip ≠ 30s-FFmpeg-Prüfvorschau. |
 | **720p vs. 1080p / Draft** | Theme hatte `video_resolution_preview: 720p`. Für **`higgsfield_same_draft`** über die dokumentierte HTTP-API braucht ihr einen **480p-Draft mit `draft: true`**, dessen **`request_id`**, und danach `bytedance/seedance-2.5/finalize-draft`. Normale 720p-Generierung ≠ finalisierbarer Draft. |
 | **OpenRouter** | Nur Textvorschläge (`openai/gpt-4o-mini`). Kein Thumbnail-/Titel-Generator. |
@@ -20,7 +20,7 @@ Werte aus dem Code und (wo vermerkt) aus der Higgsfield-HTTP-API gelesen. Nichts
 
 ## Higgsfield
 
-- **Dienst:** Higgsfield — geplant über MCP oder HTTP-API; **Ausführung im Backend noch nicht verdrahtet**
+- **Dienst:** Higgsfield — HTTP-Worker in `pipeline/higgsfield.py` (Auth `Key KEY_ID:KEY_SECRET`). MCP bleibt optional für manuelle Agent-Läufe; Credits von MCP und Open-API-Key können **getrennte** Wallets sein.
 - **Bild (Theme-Alias):** `soul_cinematic` in `themes/regen-kamin.yaml` / Default `Theme.image_model`
   - HTTP-Katalog (Live-API `/models`): u. a. `higgsfield-ai/soul/standard`, `higgsfield-ai/soul/v2/standard` (kein Slug exakt `soul_cinematic` — Alias muss beim HTTP-Client gemappt werden)
   - Nutzung: Standbild / Szene → `raw/scene_still.png`

@@ -108,6 +108,7 @@ export type RunPayload = {
     is_sample_run?: boolean;
     allow_sample_export?: boolean;
     music_gain_db?: number;
+    clip_gain_db?: number;
     full_job_id?: string | null;
   };
   status?: {
@@ -218,6 +219,19 @@ export const api = {
     request<RunPayload>(`/api/runs/${runId}/audio/gain`, {
       method: "POST",
       body: JSON.stringify({ music_gain_db }),
+    }),
+  setClipGain: (runId: string, clip_gain_db: number) =>
+    request<RunPayload>(`/api/runs/${runId}/audio/clip-gain`, {
+      method: "POST",
+      body: JSON.stringify({ clip_gain_db }),
+    }),
+  generateHiggsfield: (
+    runId: string,
+    body?: { force_scene?: boolean; force_loop?: boolean; finalize?: boolean },
+  ) =>
+    request<{ result: unknown; run: RunPayload }>(`/api/runs/${runId}/generate`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
     }),
   draft: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}/draft`, { method: "POST" }),

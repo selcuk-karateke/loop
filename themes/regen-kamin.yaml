@@ -48,10 +48,14 @@ music:
   gain_db: -18
   seconds: 180
 mix:
+  # Eigene Loop-Entscheidung (nicht Creator-Vorgabe): Ziel-Lautheit
   target_lufs: -16
+  # Eigene Loop-Entscheidung: True-Peak-Grenzwert
   true_peak_db: -1.5
   # Creator guide: music ≈ half the atmosphere mix weight
   music_vs_ambience_ratio: 0.5
+# Thumbnail: bewusst ohne Text (Creator oft 2–4 Wörter) — Loop-Entscheidung
+thumbnail_no_text: true
 preview:
   loops: 3
   show_transitions: 2

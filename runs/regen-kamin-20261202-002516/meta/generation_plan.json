@@ -1,0 +1,85 @@
+{
+  "topic": "Regen & Kamin",
+  "duration_minutes": 3,
+  "steps": [
+    {
+      "id": "scene",
+      "tool": "generate_image",
+      "model": "soul_cinematic",
+      "prompt": "Cozy rainy night cabin interior, large wooden window with rain streaks, warm stone fireplace with glowing embers and soft orange firelight, comfortable armchair, soft blankets, warm amber lighting, cinematic sleep ambience, photorealistic, 16:9, no text, no people",
+      "save_as": "raw/scene_still.png"
+    },
+    {
+      "id": "loop",
+      "tool": "generate_video",
+      "model": "seedance_2_5",
+      "http_model": "bytedance/seedance-2.5/image-to-video",
+      "mode": "omni_reference",
+      "start_image": "raw/scene_still.png",
+      "end_image": "raw/scene_still.png",
+      "medias_role": "start_image",
+      "prompt": "Seamless looping cozy cabin fireplace scene, rain gently streaming down large wooden window panes, warm orange firelight flickering softly on stone fireplace and wooden walls, slow gentle camera drift, continuous ambient motion for sleep video, photorealistic cinematic, no cuts, no people, no text",
+      "duration": 5,
+      "draft": true,
+      "resolution_draft": "480p",
+      "resolution_preview_legacy": "720p",
+      "resolution_full": "1080p",
+      "finalize_http_model": "bytedance/seedance-2.5/finalize-draft",
+      "generate_audio": true,
+      "save_as": "raw/loop.mp4",
+      "save_request_id_as": "meta/seedance_draft_request_id.txt"
+    },
+    {
+      "id": "sfx",
+      "tool": "extract_audio from raw/loop.mp4 (Seedance soundtrack)",
+      "fallback": "optional local sample beds — no Epidemic",
+      "save_as": "raw/sfx_clip.wav"
+    },
+    {
+      "id": "music",
+      "tool": "pipeline.music_gen (3min lavfi aevalsrc pad + afade)",
+      "save_as": "raw/music_bed.wav",
+      "seconds": 180.0,
+      "note": "Not proven seamless until music_seam_check / mix review"
+    },
+    {
+      "id": "ffmpeg_preview",
+      "tool": "ffmpeg 30s draft assembled FROM the ~5s loop (≥2× seam check)",
+      "save_as": "preview/draft_30s.mp4",
+      "note": "Distinct from the 5s Seedance raw clip"
+    },
+    {
+      "id": "thumbnail",
+      "tool": "copy/variants from scene_still (or ffmpeg extract_thumbnail) — not OpenRouter",
+      "prompt": "YouTube thumbnail still of cozy cabin rainy night fireplace interior, warm inviting glow, large readable mood, photorealistic, 16:9, no text overlay",
+      "save_as": "raw/thumbnail.png"
+    },
+    {
+      "id": "package_copy",
+      "tool": "theme.title_de / theme.description_de via write_package_copy — not OpenRouter",
+      "save_as": [
+        "out/title.txt",
+        "out/description.txt"
+      ]
+    }
+  ],
+  "notes": [
+    "Plan + optional HTTP-Worker (pipeline.higgsfield). MCP alone ≠ unattended run.",
+    "For higgsfield_same_draft: draft:true (480p), store request_id, then finalize-draft at 1080p.",
+    "Do not re-generate if raw files already exist with matching provenance — saves credits.",
+    "Never publish to YouTube from this pipeline."
+  ],
+  "execution": {
+    "higgsfield_backend": true,
+    "higgsfield_module": "pipeline.higgsfield",
+    "cli": "sleep-video generate --run <dir>",
+    "api": "POST /api/runs/{id}/generate",
+    "openrouter_examples": true,
+    "music_gen": true,
+    "ffmpeg": true,
+    "notes": [
+      "MCP-Plan allein belegt keinen automatischen Lauf.",
+      "Worker nutzt offizielle HTTP-API (submit/poll/download/finalize)."
+    ]
+  }
+}

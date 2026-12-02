@@ -540,16 +540,16 @@ export default function App() {
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
               {run.wizard.audio_source === "clip"
-                ? "Umgebungston kommt aus dem Video-Draft (Seedance-Tonspur, vor der Abnahme extrahiert)."
-                : "Separate Umgebungsgeräusche plus 3-Minuten-Musik-WAV."}{" "}
-              Lautstärke einstellen, anhören, Ja bestätigen — danach startet der gemischte 30s-Draft.
+                ? "Umgebungston kommt aus dem Video-Draft als eine gemeinsame Tonspur (Regen und Kamin nicht einzeln trennbar)."
+                : "Separate Umgebungsgeräusche plus 3-Minuten-Musik-WAV — Einzelgains möglich."}{" "}
+              Fehlt brauchbarer Ton, als Testlauf mit Beispieldaten markieren oder auf Ersatz warten.
             </p>
             {run.wizard.audio_source ? (
               <p className="text-xs text-ash">
                 Audio-Quelle:{" "}
                 <span className="text-mist">
                   {run.wizard.audio_source === "clip"
-                    ? "clip (Video-Tonspur)"
+                    ? "clip (eine Spur → nur Gesamtgain vs. Musik)"
                     : "separate (Beds)"}
                 </span>
               </p>
@@ -595,6 +595,44 @@ export default function App() {
                         }}
                         className="w-full"
                       />
+                    </label>
+                  ) : null}
+                  {opt.kind === "clip" ? (
+                    <label className="mt-4 block space-y-2">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Clip-Gesamtlautstärke (
+                        {typeof run.wizard.clip_gain_db === "number"
+                          ? run.wizard.clip_gain_db
+                          : -3}{" "}
+                        dB)
+                      </span>
+                      <input
+                        type="range"
+                        min={-24}
+                        max={0}
+                        step={1}
+                        value={
+                          typeof run.wizard.clip_gain_db === "number"
+                            ? run.wizard.clip_gain_db
+                            : -3
+                        }
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setRun({
+                            ...run,
+                            wizard: { ...run.wizard, clip_gain_db: v },
+                          });
+                        }}
+                        onMouseUp={(e) => {
+                          if (!run) return;
+                          const v = Number((e.target as HTMLInputElement).value);
+                          void api.setClipGain(run.run_id, v).then(setRun);
+                        }}
+                        className="w-full"
+                      />
+                      {opt.note ? (
+                        <p className="text-xs text-ash">{opt.note}</p>
+                      ) : null}
                     </label>
                   ) : null}
                 </li>

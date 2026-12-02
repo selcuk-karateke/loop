@@ -1,0 +1,25 @@
+{
+  "path": "/agent/repos/tmp-6597c561a1cf514d/runs/binding-streamcopy-test-20261202-002525/preview/draft_seam_check.mp4",
+  "duration_seconds": 60.187663,
+  "has_video": true,
+  "has_audio": true,
+  "freeze_events": 0,
+  "silence_events": 0,
+  "loudness": {
+    "input_i": "-16.22",
+    "input_tp": "-1.64",
+    "input_lra": "2.20",
+    "input_thresh": "-26.44",
+    "output_i": "-16.08",
+    "output_tp": "-1.50",
+    "output_lra": "2.20",
+    "output_thresh": "-26.27",
+    "normalization_type": "dynamic",
+    "target_offset": "0.08"
+  },
+  "passed": true,
+  "notes": [
+    "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+    "silence_events > 2 usually means the ambient bed failed to mux"
+  ]
+}

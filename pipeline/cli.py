@@ -24,6 +24,8 @@ from .assemble import (
     write_generation_plan,
 )
 from .ffmpeg_ops import require_ffmpeg
+from .higgsfield import configured as hf_configured
+from .higgsfield import generate_assets as hf_generate_assets
 from .manifest import (
     find_latest_run,
     load_manifest,
@@ -32,6 +34,7 @@ from .manifest import (
     save_manifest,
 )
 from .models import JobRecord, RunManifest, Stage
+from .provenance import binding_still_valid, write_provenance_sidecar
 from .research import research_topic
 
 app = typer.Typer(
@@ -153,13 +156,12 @@ def start(
     if gaps and not assemble_only:
         console.print(
             Panel(
-                "Rohdateien fehlen noch. Nächster Schritt für den Agenten:\n"
-                "1) Higgsfield MCP: Image → Video (omni_reference/start_image) → SFX\n"
-                "2) Dateien nach raw/ speichern (siehe generation_plan.json)\n"
-                "3) Dann: [bold]sleep-video preview --run "
+                "Rohdateien fehlen noch. Unbeaufsichtigt (HTTP-API):\n"
+                f"  [bold]sleep-video generate --run {run_dir}[/bold]\n"
+                "Oder Agent/MCP: Image → Seedance Draft → Dateien nach raw/\n"
+                "Dann: [bold]sleep-video preview --run "
                 f"{run_dir}[/bold]\n\n"
-                "Credits werden nur bei neuer Generierung verbraucht.\n"
-                "Vorhandene raw/-Dateien nie neu erzeugen.",
+                "Credits nur bei neuer Generierung; vorhandene raw/ wiederverwenden.",
                 title="Warte auf Higgsfield-Assets",
                 style="yellow",
             )
@@ -238,10 +240,10 @@ def continue_cmd(
         False,
         "--yes",
         "-y",
-        help="Bestätigt Draft- + Final-Loop-Freigabe und startet das Langvideo.",
+        help="Setzt nur den bereits freigegebenen Stand fort (keine neue Freigabe).",
     ),
 ) -> None:
-    """Final-Loop 1080p prüfen, dann langes 1080p — dieselbe genehmigte Mischung."""
+    """Langvideo nur wenn Draft- und Final-Loop-Freigaben noch zum Stand passen."""
     _check_tools()
     if not yes:
         console.print(
@@ -253,6 +255,7 @@ def continue_cmd(
     if not run_dir:
         console.print("[red]Kein Run gefunden.[/red]")
         raise typer.Exit(2)
+    run_dir = Path(run_dir)
     manifest = load_manifest(run_dir)
     if not manifest.preview_path:
         console.print(
@@ -262,42 +265,55 @@ def continue_cmd(
     theme_obj = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     research = dict(manifest.research or {})
     wizard = dict(research.get("wizard") or {})
-    finalize_mode = wizard.get("finalize_mode") or "local_ffmpeg_1080p"
 
-    console.print(
-        Panel(
-            f"Final-Loop 1080p ({finalize_mode}) — genehmigte Mischung, vor Langvideo",
-            title="Final-Loop",
+    if wizard.get("draft_approved") is not True or wizard.get("preview_approved") is not True:
+        console.print(
+            "[red]--yes setzt keine Freigabe. Draft/Vorschau zuerst in der App "
+            "oder per API freigeben.[/red]"
         )
-    )
-    final = build_final_loop(
-        manifest,
-        theme_obj,
-        music_gain_db=float(wizard["music_gain_db"])
-        if wizard.get("music_gain_db") is not None
-        else None,
-        finalize_mode=finalize_mode,
-    )
-    console.print(f"[green]✓[/green] Final-Loop: {final['final_loop']}")
-    console.print(f"  Seam-Check (2×): {final['seam_check']}")
+        raise typer.Exit(2)
+    if wizard.get("loop_final_approved") is not True:
+        console.print(
+            "[red]Final-Loop (1080p) muss freigegeben sein, bevor Langvideo startet. "
+            "--yes erfindet keine Freigabe.[/red]"
+        )
+        raise typer.Exit(2)
 
-    wizard.update(
-        {
-            "preview_approved": True,
-            "draft_approved": True,
-            "loop_final_approved": True,
-            "finalize_mode": finalize_mode,
-            "step": 6,
-        }
+    draft_paths = {
+        "draft": run_dir / "preview" / "draft_30s.mp4",
+        "seam": run_dir / "preview" / "draft_seam_check.mp4",
+    }
+    ok_draft, reasons_draft = binding_still_valid(
+        manifest,
+        "draft",
+        paths=draft_paths,
+        music_gain_db=wizard.get("music_gain_db"),
+        clip_gain_db=wizard.get("clip_gain_db"),
     )
-    research["wizard"] = wizard
-    manifest = load_manifest(run_dir)
-    manifest.research = research
-    save_manifest(manifest)
+    final_paths = {
+        "final_loop": run_dir / "preview" / "final_loop_1080p.mp4",
+        "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
+    }
+    ok_final, reasons_final = binding_still_valid(
+        manifest,
+        "final_loop",
+        paths=final_paths,
+        music_gain_db=wizard.get("music_gain_db"),
+        clip_gain_db=wizard.get("clip_gain_db"),
+    )
+    if not ok_draft or not ok_final:
+        console.print(
+            "[red]Freigabe passt nicht mehr zum aktuellen Stand "
+            "(Bild/Ton/Mix geändert). Neue Vorschau + Freigabe nötig.[/red]"
+        )
+        for r in reasons_draft + reasons_final:
+            console.print(f"  • {r}")
+        raise typer.Exit(2)
 
     console.print(
         Panel(
-            f"Full 1080p aus denselben Dateien ({minutes or manifest.duration_minutes} min)",
+            f"Full 1080p aus freigegebenem Final-Loop "
+            f"({minutes or manifest.duration_minutes} min, stream-copy unit)",
             title="Langvideo",
         )
     )
@@ -312,6 +328,46 @@ def continue_cmd(
     console.print(f"[green]✓[/green] Full: {result['full']}")
     console.print(f"Ausgabeordner: {Path(run_dir) / 'out'}")
     console.print("[dim]Nichts wurde veröffentlicht.[/dim]")
+
+
+@app.command("generate")
+def generate_cmd(
+    run: Optional[Path] = typer.Option(None, "--run", "-r"),
+    force_scene: bool = typer.Option(False, "--force-scene"),
+    force_loop: bool = typer.Option(False, "--force-loop"),
+    finalize: bool = typer.Option(
+        False,
+        "--finalize",
+        help="Nach Draft-Review Seedance auf 1080p finalisieren (Credits).",
+    ),
+) -> None:
+    """Unbeaufsichtigt: Higgsfield HTTP — Szene + Seedance-Draft (reuse raw/ wenn vorhanden)."""
+    if not hf_configured():
+        console.print("[red]HIGGSFIELD_API_KEY / HF_KEY fehlt.[/red]")
+        raise typer.Exit(2)
+    run_dir = run or find_latest_run()
+    if not run_dir:
+        console.print("[red]Kein Run. Zuerst: sleep-video start[/red]")
+        raise typer.Exit(2)
+    manifest = load_manifest(run_dir)
+    theme_obj = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    console.print(
+        Panel(
+            "Higgsfield HTTP: submit → poll → download (nur geänderte Dateien bei force)",
+            title="Generate",
+        )
+    )
+    result = hf_generate_assets(
+        manifest,
+        theme_obj,
+        force_scene=force_scene,
+        force_loop=force_loop,
+        finalize=finalize,
+    )
+    write_provenance_sidecar(manifest)
+    save_manifest(manifest)
+    console.print(json.dumps(result, indent=2))
+    console.print(f"[green]✓[/green] Jobs: {len(manifest.jobs)}")
 
 
 @app.command("status")

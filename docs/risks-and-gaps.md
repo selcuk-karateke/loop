@@ -17,10 +17,10 @@
 2. **Fortsetzungsbefehl nur nach Freigabe** (`continue --yes`) — Preview und Full teilen dieselben Assets.
 3. **Preview muss den Übergang ≥2× zeigen** (hier: 3 Repeats / 2 xfade-Seams).
 4. **Kein Auto-Publish** — `out/` ist nur Ablage.
-5. **Thumbnail ohne Text-Overlay** (Text kommt in YouTube-Titel).
-6. **Lautheit normalisieren** (Ziel ca. −16 LUFS) und True Peak begrenzen.
-7. **Job-IDs und Prompts in `meta/` speichern** für Reproduzierbarkeit und Credits-Audit.
-8. **SFX-Gains trennen** (Regen leiser als Kamin) — sonst Maskierung oder matschiger Mix.
+5. **Thumbnail ohne Text-Overlay** — **eigene Loop-Entscheidung** (Creator oft 2–4 Wörter).
+6. **Lautheit −16 LUFS / True Peak −1.5 dB** — **eigene Loop-Werte** in Theme/Mix.
+7. **Job-IDs und Prompts in `meta/provenance.json`** für Reproduzierbarkeit und Credits-Audit.
+8. **SFX-Gains trennen** nur bei getrennten Spuren; bei Seedance-`sfx_clip` nur Gesamtlautstärke.
 9. **Projekt Zero nicht hineinzwingen** — anderes Produkt (Social/Spotify); nur Ideen klauen.
 10. **Rechtliches / KI-Kennzeichnung** und stabile Upload-Metadaten (Titel, Beschreibung, Tags) vor dem manuellen Upload.
 

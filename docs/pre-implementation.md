@@ -12,7 +12,7 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 - Das Manifest muss **je Datei** festhalten: Prompt, Modell, Einstellungen und Eingaben (Provenance).
 - Bei Änderungen nur die **betroffenen** Dateien und davon abhängigen Freigaben erneuern — nicht blind alles neu generieren.
 
-**Ist-Stand:** Manifest speichert Assets/Pfade und Wizard-Freigaben, aber **keine vollständige Per-File-Provenance** (Prompt/Modell/Inputs je Artefakt).
+**Umsetzung:** `manifest.provenance[]` + `meta/provenance.json` (`pipeline/provenance.py`) — je Datei Prompt, Modell, Settings, Inputs, `request_id`, SHA-256. Bei Änderungen nur betroffene Artefakte + abhängige Freigaben erneuern.
 
 ---
 
@@ -22,7 +22,7 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 - Ändert sich Bild, Ton oder Mix → abhängige Freigaben erlöschen → **neue Vorschau** nötig.
 - Nach einer **1080p-Finalisierung** den tatsächlichen Übergang (Bild + Ton) **erneut** prüfen, bevor das Langvideo aus dem finalen Loop gebaut wird.
 
-**Ist-Stand:** Wizard-Invalidierung bei Szenen-/Audio-/Mix-Änderung teilweise vorhanden; CLI `--yes` setzt Freigaben noch großzügig. Binding an konkrete Datei-Hashes/Versionen fehlt.
+**Umsetzung:** `manifest.approvals[]` speichert Datei-Hashes + Mix-Gains. `--yes` und `POST /full` prüfen Binding; `--yes` setzt **keine** Freigaben mehr.
 
 ---
 
@@ -31,7 +31,7 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 - Liefert Seedance Regen und Kamin in **einer** gemeinsamen Tonspur, kann die App nur die **Gesamtlautstärke** dieser Spur gegenüber der Musik ändern — keine getrennten Gain-Regler pro Geräusch.
 - Fehlt brauchbarer Ton → Run muss auf Ersatz warten **oder** ausdrücklich als **Testlauf mit Beispieldaten** weitergehen (markiert + Export-Freigabe).
 
-**Ist-Stand:** Clip-Pfad extrahiert `sfx_clip.wav`; Sample-Beds sind Fallback. UI kann bei Clip-Pfad keine Einzel-SFX trennen.
+**Umsetzung:** `audio_source=clip` → `clip_gain_db` (API + UI). `mix_mode` = `clip` | `stems`. Sample-Export weiter opt-in.
 
 ---
 
@@ -42,7 +42,7 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 - Den fertigen kurzen **1080p-Loop** möglichst **ohne erneutes Video-Encoding** wiederholen (Stream-Copy / Concat).
 - Die **Musik** separat in ihrem **eigenen Takt** loopen (nicht an den Video-Seam koppeln und „fertig“ nennen).
 
-**Ist-Stand:** Seam-Checks und Musik-Seam-Preview existieren; Langvideo nutzt noch encoded Concat. Audio-Crossfade separat vom Video-xfade ist nicht als eigener, geprüfter Pfad abgeschlossen.
+**Umsetzung:** Einmal `final_unit_1080p_video.mp4`, Langvideo per `concat_stream_copy` + separatem Audio-Bed; `audio_acrossfade_loop` für reine Audio-Loops. QC-Hinweis: freezedetect nur diagnostisch.
 
 ---
 
@@ -52,7 +52,7 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 - Dafür braucht es einen **Backend-Worker**, der Higgsfield **selbst** aufruft, den Job verfolgt und Medien speichert.
 - Die **offizielle HTTP-API** (Open Higgsfield) ist der naheliegende Weg — nicht nur Cursor-MCP.
 
-**Ist-Stand:** Plan beschrieben; **kein** ausführender Higgsfield-Client im Backend.
+**Umsetzung:** `pipeline/higgsfield.py` + `sleep-video generate` + `POST /api/runs/{id}/generate` (submit/poll/download/finalize).
 
 ---
 
@@ -60,9 +60,9 @@ Diese sechs Punkte korrigieren die bisherige Liste und gelten **vor** dem nächs
 
 | Entscheidung | Status | Quelle / Wert |
 |--------------|--------|----------------|
-| **Thumbnail ohne Text** | **Eigene Loop-Entscheidung** (Creator-Anleitung: oft 2–4 Wörter im Bild — hier bewusst weggelassen) | Export/Thumbnail-Pipeline |
+| **Thumbnail ohne Text** | **Eigene Loop-Entscheidung** (Creator-Anleitung: oft 2–4 Wörter im Bild — hier bewusst weggelassen) | Theme `thumbnail_no_text` + `manifest.decisions` |
 | **Ziel-Lautheit −16 LUFS** | **Eigene Wahl** (Theme/Mix) | `themes/regen-kamin.yaml` → `mix.target_lufs: -16` |
-| **True-Peak-Grenzwert** | **Festgelegt** | `mix.true_peak_db: -1.5` (Default auch in `assemble.py`) |
+| **True-Peak-Grenzwert** | **Festgelegt** | `mix.true_peak_db: -1.5` |
 
 ---
 
@@ -76,3 +76,5 @@ Ein echter Run mit:
 4. vollständigem **Exportordner** (`out/` mit MP4, Thumbnail ohne Text, Titel, Beschreibung).
 
 Ohne diesen Nachweis gilt unbeaufsichtigte Generierung als **nicht** belegt.
+
+**Stand 2026-12-02:** HTTP-Client auth + `/models` + Upload-URL ok; Submit Soul mit `HIGGSFIELD_API_KEY` → `403 not_enough_credits`. MCP-Konto (Cursor) kann parallel Credits haben — das belegt **nicht** den API-Key-Wallet. Worker-Pfad steht; belastbarer Job mit `request_id` wartet auf Guthaben **auf dem Open-API-Key**.

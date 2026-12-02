@@ -374,11 +374,21 @@ def extract_audio(path: Path, out_path: Path) -> Path:
 
 def concat_play_twice(clip: Path, out_path: Path) -> Path:
     """Play a clip back-to-back (hard join) so end→start seam is audible/visible."""
+    return concat_stream_copy(clip, out_path, times=2)
+
+
+def concat_stream_copy(clip: Path, out_path: Path, *, times: int) -> Path:
+    """
+    Repeat a finished short clip N times without re-encoding (video+audio copy).
+    Prefer this for extending an already-clean 1080p unit.
+    """
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if times < 1:
+        raise FFmpegError("times must be >= 1")
     list_path = out_path.with_suffix(".concat.txt")
     list_path.write_text(
-        f"file '{clip.resolve()}'\nfile '{clip.resolve()}'\n",
+        "".join(f"file '{clip.resolve()}'\n" for _ in range(times)),
         encoding="utf-8",
     )
     run(
@@ -397,6 +407,170 @@ def concat_play_twice(clip: Path, out_path: Path) -> Path:
         ]
     )
     list_path.unlink(missing_ok=True)
+    return out_path
+
+
+def encode_unit_1080p_video_only(loop_clip: Path, out_path: Path, *, crf: int = 18) -> Path:
+    """One-time 1080p video encode of the short loop (no audio) for later stream-copy."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(loop_clip),
+            "-an",
+            "-vf",
+            "scale=1920:1080:force_original_aspect_ratio=decrease,"
+            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            str(crf),
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def mux_video_copy_with_audio(
+    *,
+    video: Path,
+    audio: Path,
+    out_path: Path,
+    duration_seconds: float | None = None,
+) -> Path:
+    """Mux pre-encoded video (stream copy) with a separately looped audio bed."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(video),
+        "-i",
+        str(audio),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(out_path),
+    ]
+    if duration_seconds is not None:
+        # Insert -t before output mapping is awkward; use -t after inputs
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(video),
+            "-i",
+            str(audio),
+            "-t",
+            f"{duration_seconds:.3f}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+    run(cmd)
+    return out_path
+
+
+def audio_acrossfade_loop(
+    src: Path,
+    out_path: Path,
+    *,
+    duration_seconds: float,
+    crossfade_seconds: float = 0.8,
+) -> Path:
+    """
+    Loop an audio file to target duration with acrossfade at joins.
+    Video xfade must not be used for this — audio needs its own treatment.
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    src_dur = media_duration(src)
+    if src_dur <= crossfade_seconds + 0.2:
+        # Too short for acrossfade — soft loop via stream_loop + atrim
+        run(
+            [
+                ffmpeg,
+                "-y",
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(src),
+                "-t",
+                f"{duration_seconds:.3f}",
+                "-af",
+                f"afade=t=in:st=0:d=0.3,afade=t=out:st={max(0.0, duration_seconds - 0.5):.3f}:d=0.5",
+                "-c:a",
+                "pcm_s16le",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(out_path),
+            ]
+        )
+        return out_path
+
+    # Approximate number of segments: target ≈ n*dur - (n-1)*xfade
+    n = max(
+        2,
+        int(
+            (duration_seconds + crossfade_seconds) / max(src_dur - crossfade_seconds, 0.1)
+        )
+        + 1,
+    )
+    cmd: list[str] = [ffmpeg, "-y"]
+    for _ in range(n):
+        cmd += ["-i", str(src)]
+    filters: list[str] = []
+    for i in range(n):
+        filters.append(f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
+    current = "a0"
+    for i in range(1, n):
+        out_label = f"ax{i}"
+        filters.append(
+            f"[{current}][a{i}]acrossfade=d={crossfade_seconds}:c1=tri:c2=tri[{out_label}]"
+        )
+        current = out_label
+    filters.append(f"[{current}]atrim=0:{duration_seconds:.3f}[outa]")
+    cmd += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[outa]",
+        "-c:a",
+        "pcm_s16le",
+        str(out_path),
+    ]
+    run(cmd)
     return out_path
 
 
