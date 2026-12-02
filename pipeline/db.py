@@ -107,24 +107,48 @@ def ping() -> dict[str, Any]:
 
 
 def ensure_schema() -> bool:
-    """Apply migrations/001_init.sql once per process when DB is up."""
+    """Apply migrations/*.sql in order when DB is up (idempotent)."""
     global _SCHEMA_READY
     if _SCHEMA_READY:
         return True
     if not database_url():
         return False
-    sql_path = MIGRATIONS_DIR / "001_init.sql"
-    if not sql_path.is_file():
-        logger.warning("migration file missing: %s", sql_path)
+    paths = sorted(MIGRATIONS_DIR.glob("*.sql"))
+    if not paths:
+        logger.warning("no migration files in %s", MIGRATIONS_DIR)
         return False
     with _LOCK:
         if _SCHEMA_READY:
             return True
         try:
-            sql = sql_path.read_text(encoding="utf-8")
             with connect(autocommit=True) as conn:
                 with conn.cursor() as cur:
-                    cur.execute(sql)
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS schema_migrations (
+                          version TEXT PRIMARY KEY,
+                          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                        """
+                    )
+                    for path in paths:
+                        version = path.stem
+                        cur.execute(
+                            "SELECT 1 FROM schema_migrations WHERE version = %s",
+                            (version,),
+                        )
+                        if cur.fetchone():
+                            continue
+                        sql = path.read_text(encoding="utf-8")
+                        cur.execute(sql)
+                        cur.execute(
+                            """
+                            INSERT INTO schema_migrations (version)
+                            VALUES (%s)
+                            ON CONFLICT (version) DO NOTHING
+                            """,
+                            (version,),
+                        )
             _SCHEMA_READY = True
             _set_error(None)
             return True
@@ -132,6 +156,103 @@ def ensure_schema() -> bool:
             _set_error(exc)
             logger.warning("ensure_schema failed: %s", exc)
             return False
+
+
+def get_youtube_research_cache(topic_key: str) -> dict[str, Any] | None:
+    """Return a non-expired youtube_research_cache row as a dict, or None."""
+
+    def _inner() -> dict[str, Any] | None:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT topic_key, topic, query, source, items_json, notes_json,
+                           result_json, fetched_at, expires_at
+                    FROM youtube_research_cache
+                    WHERE topic_key = %s AND expires_at > NOW()
+                    """,
+                    (topic_key,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                cols = [
+                    "topic_key",
+                    "topic",
+                    "query",
+                    "source",
+                    "items_json",
+                    "notes_json",
+                    "result_json",
+                    "fetched_at",
+                    "expires_at",
+                ]
+                data = dict(zip(cols, row))
+                for key in ("items_json", "notes_json", "result_json"):
+                    val = data.get(key)
+                    if isinstance(val, str):
+                        try:
+                            data[key] = json.loads(val)
+                        except json.JSONDecodeError:
+                            pass
+                return data
+
+    return _safe(_inner)
+
+
+def upsert_youtube_research_cache(
+    *,
+    topic_key: str,
+    topic: str,
+    query: str,
+    source: str,
+    items: list[Any],
+    notes: list[Any],
+    result: dict[str, Any],
+    fetched_at: datetime,
+    expires_at: datetime,
+) -> None:
+    """Insert or refresh a youtube research cache row."""
+
+    def _inner() -> None:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO youtube_research_cache (
+                      topic_key, topic, query, source,
+                      items_json, notes_json, result_json,
+                      fetched_at, expires_at, updated_at
+                    ) VALUES (
+                      %s, %s, %s, %s,
+                      %s::jsonb, %s::jsonb, %s::jsonb,
+                      %s, %s, NOW()
+                    )
+                    ON CONFLICT (topic_key) DO UPDATE SET
+                      topic = EXCLUDED.topic,
+                      query = EXCLUDED.query,
+                      source = EXCLUDED.source,
+                      items_json = EXCLUDED.items_json,
+                      notes_json = EXCLUDED.notes_json,
+                      result_json = EXCLUDED.result_json,
+                      fetched_at = EXCLUDED.fetched_at,
+                      expires_at = EXCLUDED.expires_at,
+                      updated_at = NOW()
+                    """,
+                    (
+                        topic_key,
+                        topic,
+                        query,
+                        source,
+                        _json(items),
+                        _json(notes),
+                        _json(result),
+                        fetched_at,
+                        expires_at,
+                    ),
+                )
+
+    _safe(_inner)
 
 
 def _safe(fn: Any, *args: Any, **kwargs: Any) -> Any:

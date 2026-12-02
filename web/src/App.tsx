@@ -518,7 +518,8 @@ export default function App() {
   const doResearch = () =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.research(run.run_id);
+      // Intentional refresh: bypass 7-day search cache (uses API quota).
+      const updated = await api.research(run.run_id, { force: true });
       setRun(updated);
     }, "YouTube-Recherche…");
 
@@ -1002,13 +1003,49 @@ export default function App() {
               <span className="text-mist">
                 {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
               </span>
-              {run.research.from_cache ? (
-                <span className="ml-2 inline-block rounded border border-mist/25 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ember">
-                  Cache
-                </span>
-              ) : null}
               .
             </p>
+            {run.research.from_cache ? (
+              <p
+                className="inline-flex flex-wrap items-center gap-2 rounded-md border border-ember/35 bg-ember/10 px-3 py-2 text-sm text-mist"
+                role="status"
+              >
+                <span className="rounded border border-ember/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ember">
+                  Aus Cache
+                </span>
+                <span>
+                  Kein API-Aufruf
+                  {run.research.cache_age_seconds != null
+                    ? ` · ${
+                        run.research.cache_age_seconds < 3600
+                          ? `${Math.max(1, Math.round(run.research.cache_age_seconds / 60))} Min`
+                          : run.research.cache_age_seconds < 86400
+                            ? `${Math.round(run.research.cache_age_seconds / 3600)} Std`
+                            : `${Math.round(run.research.cache_age_seconds / 86400)} Tage`
+                      } alt`
+                    : ""}
+                  {run.research.cache_expires_at
+                    ? ` · gültig bis ${String(run.research.cache_expires_at).slice(0, 10)}`
+                    : ""}
+                  {run.research.cache_origin
+                    ? ` · ${run.research.cache_origin === "db" ? "Postgres" : "Datei"}`
+                    : ""}
+                  {run.research.cache_ttl_days != null
+                    ? ` · TTL ${run.research.cache_ttl_days} Tage`
+                    : ""}
+                </span>
+              </p>
+            ) : run.research.ok && (run.research.items ?? []).length > 0 ? (
+              <p
+                className="inline-flex items-center gap-2 rounded-md border border-mist/20 px-3 py-2 text-sm text-ash"
+                role="status"
+              >
+                <span className="rounded border border-mist/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-mist">
+                  Live API
+                </span>
+                <span>Frisch von YouTube Data API — Ergebnis wird 7 Tage gecacht</span>
+              </p>
+            ) : null}
             {run.research.error_message ? (
               <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
                 {run.research.error_message}

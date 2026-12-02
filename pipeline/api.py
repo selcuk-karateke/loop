@@ -1180,10 +1180,16 @@ def update_brief(run_id: str, body: LookUpdate) -> dict[str, Any]:
 
 
 @app.post("/api/runs/{run_id}/research")
-def run_research(run_id: str) -> dict[str, Any]:
+def run_research(
+    run_id: str,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Re-run YouTube research. force=true bypasses the 7-day search cache."""
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
-    research = research_topic(manifest.topic, run_dir / "meta")
+    research = research_topic(
+        manifest.topic, run_dir / "meta", force_refresh=bool(force)
+    )
     wizard = _wizard(manifest)
     wizard["step"] = max(int(wizard.get("step") or 1), 2)
     manifest.research = {**research, "wizard": wizard}

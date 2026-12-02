@@ -405,7 +405,10 @@ export type RunPayload = {
     skipped?: boolean;
     from_cache?: boolean;
     cached_at?: string | null;
+    cache_expires_at?: string | null;
     cache_age_seconds?: number | null;
+    cache_ttl_days?: number | null;
+    cache_origin?: "db" | "file" | string | null;
     error_code?: string | null;
     error_reason?: string | null;
     error_message?: string | null;
@@ -518,9 +521,9 @@ export const api = {
     ),
   getRun: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}`, undefined, "Run laden…"),
-  research: (runId: string) =>
+  research: (runId: string, opts?: { force?: boolean }) =>
     request<RunPayload>(
-      `/api/runs/${runId}/research`,
+      `/api/runs/${runId}/research${opts?.force ? "?force=true" : ""}`,
       { method: "POST" },
       "YouTube-Recherche…",
     ),
