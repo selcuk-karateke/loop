@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from .access import access_status, load_project_env
@@ -186,6 +186,13 @@ class LookVariantsBody(BaseModel):
     topic: str
     count: int = Field(default=5, ge=3, le=8)
     model: str | None = None
+
+
+class YouTubePublishBody(BaseModel):
+    """Upload run video via OAuth videos.insert."""
+    privacy_status: str = Field(default="private")
+    title: str | None = None
+    description: str | None = None
 
 
 def _now() -> str:
@@ -1686,6 +1693,187 @@ def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
         "thumbnail_selected": wizard.get("thumbnail_selected"),
         "note": note,
     }
+
+
+@app.get("/api/youtube/oauth/status")
+def youtube_oauth_status() -> dict[str, Any]:
+    from .youtube_upload import SETUP_HELP, oauth_status
+
+    status = oauth_status()
+    if not status.get("configured"):
+        status["setup_help"] = SETUP_HELP
+    return status
+
+
+@app.get("/api/youtube/oauth/start")
+def youtube_oauth_start() -> dict[str, Any]:
+    from .youtube_upload import SETUP_HELP, build_auth_url, oauth_configured
+
+    if not oauth_configured():
+        return {
+            "ok": False,
+            "auth_url": None,
+            "error": "OAuth-Client fehlt",
+            "setup_help": SETUP_HELP,
+        }
+    return build_auth_url()
+
+
+@app.get("/api/youtube/oauth/callback")
+def youtube_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    from .youtube_upload import exchange_code
+
+    if error:
+        body = (
+            "<h1>YouTube-Autorisierung abgebrochen</h1>"
+            f"<p>{error}</p>"
+            "<p>Fenster schließen und in Loop erneut versuchen.</p>"
+        )
+        return HTMLResponse(body, status_code=400)
+    if not code:
+        return HTMLResponse("<h1>Kein code</h1>", status_code=400)
+    result = exchange_code(code, state)
+    if not result.get("ok"):
+        msg = result.get("error") or "Unbekannter Fehler"
+        help_txt = result.get("setup_help") or ""
+        return HTMLResponse(
+            f"<h1>Autorisierung fehlgeschlagen</h1><pre>{msg}\n\n{help_txt}</pre>",
+            status_code=400,
+        )
+    # Close popup / send user back to the Vite UI
+    html = """<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>YouTube verbunden</title></head>
+<body style="font-family:system-ui;background:#111;color:#eee;padding:2rem">
+  <h1>YouTube verbunden</h1>
+  <p>Du kannst dieses Fenster schließen und in Loop auf
+  „Auf YouTube veröffentlichen“ klicken.</p>
+  <script>
+    try { if (window.opener) window.opener.postMessage({type:'loop-youtube-oauth', ok:true}, '*'); } catch (e) {}
+    setTimeout(function(){ window.location.href = 'http://127.0.0.1:4317/?youtube_oauth=ok'; }, 800);
+  </script>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+@app.post("/api/youtube/oauth/disconnect")
+def youtube_oauth_disconnect() -> dict[str, Any]:
+    from .youtube_upload import clear_tokens, oauth_status
+
+    clear_tokens()
+    return {"ok": True, "status": oauth_status()}
+
+
+@app.post("/api/runs/{run_id}/youtube/publish")
+def youtube_publish(
+    run_id: str, body: YouTubePublishBody | None = None
+) -> dict[str, Any]:
+    """
+    Upload the run's video to YouTube (async job).
+    Requires OAuth client + prior consent. Never silently skips.
+    """
+    from .youtube_upload import (
+        SETUP_HELP,
+        has_refresh_token,
+        oauth_configured,
+        resolve_publish_video,
+        upload_video_file,
+    )
+
+    body = body or YouTubePublishBody()
+    if not oauth_configured():
+        raise HTTPException(
+            503,
+            "YouTube-OAuth nicht konfiguriert. "
+            + SETUP_HELP.replace("\n", " "),
+        )
+    if not has_refresh_token():
+        raise HTTPException(
+            401,
+            "Google-Konto noch nicht verbunden — zuerst OAuth-Consent "
+            "(GET /api/youtube/oauth/start).",
+        )
+
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    try:
+        video_path = resolve_publish_video(run_dir)
+    except FileNotFoundError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    # Title / description from package copy (generated text)
+    out = run_dir / "out"
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    write_package_copy(manifest, theme)
+    title = (body.title or "").strip()
+    description = (body.description or "").strip()
+    if not title and (out / "title.txt").exists():
+        title = (out / "title.txt").read_text(encoding="utf-8").strip()
+    if not description and (out / "description.txt").exists():
+        description = (out / "description.txt").read_text(encoding="utf-8").strip()
+    if not title:
+        title = manifest.title or manifest.topic or "Loop Video"
+    if not description:
+        description = manifest.description or ""
+
+    thumb = out / "thumbnail.png"
+    if not thumb.exists():
+        raw_thumb = run_dir / "raw" / "thumbnail.png"
+        thumb = raw_thumb if raw_thumb.exists() else None
+
+    privacy = body.privacy_status or "private"
+    tags = list(theme.tags or [])[:8]
+
+    def work() -> dict[str, Any]:
+        result = upload_video_file(
+            video_path,
+            title=title,
+            description=description,
+            privacy_status=privacy,
+            tags=tags,
+            thumbnail_path=thumb if isinstance(thumb, Path) else None,
+        )
+        # Persist publish result on wizard
+        m = _load(run_id)
+        _set_wizard(
+            m,
+            youtube_publish=result,
+            youtube_video_id=result.get("video_id"),
+            youtube_url=result.get("url"),
+        )
+        m.notes.append(
+            f"YouTube upload: {result.get('url')} ({result.get('privacy_status')})"
+        )
+        save_manifest(m)
+        return {"run": _run_payload(m), "youtube": result}
+
+    # Custom spawn: result shape includes youtube + run
+    job_id = str(uuid.uuid4())
+    JOBS[job_id] = {
+        "id": job_id,
+        "run_id": run_id,
+        "kind": "youtube_publish",
+        "status": "queued",
+        "created_at": _now(),
+    }
+
+    def runner() -> None:
+        JOBS[job_id]["status"] = "running"
+        JOBS[job_id]["started_at"] = _now()
+        try:
+            payload = work()
+            JOBS[job_id]["status"] = "completed"
+            JOBS[job_id]["result"] = payload
+        except Exception as exc:  # noqa: BLE001
+            JOBS[job_id]["status"] = "failed"
+            JOBS[job_id]["error"] = str(exc)
+        JOBS[job_id]["finished_at"] = _now()
+
+    threading.Thread(target=runner, daemon=True).start()
+    return {"job": JOBS[job_id], "run": _run_payload(manifest)}
 
 
 def _media_type_for(path: Path) -> str | None:

@@ -5,7 +5,7 @@
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
 - Lange Schritte (Szenen, Seedance/Audio, Draft, Final-Loop) laufen als Hintergrund-Jobs (`POST` → `GET /api/jobs/{id}`); die UI pollt, statt Minuten-lange Requests offen zu halten (vermeidet „Failed to fetch“)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, OpenRouter, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
-- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`)
+- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`)
 - OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Chips nur aus OpenRouter
 - Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche
@@ -18,7 +18,7 @@
 - Schritt 6: **Final-Loop 1080p zuerst** aus demselben freigegebenen Draft + genehmigter Mischung
   - Modus `higgsfield_same_draft` (Originalrezept: Higgsfield finalisiert denselben Draft) oder Default `local_ffmpeg_1080p` (lokale 1080p-Kodierung)
   - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
-- Schritt 7: Ausgabe — Thumbnail aus dem Szenenbild (drei Varianten, eine exportieren); Titel/Beschreibung aus dem gewählten Thema; kein Upload
+- Schritt 7: Ausgabe — Thumbnail wählen; Titel/Beschreibung kopieren; Dateien **herunterladen**; optional **Auf YouTube veröffentlichen** (OAuth `youtube.upload` → `videos.insert`, Titel/Beschreibung vorbelegt). Ohne OAuth-Client: klarer Setup-Hinweis, kein stiller Ersatz
 - Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
 - Higgsfield HTTP-Worker (`pipeline/higgsfield.py`): `sleep-video generate` / `POST /api/runs/{id}/generate` — submit, poll, download, finalize; Rohdateien mit Provenance wiederverwenden
 - Seedance-Clip-Tonspur: eine Spur → nur `clip_gain_db` vs. Musik; getrennte Beds nur wenn `sfx_rain`/`sfx_fireplace` vorliegen
@@ -29,8 +29,37 @@
 - FFmpeg: Mix, Draft, Seam-Checks, Loudnorm, QC, 1080p-Export
 - CLI: `sleep-video start` / `generate` / `preview` / `continue --yes`
 - Runs unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
-- Keine Datenbank; nichts wird auf YouTube veröffentlicht
+- Keine Datenbank; YouTube-Upload nur nach bewusstem OAuth-Consent (nicht automatisch)
 - Theme-YAML nur als Referenz unter `themes/examples/` — Runtime lädt keine YAML
+
+## YouTube OAuth Upload
+
+Recherche und Upload sind **zwei getrennte Zugänge**:
+
+| Zweck | Env | Auth | API |
+|-------|-----|------|-----|
+| Recherche (Schritt 2) | `YOUTUBE_API_KEY` | API-Key | `search.list` / `videos.list` |
+| Upload (Schritt 7) | `YOUTUBE_OAUTH_CLIENT_ID` + `YOUTUBE_OAUTH_CLIENT_SECRET` | OAuth 2.0 Scope `https://www.googleapis.com/auth/youtube.upload` | `videos.insert` (+ optional `thumbnails.set`) |
+
+### Einrichtung
+
+1. Google Cloud Projekt → **YouTube Data API v3** aktivieren  
+2. OAuth-Client (Web application), Redirect URI z. B.  
+   `http://127.0.0.1:4317/api/youtube/oauth/callback`  
+3. Werte in `.env` (siehe `.env.example`), API neu starten  
+4. In Schritt 7 „Auf YouTube veröffentlichen“ → Consent → erneuter Klick lädt hoch  
+
+Tokens liegen unter `cache/youtube_oauth/` (gitignore). Ohne Client-ID/Secret zeigt der Button den Setup-Text — es gibt keinen Dummy-Upload.
+
+### Quota (Cloud Console → APIs & Services → Quotas)
+
+YouTube trennt inzwischen Buckets (Stand Doku 2025/2026):
+
+- **`search.list`**: eigener Bucket (Default oft ~100 Calls/Tag). Das ist das Recherche-Tageslimit — **Upload verbraucht davon nichts**.  
+- **`videos.insert`**: eigener Upload-Bucket (Default oft ~100 Uploads/Tag, 1 Unit/Call). Früher ~1600 Units aus dem gemeinsamen 10 000er-Pool — aktuelle Limits immer in der Quota-Seite des Projekts prüfen.  
+- Andere Methoden (z. B. `videos.list`, `thumbnails.set`) laufen weiter über den allgemeinen Pool.
+
+Bei Quota-Erschöpfung: Upload schlägt mit klarer API-Fehlermeldung fehl; Recherche bleibt separat betroffen.
 
 ## Start
 

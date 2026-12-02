@@ -592,6 +592,83 @@ export const api = {
       undefined,
       "Ausgabe laden…",
     ),
+  youtubeOAuthStatus: () =>
+    request<{
+      configured: boolean;
+      authorized: boolean;
+      redirect_uri: string;
+      scope: string;
+      setup_help?: string | null;
+      client_id_set?: boolean;
+      client_secret_set?: boolean;
+    }>("/api/youtube/oauth/status", undefined, "YouTube-OAuth Status…"),
+  youtubeOAuthStart: () =>
+    request<{
+      ok: boolean;
+      auth_url: string | null;
+      error?: string;
+      setup_help?: string | null;
+    }>("/api/youtube/oauth/start", undefined, "YouTube-Login starten…"),
+  youtubeOAuthDisconnect: () =>
+    request<{ ok: boolean }>("/api/youtube/oauth/disconnect", {
+      method: "POST",
+    }, "YouTube trennen…"),
+  youtubePublish: async (
+    runId: string,
+    body?: {
+      privacy_status?: "private" | "unlisted" | "public";
+      title?: string;
+      description?: string;
+    },
+  ) => {
+    beginActivity("Auf YouTube hochladen…");
+    try {
+      const started = await rawRequest<{
+        job: { id: string; status: string };
+        run: RunPayload;
+      }>(`/api/runs/${runId}/youtube/publish`, {
+        method: "POST",
+        body: JSON.stringify(body ?? { privacy_status: "private" }),
+      });
+      const jobId = started.job.id;
+      for (;;) {
+        await sleep(2000);
+        const job = await rawRequest<{
+          id: string;
+          status: string;
+          error?: string;
+          result?: {
+            youtube?: {
+              video_id?: string;
+              url?: string;
+              studio_url?: string;
+              privacy_status?: string;
+              title?: string;
+            };
+            run?: RunPayload;
+          };
+        }>(`/api/jobs/${jobId}`);
+        if (job.status === "completed") {
+          return {
+            youtube: job.result?.youtube ?? null,
+            run:
+              job.result?.run ??
+              (await rawRequest<RunPayload>(`/api/runs/${runId}`)),
+          };
+        }
+        if (job.status === "failed") {
+          throw new Error(job.error || "YouTube-Upload fehlgeschlagen");
+        }
+      }
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      const friendly = friendlyNetworkError(raw);
+      setActivityError(friendly);
+      throw new Error(friendly);
+    } finally {
+      endActivity();
+    }
+  },
 };
 
 export function mediaUrl(path: string | null | undefined): string | undefined {

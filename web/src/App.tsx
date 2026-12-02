@@ -63,6 +63,22 @@ export default function App() {
   const [examplesSource, setExamplesSource] = useState<string>("openrouter");
   const [examplesModel, setExamplesModel] = useState<string | null>(null);
   const [testMode, setTestMode] = useState(false);
+  const [ytOAuth, setYtOAuth] = useState<{
+    configured: boolean;
+    authorized: boolean;
+    redirect_uri: string;
+    setup_help?: string | null;
+  } | null>(null);
+  const [ytSetupOpen, setYtSetupOpen] = useState(false);
+  const [ytPrivacy, setYtPrivacy] = useState<"private" | "unlisted" | "public">(
+    "private",
+  );
+  const [ytResult, setYtResult] = useState<{
+    url?: string;
+    studio_url?: string;
+    privacy_status?: string;
+    title?: string;
+  } | null>(null);
 
   useEffect(() => {
     api
@@ -200,10 +216,63 @@ export default function App() {
       .catch((e: Error) => {
         if (!cancelled) setLocalError(e.message);
       });
+    void api
+      .youtubeOAuthStatus()
+      .then((s) => {
+        if (!cancelled) setYtOAuth(s);
+      })
+      .catch(() => {
+        /* optional */
+      });
     return () => {
       cancelled = true;
     };
   }, [step, run?.run_id, run?.wizard?.allow_sample_export, run?.wizard?.is_sample_run]);
+
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type === "loop-youtube-oauth" && ev.data?.ok) {
+        void api.youtubeOAuthStatus().then(setYtOAuth).catch(() => undefined);
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+
+  const publishToYouTube = () =>
+    wrap(async () => {
+      if (!run) return;
+      const status = await api.youtubeOAuthStatus();
+      setYtOAuth(status);
+      if (!status.configured) {
+        setYtSetupOpen(true);
+        setLocalError(
+          "YouTube-OAuth nicht konfiguriert — Setup-Hinweis unten öffnen.",
+        );
+        return;
+      }
+      if (!status.authorized) {
+        const start = await api.youtubeOAuthStart();
+        if (!start.ok || !start.auth_url) {
+          setYtSetupOpen(true);
+          setLocalError(start.error || start.setup_help || "OAuth-Start fehlgeschlagen");
+          return;
+        }
+        window.open(start.auth_url, "loop-youtube-oauth", "width=520,height=720");
+        setLocalError(
+          "Google-Fenster öffnen, Zugang erlauben, dann den Button erneut klicken.",
+        );
+        return;
+      }
+      const res = await api.youtubePublish(run.run_id, {
+        privacy_status: ytPrivacy,
+        title: output?.title?.trim() || undefined,
+        description: output?.description?.trim() || undefined,
+      });
+      if (res.run) setRun(res.run);
+      if (res.youtube) setYtResult(res.youtube);
+      setLocalError(null);
+    }, "Auf YouTube hochladen…");
 
   const milestones = useMemo(
     () => pipelineProgress(run, step),
@@ -1374,6 +1443,118 @@ export default function App() {
                     ))}
                   </ul>
                 </div>
+
+                <div className="space-y-3 border border-mist/15 bg-panel/40 px-4 py-4">
+                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
+                    YouTube veröffentlichen
+                  </h2>
+                  <p className="text-sm text-ash">
+                    Download bleibt. Zusätzlich kannst du das Video per OAuth
+                    (Scope youtube.upload) hochladen — Titel und Beschreibung aus
+                    dem Paket. Ohne OAuth-Client erscheint ein klarer Setup-Hinweis.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="text-xs text-ash">
+                      Sichtbarkeit{" "}
+                      <select
+                        className="ml-1 rounded border border-mist/20 bg-ink px-2 py-1 text-mist"
+                        value={ytPrivacy}
+                        onChange={(e) =>
+                          setYtPrivacy(
+                            e.target.value as "private" | "unlisted" | "public",
+                          )
+                        }
+                      >
+                        <option value="private">Privat</option>
+                        <option value="unlisted">Unlisted</option>
+                        <option value="public">Öffentlich</option>
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void publishToYouTube()}
+                      className="rounded-md border border-ember/60 bg-ember/20 px-4 py-2 text-sm text-ember hover:bg-ember/30 disabled:opacity-40"
+                    >
+                      {busy && statusLabel?.includes("YouTube")
+                        ? statusLabel
+                        : "Auf YouTube veröffentlichen"}
+                    </button>
+                    {ytOAuth?.authorized ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash"
+                        onClick={() =>
+                          wrap(async () => {
+                            await api.youtubeOAuthDisconnect();
+                            setYtOAuth(await api.youtubeOAuthStatus());
+                            setYtResult(null);
+                          }, "YouTube trennen…")
+                        }
+                      >
+                        Konto trennen
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist"
+                      onClick={() => setYtSetupOpen((v) => !v)}
+                    >
+                      {ytSetupOpen ? "Setup ausblenden" : "OAuth-Setup zeigen"}
+                    </button>
+                  </div>
+                  {ytOAuth ? (
+                    <p className="text-xs text-ash">
+                      Status:{" "}
+                      {ytOAuth.configured
+                        ? ytOAuth.authorized
+                          ? "OAuth bereit · Konto verbunden"
+                          : "OAuth-Client gesetzt · noch nicht autorisiert"
+                        : "OAuth-Client fehlt"}
+                      {" · "}Redirect: {ytOAuth.redirect_uri}
+                    </p>
+                  ) : null}
+                  {(ytSetupOpen || (ytOAuth && !ytOAuth.configured)) && (
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-ember/30 bg-ink/80 p-3 text-xs text-mist">
+                      {ytOAuth?.setup_help ||
+                        `YouTube-Upload braucht OAuth-Client-ID und -Secret in .env
+(YOUTUBE_OAUTH_CLIENT_ID / YOUTUBE_OAUTH_CLIENT_SECRET).
+Redirect URI: ${ytOAuth?.redirect_uri ?? "http://127.0.0.1:4317/api/youtube/oauth/callback"}
+Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
+                    </pre>
+                  )}
+                  {ytResult?.url ? (
+                    <p className="text-sm text-mist">
+                      Hochgeladen:{" "}
+                      <a
+                        className="text-ember underline"
+                        href={ytResult.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {ytResult.url}
+                      </a>
+                      {ytResult.studio_url ? (
+                        <>
+                          {" · "}
+                          <a
+                            className="text-ember underline"
+                            href={ytResult.studio_url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Studio
+                          </a>
+                        </>
+                      ) : null}
+                      {ytResult.privacy_status
+                        ? ` · ${ytResult.privacy_status}`
+                        : null}
+                    </p>
+                  ) : null}
+                </div>
+
                 <p className="text-sm text-ash">{output.note}</p>
               </div>
             ) : (

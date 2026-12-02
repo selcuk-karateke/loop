@@ -88,6 +88,18 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
         "detail": "Recherche mit Views; ohne Key nur HTML-Scrape oder Skip",
     },
     {
+        "id": "youtube_oauth",
+        "name": "YouTube Upload (OAuth)",
+        "kind": "oauth",
+        "required": False,
+        "required_label": "Optional",
+        "env": ("YOUTUBE_OAUTH_CLIENT_ID", "YOUTUBE_OAUTH_CLIENT_SECRET"),
+        "detail": (
+            "videos.insert mit Scope youtube.upload — getrennt vom Recherche-API-Key. "
+            "Ohne Client: Publish-Button zeigt Setup-Hinweis."
+        ),
+    },
+    {
         "id": "openrouter",
         "name": "OpenRouter",
         "kind": "api_key",
@@ -166,6 +178,31 @@ def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
     elif yt_item:
         yt_item["api_ok"] = None
 
+    youtube_oauth: dict[str, Any] | None = None
+    yt_oauth_item = next((i for i in items if i["id"] == "youtube_oauth"), None)
+    if yt_oauth_item:
+        from .youtube_upload import oauth_status as yt_oauth_status
+
+        youtube_oauth = yt_oauth_status()
+        if not youtube_oauth.get("configured"):
+            yt_oauth_item["set"] = False
+            yt_oauth_item["detail"] = (
+                "OAuth-Client fehlt (YOUTUBE_OAUTH_CLIENT_ID / "
+                "YOUTUBE_OAUTH_CLIENT_SECRET) — Publish zeigt Setup-Hinweis"
+            )
+        elif youtube_oauth.get("authorized"):
+            yt_oauth_item["set"] = True
+            yt_oauth_item["detail"] = (
+                "OAuth konfiguriert und Google-Konto verbunden "
+                f"(Redirect: {youtube_oauth.get('redirect_uri')})"
+            )
+        else:
+            yt_oauth_item["set"] = True
+            yt_oauth_item["detail"] = (
+                "OAuth-Client gesetzt — noch nicht autorisiert "
+                "(in Schritt 7 „Auf YouTube veröffentlichen“)"
+            )
+
     missing = [i for i in items if not i["set"]]
     missing_required = [i for i in missing if i["required"]]
     # Treat configured-but-broken YouTube API as a status warning (still "set")
@@ -184,6 +221,7 @@ def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
         "missing_required": missing_required,
         "warnings": warnings,
         "youtube_api": youtube_api,
+        "youtube_oauth": youtube_oauth,
         "all_required_set": len(missing_required) == 0,
         "all_set": len(missing) == 0,
         "env_file": str(project_root() / ".env"),
