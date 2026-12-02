@@ -10,7 +10,7 @@ Das Originaltranskript lag dem Chat als Upload vor und ist hier nicht erneut abg
 | 3 | Szenenkonzept & Prompt | `scene_prompt` + `meta/generation_plan.json` |
 | 4 | Standbild generieren | Higgsfield `generate_image` (z. B. `soul_cinematic`) → `raw/scene_still.png` |
 | 5 | Kurzen Video-Loop erzeugen | Higgsfield `generate_video` (`seedance_2_5`, `omni_reference` + `start_image`) → `raw/loop.mp4` |
-| 6 | Umgebungsgeräusche | Epidemic Sound via Higgsfield `search_sound_effects` / `download_sound_effect` → `raw/sfx_*.mp3` |
+| 6 | Umgebungsgeräusche | Seedance-Tonspur aus dem Video-Draft → `raw/sfx_clip.wav` (kein Epidemic Sound) |
 | 7 | Optionale Musik | Theme-Flag `music.enabled` (Standard aus) |
 | 8 | Thumbnail | Scene-Still oder separates Image → `out/thumbnail.png` |
 | 9 | FFmpeg-Compositing | `pipeline/ffmpeg_ops.py` (Mix, xfade-Loop, Loudnorm) |

@@ -62,7 +62,7 @@ def asset_gaps(assets: dict[str, Path]) -> list[str]:
     if "loop" not in assets:
         gaps.append("raw/loop.mp4 (Higgsfield short video loop)")
     if not any(k.startswith("sfx_") for k in assets):
-        gaps.append("raw/sfx_*.mp3 (Epidemic Sound / ambient beds)")
+        gaps.append("raw/sfx_clip.wav oder raw/sfx_*.mp3 (Seedance-Tonspur / ambient beds)")
     return gaps
 
 

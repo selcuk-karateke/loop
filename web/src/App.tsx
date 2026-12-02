@@ -849,7 +849,7 @@ function AccessBar({ access }: { access: AccessStatus | null }) {
     return (
       <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
         <p className="mx-auto max-w-6xl text-xs text-mist">
-          Zugänge: alle gesetzt (FFmpeg, Higgsfield, Epidemic, YouTube Data API)
+          Zugänge: alle gesetzt (FFmpeg, Higgsfield, YouTube Data API)
         </p>
       </div>
     );

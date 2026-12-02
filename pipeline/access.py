@@ -79,15 +79,6 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
         "detail": "Bild, Video-Loop, Finalize; ohne Key nur Beispieldaten",
     },
     {
-        "id": "epidemic",
-        "name": "Epidemic Sound",
-        "kind": "api_key",
-        "required": False,
-        "required_label": "Optional",
-        "env": ("EPIDEMIC_SOUND_API_KEY", "EPIDEMIC_API_KEY"),
-        "detail": "Separate Umgebungsgeräusche; oft über Higgsfield MCP",
-    },
-    {
         "id": "youtube_data",
         "name": "YouTube Data API",
         "kind": "api_key",

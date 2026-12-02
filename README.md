@@ -3,15 +3,14 @@
 ## Funktionsliste
 
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
-- Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, Epidemic, YouTube Data API, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
-- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY=…`)
+- Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
+- Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY=…`, `HIGGSFIELD_API_KEY=…`)
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur)
 - Schritt 2: Recherche anzeigen — **Quelle: YouTube-Suchseite (HTML-Scrape, ohne Data-API-Key)**; optionale Titel; Views entfallen; Produktion läuft auch ohne Recherche
 - Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben
 - Schritt 4: Audio laden
-  - **Clip-Pfad:** Hat der Video-Draft (Seedance) eine Tonspur, wird sie vor der Audio-Abnahme extrahiert (`raw/sfx_clip.wav`) und als Umgebungston genutzt
-  - **Separate Beds:** sonst Epidemic/Sample-SFX wie bisher
-  - dazu 3-Minuten-Musik-WAV; Lautstärke; Ja/Nein — **Nein lässt den Schritt offen**
+  - **Umgebungston:** aus der Seedance-Video-Tonspur (vor der Audio-Abnahme extrahiert → `raw/sfx_clip.wav`); Fallback nur lokale Sample-Beds
+  - dazu 3-Minuten-Musik-WAV (lokal/`music_gen`); Lautstärke; Ja/Nein — **Nein lässt den Schritt offen**
   - Mix-/Audio-Änderung löscht abhängige Draft-/Final-Freigaben
 - Schritt 5: 30-Sekunden-Draft mit genehmigter Mischung; **Prüfvorschau spielt ≥2×** (`draft_seam_check.mp4`); **Musik-Übergang separat** (`music_seam_check.wav`); Generatoren-Zeile; Ja/Nein
 - Schritt 6: **Final-Loop 1080p zuerst** aus demselben freigegebenen Draft + genehmigter Mischung
@@ -19,8 +18,9 @@
   - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
 - Schritt 7: Ausgabe — Thumbnail aus dem Szenenbild (drei Varianten, eine exportieren); Titel/Beschreibung aus dem gewählten Thema; kein Upload
 - Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
-- Higgsfield: Bild/Szene und Video-Loop (sowie Epidemic-SFX, sofern angebunden)
-- `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal, kein Kauf)
+- Higgsfield: Bild/Szene und Video-Loop (Seedance inkl. Umgebungsgeräusche)
+- `pipeline.music_gen`: 3-Minuten loopfähige Hintergrundmusik-WAV (FFmpeg lavfi, lokal, kein Kauf) — kein Epidemic Sound
+
 - FFmpeg: Audio-Mix, Draft-/Loop-Zusammenschnitt, Seam-Checks, Loudnorm, QC, 1080p-Export
 - CLI bleibt Backend (`sleep-video start` / `preview` / `continue --yes`); kompatibel zur App
 - Runs liegen als Dateiordner auf der Platte unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)

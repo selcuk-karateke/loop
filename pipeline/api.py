@@ -456,7 +456,7 @@ def _artifact_generators(manifest: RunManifest, run_dir: Path) -> list[dict[str,
         items.append(
             {
                 "artifact": "Umgebungston",
-                "generator": "Higgsfield Epidemic Sound / lokaler Seed",
+                "generator": "Seedance-Clip-Tonspur / lokaler Sample-Fallback",
             }
         )
     if (run_dir / "raw" / "music_bed.wav").exists():
@@ -715,7 +715,7 @@ def generate_audio(run_id: str) -> dict[str, Any]:
     has_separate = bool(list(run_raw.glob("sfx_fireplace.*")) + list(run_raw.glob("sfx_rain.*")))
 
     if not clip_extracted and not has_separate:
-        # Separate ambience path: optional local seed beds (sample until Epidemic)
+        # Fallback ambience: optional local sample beds when clip has no audio
         seed_dirs = [
             ROOT / "web" / "public" / "media",
             ROOT / "seeds" / "audio",

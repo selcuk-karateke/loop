@@ -23,8 +23,8 @@ export const currentRun = {
   },
   services: [
     { name: "Higgsfield soul_cinematic", detail: "Szenen-Still" },
-    { name: "Higgsfield seedance_2_5", detail: "5s Loop, omni_reference" },
-    { name: "Epidemic Sound", detail: "Regen + Kamin-SFX" },
+    { name: "Higgsfield seedance_2_5", detail: "Video-Loop inkl. Umgebungston" },
+    { name: "music_gen", detail: "3-Min Musik-WAV (lokal)" },
     { name: "FFmpeg", detail: "xfade-Preview, Loudnorm, QC" },
   ],
   continueCommand: "sleep-video continue --run runs/regen-kamin-20261201-224807 --yes",

@@ -3,12 +3,12 @@
 1. **Kein nahtloser Loop** — Seedance/ähnliche Modelle erzeugen oft keinen echten Closed-Loop; xfade kaschiert nur.
 2. **Near-static Frames** — Sleep-Szenen bewegen sich wenig; Auto-QC mit `freezedetect` false-positivert oder übersieht harte Cuts.
 3. **Credit-Verbrennungen** — Jede Regenerierung kostet; ohne strikte Rohdatei-Wiederverwendung wird der Ultra-Saldo schnell leer.
-4. **Epidemic-Download-Allowance** — Jeder Track/jede Regeneration braucht einen neuen Download; Links und Files dürfen nicht zwischen Videos wiederverwendet werden.
+4. **Seedance-Tonspur fehlt / ist schwach** — Wenn der Video-Draft keine brauchbare Atmosphäre liefert, bleibt nur Sample-Fallback; kein Epidemic-SFX-Pfad mehr.
 5. **YouTube-Recherche fragil** — HTML-Scraping bricht ohne API; Produktion muss (und tut) ohne Recherche weiterlaufen.
 6. **1080p-Stundenlänge** — Stundenlanges Concat aus 5s-Clips ist speicher-/CPU-intensiv; Seam-Artefakte summieren sich.
 7. **Audio-Phasen / Klicks** — Harte Loop-Punkte in SFX ohne Crossfade erzeugen hörbare Clicks trotz Loudnorm.
 8. **MCP ≠ API** — Der Startbefehl kann lokal assemblieren, aber Generierung hängt am Agenten/MCP; unbeaufsichtigte Cron-Jobs brauchen später die offizielle API.
-9. **Copyright / Platform Policy** — Epidemic-Lizenz gilt pro Video; YouTube Content-ID und KI-Labeling bleiben manuelle Risiken.
+9. **Copyright / Platform Policy** — YouTube Content-ID und KI-Labeling bleiben manuelle Risiken.
 10. **Thema driftet** — Freie Topics ohne Theme-Tuning liefern inkonsistente Bildsprache (Regen/Jazz/Fantasy brauchen eigene Prompts).
 
 # Zehn Dinge, die leicht vergessen werden
