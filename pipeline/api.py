@@ -1666,7 +1666,10 @@ def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
         description = (out / "description.txt").read_text(encoding="utf-8")
     _set_wizard(manifest, step=7)
     save_manifest(manifest)
-    note = "Nichts wird veröffentlicht. Dateien nur lokal im Ausgabeordner."
+    note = (
+        "Kein automatischer Upload. Unten die fertigen Dateien herunterladen — "
+        "YouTube/Studio o. Ä. machst du selbst."
+    )
     if is_sample:
         note = (
             "BEISPIELDATEN — bewusst als Testlauf exportiert. "

@@ -186,7 +186,8 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         + "Tags: "
         + ", ".join(theme.tags)
         + "\n\n"
-        + "Hinweis: Nicht automatisch veröffentlicht. Manuell prüfen und hochladen.\n",
+        + "Hinweis: Loop veröffentlicht nichts. Dateien hier herunterladen und "
+        + "bei Bedarf selbst in YouTube Studio (o. Ä.) hochladen.\n",
         encoding="utf-8",
     )
     (out / "tags.txt").write_text("\n".join(theme.tags) + "\n", encoding="utf-8")

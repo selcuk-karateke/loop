@@ -187,6 +187,24 @@ export default function App() {
     };
   }, [jobId, run]);
 
+  // Step 7: load export package as soon as the user opens the page
+  useEffect(() => {
+    if (step !== 7 || !run?.run_id) return;
+    if (run.wizard?.is_sample_run && !run.wizard?.allow_sample_export) return;
+    let cancelled = false;
+    void api
+      .output(run.run_id, Boolean(run.wizard?.allow_sample_export))
+      .then((out) => {
+        if (!cancelled) setOutput(out);
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setLocalError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, run?.run_id, run?.wizard?.allow_sample_export, run?.wizard?.is_sample_run]);
+
   const milestones = useMemo(
     () => pipelineProgress(run, step),
     [run, step],
@@ -1204,10 +1222,10 @@ export default function App() {
 
         {step === 7 && run && (
           <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">7 · Ausgabeordner</h1>
+            <h1 className="font-display text-4xl text-glow">7 · Ausgabe & Download</h1>
             <p className="text-ash">
-              Thumbnail-Varianten wählen (kurzer Text 2–4 Wörter laut Creator). Titel
-              und Beschreibung aus dem Thema. Kein Publish.
+              Thumbnail wählen, Titel/Beschreibung kopieren, Dateien herunterladen.
+              Es gibt keinen Upload-Button — Loop veröffentlicht nichts auf YouTube.
             </p>
             {thumbOptions.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-3">
@@ -1293,37 +1311,73 @@ export default function App() {
                     Beispieldaten-Export
                   </p>
                 ) : null}
-                <div>
-                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Titel</h2>
-                  <p className="mt-1 font-display text-2xl text-glow">{output.title}</p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Titel</h2>
+                    <p className="mt-1 font-display text-2xl text-glow">{output.title}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist hover:border-mist/50"
+                    onClick={() =>
+                      void navigator.clipboard.writeText(output.title.trim())
+                    }
+                  >
+                    Titel kopieren
+                  </button>
                 </div>
                 <div>
-                  <h2 className="text-xs uppercase tracking-[0.18em] text-ash">Beschreibung</h2>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
+                      Beschreibung
+                    </h2>
+                    <button
+                      type="button"
+                      className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist hover:border-mist/50"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(output.description.trim())
+                      }
+                    >
+                      Beschreibung kopieren
+                    </button>
+                  </div>
                   <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-mist">
                     {output.description}
                   </pre>
                 </div>
-                <ul className="space-y-2">
-                  {output.files.map((f) => (
-                    <li key={f.name}>
-                      <a
-                        className="text-ember underline-offset-4 hover:underline"
-                        href={mediaUrl(f.url)}
-                        target="_blank"
-                        rel="noreferrer"
+                <div>
+                  <h2 className="mb-2 text-xs uppercase tracking-[0.18em] text-ash">
+                    Dateien herunterladen
+                  </h2>
+                  <ul className="space-y-2">
+                    {output.files.map((f) => (
+                      <li
+                        key={f.name}
+                        className="flex flex-wrap items-center justify-between gap-3 border border-mist/10 px-3 py-2"
                       >
-                        {f.name}
-                      </a>{" "}
-                      <span className="text-xs text-ash">
-                        ({Math.round(f.size / 1024)} KB)
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-mist">{f.name}</p>
+                          <p className="text-xs text-ash">
+                            {f.size >= 1024 * 1024
+                              ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
+                              : `${Math.round(f.size / 1024)} KB`}
+                          </p>
+                        </div>
+                        <a
+                          className="shrink-0 rounded-md border border-ember/50 bg-ember/15 px-3 py-1.5 text-sm text-ember hover:bg-ember/25"
+                          href={mediaUrl(f.url)}
+                          download={f.name}
+                        >
+                          Herunterladen
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
                 <p className="text-sm text-ash">{output.note}</p>
               </div>
             ) : (
-              <p className="text-ash">Noch keine Output-Daten geladen.</p>
+              <p className="text-ash">Ausgabe wird geladen…</p>
             )}
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />
           </section>
