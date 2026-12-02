@@ -77,6 +77,52 @@ app.add_middleware(
 FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
 JOBS: dict[str, dict[str, Any]] = {}
 
+
+def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
+    """
+    Run long work in a daemon thread; return immediately with a pollable job.
+    Prevents browser/proxy 'Failed to fetch' on multi-minute Higgsfield/FFmpeg calls.
+    """
+    job_id = str(uuid.uuid4())
+    JOBS[job_id] = {
+        "id": job_id,
+        "run_id": run_id,
+        "kind": kind,
+        "status": "queued",
+        "created_at": _now(),
+    }
+
+    def runner() -> None:
+        JOBS[job_id]["status"] = "running"
+        JOBS[job_id]["started_at"] = _now()
+        try:
+            payload = fn()
+            # Prefer freshly loaded payload so disk side-effects are visible
+            try:
+                rid = (
+                    payload.get("run_id")
+                    if isinstance(payload, dict)
+                    else None
+                ) or run_id
+                payload = _run_payload(_load(rid))
+            except Exception:  # noqa: BLE001
+                pass
+            JOBS[job_id]["status"] = "completed"
+            JOBS[job_id]["result"] = {"run": payload}
+        except HTTPException as exc:
+            detail = exc.detail
+            JOBS[job_id]["status"] = "failed"
+            JOBS[job_id]["error"] = (
+                detail if isinstance(detail, str) else str(detail)
+            )
+        except Exception as exc:  # noqa: BLE001
+            JOBS[job_id]["status"] = "failed"
+            JOBS[job_id]["error"] = str(exc)
+        JOBS[job_id]["finished_at"] = _now()
+
+    threading.Thread(target=runner, daemon=True).start()
+    return {"job": JOBS[job_id], "run": _run_payload(_load(run_id))}
+
 class StartBody(BaseModel):
     topic: str = ""
     look: str = ""
@@ -828,11 +874,19 @@ def generate_scenes(
     run_id: str, body: ScenesGenerateBody | None = None
 ) -> dict[str, Any]:
     """
-    Prepare scene options.
+    Prepare scene options (async job — poll GET /api/jobs/{id}).
     Default: Open Higgsfield API (soul) — echte Bilder.
     test_mode=True: drei gekennzeichnete Sample-Kopien (kein HF).
     """
     body = body or ScenesGenerateBody()
+
+    def work() -> dict[str, Any]:
+        return _generate_scenes_sync(run_id, body)
+
+    return _spawn_run_job("scenes_generate", run_id, work)
+
+
+def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     look = _wizard(manifest).get("look") or ""
@@ -863,6 +917,8 @@ def generate_scenes(
     write_generation_plan(run_dir, theme, manifest.duration_minutes)
 
     if body.test_mode:
+        # test_mode must be set BEFORE _seed_options so sample triples are built
+        _set_wizard(manifest, test_mode=True, is_sample_run=True)
         _seed_options(manifest, theme)
         _set_wizard(manifest, step=3, test_mode=True, is_sample_run=True)
         manifest.stage = Stage.assets
@@ -1026,6 +1082,11 @@ def _extract_clip_audio_if_present(run_dir: Path) -> bool:
 
 @app.post("/api/runs/{run_id}/audio/generate")
 def generate_audio(run_id: str) -> dict[str, Any]:
+    """Seedance + music bed (async job — poll GET /api/jobs/{id})."""
+    return _spawn_run_job("audio_generate", run_id, lambda: _generate_audio_sync(run_id))
+
+
+def _generate_audio_sync(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     run_dir = Path(manifest.run_dir)
@@ -1132,6 +1193,7 @@ def set_clip_gain(run_id: str, body: ClipGainBody) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/audio/approve")
 def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
+    """Reject is sync; approve+draft is an async job (poll GET /api/jobs/{id})."""
     manifest = _load(run_id)
     gain = body.music_gain_db
     if gain is None:
@@ -1139,7 +1201,7 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     if gain is not None:
         _set_wizard(manifest, music_gain_db=float(gain))
     if not body.approved:
-        # Nein → Schritt bleibt offen
+        # Nein → Schritt bleibt offen (fast, sync)
         _set_wizard(manifest, audio_approved=False, step=4)
         save_manifest(manifest)
         return _run_payload(manifest)
@@ -1149,41 +1211,56 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     _set_wizard(manifest, audio_approved=True, step=4)
     save_manifest(manifest)
 
+    if not scene_selected:
+        return _run_payload(_load(run_id))
+
+    return _spawn_run_job(
+        "audio_approve_draft",
+        run_id,
+        lambda: _approve_audio_draft_sync(run_id, scene_selected, saved_gain),
+    )
+
+
+def _approve_audio_draft_sync(
+    run_id: str,
+    scene_selected: str,
+    saved_gain: Any,
+) -> dict[str, Any]:
     # Auto-render 30s draft after scene + audio are ready
-    if scene_selected:
-        try:
-            theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-            _ensure_loop(Path(manifest.run_dir))
-            music_gain = float(
-                saved_gain
-                if saved_gain is not None
-                else (theme.music or {}).get("gain_db", -12)
-            )
-            result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
-            manifest = load_manifest(Path(manifest.run_dir))
-            draft = Path(manifest.run_dir) / "preview" / "draft_30s.mp4"
-            if draft.exists():
-                shutil.copy2(draft, Path(manifest.run_dir) / "preview" / "preview.mp4")
-            _set_wizard(
-                manifest,
-                step=5,
-                draft_result=result,
-                audio_approved=True,
-                music_gain_db=music_gain,
-                scene_selected=scene_selected,
-            )
-            save_manifest(manifest)
-        except Exception as exc:  # noqa: BLE001
-            manifest = _load(run_id)
-            _set_wizard(
-                manifest,
-                audio_approved=True,
-                draft_error=str(exc),
-                music_gain_db=saved_gain,
-                scene_selected=scene_selected,
-            )
-            save_manifest(manifest)
-            raise HTTPException(500, f"Audio ok, Draft fehlgeschlagen: {exc}") from exc
+    try:
+        manifest = _load(run_id)
+        theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+        _ensure_loop(Path(manifest.run_dir))
+        music_gain = float(
+            saved_gain
+            if saved_gain is not None
+            else (theme.music or {}).get("gain_db", -12)
+        )
+        result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
+        manifest = load_manifest(Path(manifest.run_dir))
+        draft = Path(manifest.run_dir) / "preview" / "draft_30s.mp4"
+        if draft.exists():
+            shutil.copy2(draft, Path(manifest.run_dir) / "preview" / "preview.mp4")
+        _set_wizard(
+            manifest,
+            step=5,
+            draft_result=result,
+            audio_approved=True,
+            music_gain_db=music_gain,
+            scene_selected=scene_selected,
+        )
+        save_manifest(manifest)
+    except Exception as exc:  # noqa: BLE001
+        manifest = _load(run_id)
+        _set_wizard(
+            manifest,
+            audio_approved=True,
+            draft_error=str(exc),
+            music_gain_db=saved_gain,
+            scene_selected=scene_selected,
+        )
+        save_manifest(manifest)
+        raise HTTPException(500, f"Audio ok, Draft fehlgeschlagen: {exc}") from exc
     return _run_payload(_load(run_id))
 
 
@@ -1220,13 +1297,20 @@ def _ensure_loop(
 
 @app.post("/api/runs/{run_id}/draft")
 def make_draft(run_id: str) -> dict[str, Any]:
-    """Explicit 30s draft render (also auto-triggered after audio approve)."""
+    """Explicit 30s draft render (async job — poll GET /api/jobs/{id})."""
+    # Fast validation before spawning
     manifest = _load(run_id)
     wizard = _wizard(manifest)
     if not wizard.get("scene_selected"):
         raise HTTPException(400, "Bitte zuerst eine Szene wählen")
     if wizard.get("audio_approved") is not True:
         raise HTTPException(400, "Bitte Audio zuerst mit Ja freigeben")
+    return _spawn_run_job("draft", run_id, lambda: _make_draft_sync(run_id))
+
+
+def _make_draft_sync(run_id: str) -> dict[str, Any]:
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     try:
         _ensure_loop(
@@ -1304,11 +1388,17 @@ def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/final-loop")
 def make_final_loop(run_id: str) -> dict[str, Any]:
-    """1080p final-loop check (same approved mix) before long render."""
+    """1080p final-loop (async job — poll GET /api/jobs/{id})."""
     manifest = _load(run_id)
     wizard = _wizard(manifest)
     if wizard.get("preview_approved") is not True:
         raise HTTPException(400, "30s-Draft zuerst freigeben")
+    return _spawn_run_job("final_loop", run_id, lambda: _make_final_loop_sync(run_id))
+
+
+def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     # Prefer Higgsfield same-draft finalize when noted; else local 1080p encode
     mode = wizard.get("finalize_mode") or "local_ffmpeg_1080p"

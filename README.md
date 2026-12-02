@@ -3,6 +3,7 @@
 ## Funktionsliste
 
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
+- Lange Schritte (Szenen, Seedance/Audio, Draft, Final-Loop) laufen als Hintergrund-Jobs (`POST` → `GET /api/jobs/{id}`); die UI pollt, statt Minuten-lange Requests offen zu halten (vermeidet „Failed to fetch“)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, OpenRouter, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
 - Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`)
 - OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen

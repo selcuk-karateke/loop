@@ -67,6 +67,124 @@ export function setActivityError(message: string) {
   emit();
 }
 
+function friendlyNetworkError(raw: string): string {
+  return raw === "Failed to fetch" ||
+    raw === "NetworkError when attempting to fetch resource."
+    ? "Keine Verbindung zur API (Failed to fetch). Backend auf :8787 prüfen oder Seite neu laden — lange Generierungen bitte nicht abbrechen."
+    : raw;
+}
+
+async function parseError(res: Response): Promise<Error> {
+  let detail: unknown = res.statusText;
+  try {
+    const body = await res.json();
+    detail = body.detail ?? body;
+  } catch {
+    /* ignore */
+  }
+  const msg =
+    typeof detail === "string"
+      ? detail
+      : Array.isArray(detail)
+        ? detail
+            .map((d) =>
+              typeof d === "object" && d && "msg" in d
+                ? String((d as { msg: unknown }).msg)
+                : JSON.stringify(d),
+            )
+            .join("; ")
+        : JSON.stringify(detail);
+  return new Error(
+    res.status >= 500
+      ? `Serverfehler ${res.status}: ${msg}`
+      : msg || `HTTP ${res.status}`,
+  );
+}
+
+/** Low-level fetch without activity bookkeeping (used while polling). */
+async function rawRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  return (await res.json()) as T;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+type JobEnvelope = {
+  job?: { id: string; status: string; error?: string; kind?: string };
+  run?: RunPayload;
+  result?: { run?: RunPayload };
+};
+
+/**
+ * Start a long backend job (returns immediately) and poll until done.
+ * Keeps one activity span open so the UI spinner stays visible.
+ */
+async function requestRunJob(
+  path: string,
+  init: RequestInit | undefined,
+  label: string,
+): Promise<RunPayload> {
+  beginActivity(label);
+  try {
+    const started = await rawRequest<JobEnvelope & RunPayload>(path, init);
+
+    // Sync reject / legacy plain RunPayload
+    if (!started.job?.id) {
+      if (started.run_id) return started as RunPayload;
+      if (started.run) return started.run;
+      throw new Error("Unerwartete API-Antwort (kein Job, kein Run)");
+    }
+
+    const jobId = started.job.id;
+    const runId = started.run?.run_id;
+
+    for (;;) {
+      await sleep(1500);
+      const job = await rawRequest<{
+        id: string;
+        status: string;
+        error?: string;
+        result?: { run?: RunPayload };
+        run_id?: string;
+      }>(`/api/jobs/${jobId}`);
+
+      if (job.status === "completed") {
+        // Always refresh via GET so disk re-seed (URLs/options) is current
+        const id =
+          runId ?? job.run_id ?? job.result?.run?.run_id ?? undefined;
+        if (id) return await rawRequest<RunPayload>(`/api/runs/${id}`);
+        if (job.result?.run) return job.result.run;
+        throw new Error("Job fertig, aber kein Run in der Antwort");
+      }
+      if (job.status === "failed") {
+        throw new Error(job.error || "Job fehlgeschlagen");
+      }
+      // still queued/running — keep polling under the same activity label
+    }
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : String(e);
+    const friendly = friendlyNetworkError(raw);
+    if (!activity.lastError) {
+      setActivityError(friendly);
+    }
+    if (e instanceof Error) {
+      e.message = friendly;
+      throw e;
+    }
+    throw new Error(friendly);
+  } finally {
+    endActivity();
+  }
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -75,45 +193,10 @@ async function request<T>(
   const statusLabel = label ?? `${init?.method ?? "GET"} ${path}`;
   beginActivity(statusLabel);
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-      ...init,
-    });
-    if (!res.ok) {
-      let detail: unknown = res.statusText;
-      try {
-        const body = await res.json();
-        detail = body.detail ?? body;
-      } catch {
-        /* ignore */
-      }
-      const msg =
-        typeof detail === "string"
-          ? detail
-          : Array.isArray(detail)
-            ? detail
-                .map((d) =>
-                  typeof d === "object" && d && "msg" in d
-                    ? String((d as { msg: unknown }).msg)
-                    : JSON.stringify(d),
-                )
-                .join("; ")
-            : JSON.stringify(detail);
-      const err = new Error(
-        res.status >= 500
-          ? `Serverfehler ${res.status}: ${msg}`
-          : msg || `HTTP ${res.status}`,
-      );
-      setActivityError(err.message);
-      throw err;
-    }
-    return (await res.json()) as T;
+    return await rawRequest<T>(path, init);
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
-    const friendly =
-      raw === "Failed to fetch" || raw === "NetworkError when attempting to fetch resource."
-        ? "Keine Verbindung zur API (Failed to fetch). Backend auf :8787 prüfen oder Seite neu laden — lange Generierungen bitte nicht abbrechen."
-        : raw;
+    const friendly = friendlyNetworkError(raw);
     if (!activity.lastError) {
       setActivityError(friendly);
     }
@@ -365,7 +448,7 @@ export const api = {
     runId: string,
     body?: { test_mode?: boolean; force?: boolean },
   ) =>
-    request<RunPayload>(
+    requestRunJob(
       `/api/runs/${runId}/scenes/generate`,
       {
         method: "POST",
@@ -397,20 +480,29 @@ export const api = {
       "Prompts speichern…",
     ),
   generateAudio: (runId: string) =>
-    request<RunPayload>(
+    requestRunJob(
       `/api/runs/${runId}/audio/generate`,
       { method: "POST" },
       "Warte auf Seedance / Audio laden…",
     ),
   approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
-    request<RunPayload>(
-      `/api/runs/${runId}/audio/approve`,
-      {
-        method: "POST",
-        body: JSON.stringify({ approved, music_gain_db }),
-      },
-      approved ? "Audio freigeben & Draft bauen…" : "Audio ablehnen…",
-    ),
+    approved
+      ? requestRunJob(
+          `/api/runs/${runId}/audio/approve`,
+          {
+            method: "POST",
+            body: JSON.stringify({ approved, music_gain_db }),
+          },
+          "Audio freigeben & Draft bauen…",
+        )
+      : request<RunPayload>(
+          `/api/runs/${runId}/audio/approve`,
+          {
+            method: "POST",
+            body: JSON.stringify({ approved, music_gain_db }),
+          },
+          "Audio ablehnen…",
+        ),
   setMusicGain: (runId: string, music_gain_db: number) =>
     request<RunPayload>(
       `/api/runs/${runId}/audio/gain`,
@@ -433,13 +525,13 @@ export const api = {
       "Higgsfield erzeugen (Bild + Seedance)…",
     ),
   draft: (runId: string) =>
-    request<RunPayload>(
+    requestRunJob(
       `/api/runs/${runId}/draft`,
       { method: "POST" },
       "30s-Draft rendern…",
     ),
   preview: (runId: string) =>
-    request<RunPayload>(
+    requestRunJob(
       `/api/runs/${runId}/preview`,
       { method: "POST" },
       "Vorschau rendern…",
@@ -451,7 +543,7 @@ export const api = {
       approved ? "Draft freigeben…" : "Draft ablehnen…",
     ),
   finalLoop: (runId: string) =>
-    request<RunPayload>(
+    requestRunJob(
       `/api/runs/${runId}/final-loop`,
       { method: "POST" },
       "Final-Loop 1080p rendern…",
