@@ -194,6 +194,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body ?? {}),
     }),
+  generateLooks: (body: { topic: string; count?: number; model?: string }) =>
+    request<{
+      topic: string;
+      looks: string[];
+      source: string;
+      model?: string | null;
+      ok?: boolean;
+      error?: string | null;
+      note?: string;
+    }>("/api/examples/looks", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   listRuns: () =>
     request<{ runs: { run_id: string; topic: string; stage: string; updated_at: string }[] }>(
       "/api/runs",

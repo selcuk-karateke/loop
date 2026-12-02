@@ -23,6 +23,8 @@ const STAGES = [
 export default function App() {
   const [step, setStep] = useState(1);
   const [examples, setExamples] = useState<Example[]>([]);
+  const [lookOptions, setLookOptions] = useState<string[]>([]);
+  const [looksSource, setLooksSource] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState(180);
@@ -84,6 +86,32 @@ export default function App() {
         /* no prior run — fine */
       });
   }, []);
+
+  const loadLooksForTopic = async (chosenTopic: string, seedLook?: string) => {
+    const t = chosenTopic.trim();
+    if (!t) {
+      setLookOptions([]);
+      setLooksSource(null);
+      return;
+    }
+    try {
+      const res = await api.generateLooks({ topic: t, count: 5 });
+      const looks = res.looks ?? [];
+      // Keep the seed look first if the LLM list omits it
+      const merged =
+        seedLook && seedLook.trim() && !looks.some((l) => l === seedLook.trim())
+          ? [seedLook.trim(), ...looks]
+          : looks;
+      setLookOptions(merged);
+      setLooksSource(res.source ?? null);
+      if (!look.trim() && merged[0]) setLook(merged[0]);
+      if (res.error) setError(res.error);
+    } catch (e) {
+      setLookOptions(seedLook?.trim() ? [seedLook.trim()] : []);
+      setLooksSource("error");
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const goToStep = (id: number) => {
     setStep(id);
@@ -360,10 +388,13 @@ export default function App() {
                   key={ex.id}
                   type="button"
                   className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50"
-                  onClick={() => {
-                    setTopic(ex.topic);
-                    setLook(ex.look);
-                  }}
+                  onClick={() =>
+                    wrap(async () => {
+                      setTopic(ex.topic);
+                      setLook(ex.look);
+                      await loadLooksForTopic(ex.topic, ex.look);
+                    })
+                  }
                 >
                   <span className="text-ash">{ex.category ?? "Beispiel"} · </span>
                   {ex.topic}
@@ -377,14 +408,42 @@ export default function App() {
                 value={topic}
                 placeholder="z. B. Regen & Kamin, Morgen-Affirmationen, Weltraum Ambient"
                 onChange={(e) => setTopic(e.target.value)}
+                onBlur={() => {
+                  if (topic.trim()) {
+                    void loadLooksForTopic(topic, look || undefined);
+                  }
+                }}
               />
             </label>
             <label className="block space-y-2">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">Look</span>
+              {lookOptions.length > 0 ? (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {lookOptions.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
+                        look === opt
+                          ? "border-ember text-mist"
+                          : "border-mist/15 text-ash hover:border-ember/40"
+                      }`}
+                      onClick={() => setLook(opt)}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mb-2 text-xs text-ash">
+                  Thema wählen oder tippen — dann werden Look-Varianten per KI geladen
+                  {looksSource ? ` (${looksSource})` : ""}.
+                </p>
+              )}
               <textarea
                 className="min-h-28 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={look}
-                placeholder="Bildsprache, Licht, Farben, Setting — frei formulieren"
+                placeholder="Bildsprache, Licht, Farben, Setting — frei formulieren oder Chip wählen"
                 onChange={(e) => setLook(e.target.value)}
               />
             </label>

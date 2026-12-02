@@ -269,3 +269,122 @@ def generate_look_examples(
         "note": f"{len(examples)} Beispiele via OpenRouter",
         "usage": result.get("usage"),
     }
+
+
+def _fallback_looks_for_topic(topic: str) -> list[str]:
+    topic_l = topic.lower()
+    for ex in FALLBACK_EXAMPLES:
+        if ex["topic"].lower() in topic_l or topic_l in ex["topic"].lower():
+            base = ex["look"]
+            return [
+                base,
+                f"{base}; etwas weicherer Kontrast",
+                f"{base}; engere Bildausschnitt-Variante",
+                f"{base}; kühlere Nebenpalette",
+                f"{base}; wärmere Nebenpalette",
+            ]
+    return [
+        f"Ruhige Bildsprache zu „{topic}“, softes Licht, klare Formen, kein Text",
+        f"Cinematic Look für „{topic}“, dezente Farbpalette, 16:9, leer von Personen",
+        f"Minimaler Look für „{topic}“, viel Negativraum, weiche Gradienten",
+        f"Fotorealistischer Look für „{topic}“, natürliches Licht, ruhige Texturen",
+        f"Sanfter Pastell-Look für „{topic}“, soft glow, clean, ohne Text",
+    ]
+
+
+def generate_look_variants_for_topic(
+    *,
+    topic: str,
+    count: int = 5,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """
+    After a topic is chosen, load several Look options for that topic only.
+    """
+    topic = (topic or "").strip()
+    count = max(3, min(8, int(count)))
+    if not topic:
+        return {
+            "ok": False,
+            "source": "fallback",
+            "model": None,
+            "looks": [],
+            "error": "Thema fehlt",
+            "note": "Kein Thema — keine Look-Varianten",
+        }
+
+    if not openrouter_api_key():
+        return {
+            "ok": True,
+            "source": "fallback",
+            "model": None,
+            "looks": _fallback_looks_for_topic(topic)[:count],
+            "error": None,
+            "note": "Kein OPENROUTER_API_KEY — Look-Fallbacks",
+        }
+
+    system = (
+        "Du schlägst Bild-Looks für Loop-/Sleep-/Affirmation-Videos vor. "
+        "Antworte NUR mit gültigem JSON-Array aus Strings, kein Markdown."
+    )
+    user = (
+        f"Thema (fest): {topic!r}. "
+        f"Erzeuge genau {count} unterschiedliche Look-Beschreibungen "
+        "(je 1–2 Sätze: Licht, Farben, Setting, Stimmung). "
+        "Kein Text im Bild, keine Personen, geeignet für KI-Bildgenerierung. "
+        "Nur JSON-Array wie [\"Look A…\",\"Look B…\"]."
+    )
+    result = chat_completion(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.85,
+        max_tokens=1200,
+    )
+    if not result["ok"]:
+        return {
+            "ok": False,
+            "source": "fallback",
+            "model": result.get("model"),
+            "looks": _fallback_looks_for_topic(topic)[:count],
+            "error": result.get("error"),
+            "note": "OpenRouter fehlgeschlagen — Look-Fallbacks",
+        }
+
+    looks: list[str] = []
+    content = result.get("content") or ""
+    try:
+        start = content.find("[")
+        end = content.rfind("]")
+        if start >= 0 and end > start:
+            data = json.loads(content[start : end + 1])
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, str) and item.strip():
+                        looks.append(item.strip())
+                    elif isinstance(item, dict) and item.get("look"):
+                        looks.append(str(item["look"]).strip())
+    except json.JSONDecodeError:
+        looks = []
+
+    if len(looks) < 2:
+        return {
+            "ok": False,
+            "source": "fallback",
+            "model": result.get("model"),
+            "looks": _fallback_looks_for_topic(topic)[:count],
+            "error": "LLM-Looks nicht parsebar",
+            "note": "Parse-Fehler — Look-Fallbacks",
+        }
+
+    return {
+        "ok": True,
+        "source": "openrouter",
+        "model": result.get("model"),
+        "looks": looks[:count],
+        "error": None,
+        "note": f"{len(looks[:count])} Look-Varianten für „{topic}“",
+        "usage": result.get("usage"),
+    }

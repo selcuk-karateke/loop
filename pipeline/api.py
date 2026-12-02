@@ -20,6 +20,7 @@ from .llm import (
     DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL,
     FALLBACK_EXAMPLES,
     generate_look_examples,
+    generate_look_variants_for_topic,
     openrouter_api_key,
     resolve_model,
 )
@@ -121,6 +122,12 @@ class ExamplesGenerateBody(BaseModel):
     topic: str = ""
     model: str | None = None
     per_category: int = Field(default=3, ge=3, le=5)
+
+
+class LookVariantsBody(BaseModel):
+    topic: str
+    count: int = Field(default=5, ge=3, le=8)
+    model: str | None = None
 
 
 def _now() -> str:
@@ -247,6 +254,28 @@ def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any
         "note": result.get("note"),
         "openrouter_configured": bool(openrouter_api_key()),
         "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
+    }
+
+
+@app.post("/api/examples/looks")
+def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
+    """Look-Varianten für ein festes Thema (nach Themenwahl / Affirmation)."""
+    if not body.topic.strip():
+        raise HTTPException(400, "Thema fehlt für Look-Varianten")
+    result = generate_look_variants_for_topic(
+        topic=body.topic,
+        count=body.count,
+        model=body.model,
+    )
+    return {
+        "topic": body.topic.strip(),
+        "looks": result.get("looks") or [],
+        "source": result.get("source") or "fallback",
+        "model": result.get("model") or resolve_model(body.model),
+        "ok": bool(result.get("ok")),
+        "error": result.get("error"),
+        "note": result.get("note"),
+        "openrouter_configured": bool(openrouter_api_key()),
     }
 
 
