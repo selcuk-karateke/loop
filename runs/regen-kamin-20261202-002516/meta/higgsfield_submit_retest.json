@@ -1,0 +1,16 @@
+{
+  "attempted_at_utc": "2026-12-02T00:32:50.798835+00:00",
+  "endpoint": "POST https://api.higgsfield.ai/higgsfield-ai/soul/standard",
+  "http_status": 200,
+  "request_id": "01a2342b-1dc9-77a5-b889-bfa50df0c64a",
+  "job_accepted": true,
+  "payload": {
+    "prompt": "Cozy rainy night cabin fireplace, photorealistic, 16:9, no text, no people",
+    "aspect_ratio": "16:9",
+    "resolution": "720p",
+    "batch_size": 1,
+    "enhance_prompt": false
+  },
+  "final_job_status": "completed",
+  "wallet_balance_http": 405
+}
