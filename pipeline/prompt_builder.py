@@ -17,25 +17,50 @@ CREATOR_SYSTEM_RULES = """\
 Feste Creator-Regeln (verbindlich, nicht abschwächen):
 1) Format immer 16:9.
 2) Fensterregel: innen warm und geborgen, außen kälteres Wetter/Licht — klarer Kontrast warm innen / kalt außen.
-3) Ein klares Ankerobjekt als zentrales Motiv (erkennbar auch klein).
-4) Keine Personen im Bild.
-5) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
-6) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
-7) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-8) Thumbnail: kurzer Text (2–4 Wörter) im Bild, wie im Creator-Video.
+3) Genau ein klares Ankerobjekt als zentrales Motiv (erkennbar auch klein).
+4) Keine Personen / keine Menschen im Bild.
+5) Starkes Still: ruhige, klare Komposition ohne Unruhe, starke Lesbarkeit des Motivs.
+6) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
+7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
+8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
+9) Thumbnail: kurzer Text (2–4 Wörter) im Bild, wie im Creator-Video.
 """
 
+# Hard markers — if missing after LLM/UI edit, append HARD_RULE_APPENDIX.
+HARD_RULE_CHECKS: list[tuple[str, tuple[str, ...]]] = [
+    ("16:9", ("16:9", "16/9", "widescreen")),
+    (
+        "fensterregel",
+        ("fensterregel", "warm innen", "kalt außen", "innen warm", "außen kalt"),
+    ),
+    ("anker", ("ankerobjekt", "anker", "central motif", "ein klares anker")),
+    (
+        "keine_menschen",
+        ("keine personen", "keine menschen", "no people", "no person", "nobody"),
+    ),
+    (
+        "starkes_still",
+        ("starkes still", "ruhige komposition", "starke lesbarkeit", "still composition"),
+    ),
+]
+
+HARD_RULE_APPENDIX = (
+    " [HARD RULES — nicht entfernen: 16:9; Fensterregel warm innen / kalt außen; "
+    "genau ein Ankerobjekt; keine Personen/Menschen; starkes Still — ruhige, klare Komposition.]"
+)
+
 SCENE_TEMPLATE = (
-    "Erzeuge ein Standbild in 16:9 für {thema}. "
+    "Erzeuge ein starkes Still in 16:9 für {thema}. "
     "Schauplatz: {schauplatz}. Look: {look}. "
     "Fensterregel (verbindlich): Innenraum warm und geborgen; außen kühleres Wetter "
     "oder kühleres Licht — klarer Kontrast warm innen / kalt außen. "
     "Tageszeit und Licht: {licht}. "
-    "Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
+    "Genau ein Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
     "Wenn das Ankerobjekt Schrift zeigt: exakte deutsche Schreibweise "
     "(z. B. „Glaube an dich selbst“, niemals „glabe“ oder englisch „self“). "
     "Die Kamera zeigt {perspektive}. "
-    "Keine Personen. Kein Text im Standbild (Text nur im Thumbnail)."
+    "Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. "
+    "Keine Personen, keine Menschen. Kein Text im Standbild (Text nur im Thumbnail)."
 )
 
 SEEDANCE_TEMPLATE = (
@@ -72,6 +97,41 @@ PROMPT_FILES = {
 
 def _norm(text: str | None) -> str:
     return (text or "").strip()
+
+
+def _fold_rules(text: str) -> str:
+    return (
+        (text or "")
+        .casefold()
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+
+
+def missing_hard_rules(text: str) -> list[str]:
+    """Return ids of hard Guru rules not present in the prompt text."""
+    folded = _fold_rules(text)
+    missing: list[str] = []
+    for rule_id, needles in HARD_RULE_CHECKS:
+        if not any(n in folded for n in needles):
+            missing.append(rule_id)
+    return missing
+
+
+def enforce_hard_rules(text: str) -> str:
+    """
+    Hart verdrahten: fehlende Fenster-/Anker-/Menschen-/16:9-/Still-Regeln
+    werden als Appendix angehängt (auch nach UI-Edits).
+    """
+    body = _norm(text)
+    if not body:
+        return HARD_RULE_APPENDIX.strip()
+    if missing_hard_rules(body):
+        if HARD_RULE_APPENDIX.strip() not in body:
+            body = f"{body.rstrip()}{HARD_RULE_APPENDIX}"
+    return body
 
 
 def fill_template(template: str, slots: dict[str, str]) -> str:
@@ -114,9 +174,9 @@ def build_prompts(
     slots["look"] = look_out
 
     prompts = {
-        "scene": fill_template(SCENE_TEMPLATE, slots),
-        "seedance": fill_template(SEEDANCE_TEMPLATE, slots),
-        "thumbnail": fill_template(THUMBNAIL_TEMPLATE, slots),
+        "scene": enforce_hard_rules(fill_template(SCENE_TEMPLATE, slots)),
+        "seedance": enforce_hard_rules(fill_template(SEEDANCE_TEMPLATE, slots)),
+        "thumbnail": enforce_hard_rules(fill_template(THUMBNAIL_TEMPLATE, slots)),
     }
 
     # Keep theme object in sync when prompts were empty placeholders
@@ -137,14 +197,15 @@ def build_prompts(
         "prompts": prompts,
         "templates_used": True,
         "creator_rules_embedded": True,
+        "hard_rules_enforced": True,
         "llm_slots": True,
         "llm_model": llm.get("model"),
         "llm_error": None,
         "notes": [
             "Slot-Werte und ggf. Thema/Look stammen von OpenRouter.",
-            "Creator-Regeln sind feste Textbestandteile der drei Vorlagen "
-            "(16:9, Fensterregel, Ankerobjekt, keine Personen, Start=Ende, "
-            "Draft 480p, Seedance-Ton + Musik separat, Thumbnail-Text 2–4 Wörter).",
+            "Creator-Regeln hart verdrahtet "
+            "(16:9, Fensterregel, 1 Anker, keine Menschen, starkes Still, "
+            "Start=Ende, Draft 480p, Seedance-Ton + Musik separat, Thumbnail-Text 2–4 Wörter).",
             "Kein YAML-/Theme-Prompt-Fallback.",
         ],
     }
@@ -192,15 +253,16 @@ def apply_prompt_overrides(
     run_dir: Path,
     overrides: dict[str, str],
 ) -> dict[str, str]:
-    """Update individual prompt files from UI edits; refresh prompts.json lightly."""
+    """Update prompt files from UI edits; hard rules always re-enforced."""
     meta = Path(run_dir) / "meta"
     meta.mkdir(parents=True, exist_ok=True)
     current = read_prompt_files(run_dir)
     for key in PROMPT_FILES:
         if key in overrides and overrides[key] is not None:
-            current[key] = str(overrides[key]).strip()
+            current[key] = enforce_hard_rules(str(overrides[key]).strip())
     for key, filename in PROMPT_FILES.items():
         if key in current:
+            current[key] = enforce_hard_rules(current[key])
             (meta / filename).write_text(current[key] + "\n", encoding="utf-8")
     sidecar_path = meta / "prompts.json"
     sidecar: dict[str, Any] = {}
@@ -210,6 +272,8 @@ def apply_prompt_overrides(
         except json.JSONDecodeError:
             sidecar = {}
     sidecar["prompts_edited"] = True
+    sidecar["hard_rules_enforced"] = True
+    sidecar["creator_system_rules"] = CREATOR_SYSTEM_RULES.strip()
     sidecar["files"] = {k: f"meta/{PROMPT_FILES[k]}" for k in current}
     sidecar_path.write_text(
         json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -257,14 +321,16 @@ def prompts_for_generation(run_dir: Path, theme: Theme) -> dict[str, str]:
             "thumbnail": prompts["thumbnail"],
         }
     return {
-        "scene": scene,
-        "seedance": seedance,
-        "thumbnail": thumbnail
-        or fill_template(
-            THUMBNAIL_TEMPLATE,
-            {
-                "thema": theme.title_de or theme.title,
-                "motiv": theme.title_de or theme.title,
-            },
+        "scene": enforce_hard_rules(scene),
+        "seedance": enforce_hard_rules(seedance),
+        "thumbnail": enforce_hard_rules(
+            thumbnail
+            or fill_template(
+                THUMBNAIL_TEMPLATE,
+                {
+                    "thema": theme.title_de or theme.title,
+                    "motiv": theme.title_de or theme.title,
+                },
+            )
         ),
     }
