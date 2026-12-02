@@ -300,11 +300,23 @@ def examples() -> dict[str, Any]:
 def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any]:
     """Generate fresh topic/look examples via OpenRouter only."""
     body = body or ExamplesGenerateBody()
-    result = generate_look_examples(
-        topic_hint=body.topic,
-        model=body.model,
-        per_category=body.per_category,
-    )
+    try:
+        result = generate_look_examples(
+            topic_hint=body.topic,
+            model=body.model,
+            per_category=body.per_category,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "examples": [],
+            "source": "openrouter",
+            "model": resolve_model(body.model),
+            "ok": False,
+            "error": f"Beispiele fehlgeschlagen: {exc}",
+            "note": "Parse-/API-Fehler — keine Beispiele",
+            "openrouter_configured": bool(openrouter_api_key()),
+            "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
+        }
     return {
         "examples": result.get("examples") or [],
         "source": result.get("source") or "openrouter",

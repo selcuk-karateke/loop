@@ -83,9 +83,11 @@ export default function App() {
         setExamples(res.examples ?? []);
         setExamplesSource(res.source ?? "openrouter");
         setExamplesModel(res.model ?? null);
-        if (res.error) setLocalError(res.error);
+        // Soft fail: examples are optional — don't block the wizard with a red banner
       })
-      .catch((e: Error) => setLocalError(e.message));
+      .catch(() => {
+        setExamples([]);
+      });
     api
       .preferredRun()
       .then((latest) => {

@@ -116,22 +116,51 @@ def _slug(value: str) -> str:
     return (slugify(value) or "beispiel")[:48]
 
 
-def _parse_examples_json(content: str) -> list[dict[str, str]]:
+def _sanitize_json_control_chars(text: str) -> str:
+    """
+    LLM JSON often contains raw newlines/tabs inside strings (illegal in JSON).
+    Flatten all control chars to spaces so json.loads can succeed.
+    """
+    return "".join(ch if ord(ch) >= 32 else " " for ch in text)
+
+
+def _loads_json_lenient(content: str, *, prefer: str = "auto") -> Any:
+    """
+    Parse LLM JSON without raising. Strips fences, extracts array/object,
+    sanitizes illegal control characters. Returns None on failure.
+    """
     text = (content or "").strip()
     if not text:
-        return []
+        return None
     fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
     if fence:
         text = fence.group(1).strip()
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        start = text.find("[")
-        end = text.rfind("]")
+
+    candidates: list[str] = [text]
+    if prefer in ("auto", "array"):
+        start, end = text.find("["), text.rfind("]")
         if start >= 0 and end > start:
-            data = json.loads(text[start : end + 1])
-        else:
-            return []
+            candidates.append(text[start : end + 1])
+    if prefer in ("auto", "object"):
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            candidates.append(text[start : end + 1])
+
+    seen: set[str] = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        for attempt in (cand, _sanitize_json_control_chars(cand)):
+            try:
+                return json.loads(attempt)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def _parse_examples_json(content: str) -> list[dict[str, str]]:
+    data = _loads_json_lenient(content, prefer="array")
     if isinstance(data, dict) and "examples" in data:
         data = data["examples"]
     if not isinstance(data, list):
@@ -145,6 +174,9 @@ def _parse_examples_json(content: str) -> list[dict[str, str]]:
         look = str(row.get("look") or "").strip()
         if not topic or not look:
             continue
+        # Collapse accidental newlines from sanitized LLM output
+        topic = re.sub(r"\s+", " ", topic).strip()
+        look = re.sub(r"\s+", " ", look).strip()
         out.append(
             {
                 "id": str(row.get("id") or f"{_slug(category)}-{_slug(topic)}-{i+1}"),
@@ -293,19 +325,13 @@ def generate_look_variants_for_topic(
 
     looks: list[str] = []
     content = result.get("content") or ""
-    try:
-        start = content.find("[")
-        end = content.rfind("]")
-        if start >= 0 and end > start:
-            data = json.loads(content[start : end + 1])
-            if isinstance(data, list):
-                for item in data:
-                    if isinstance(item, str) and item.strip():
-                        looks.append(item.strip())
-                    elif isinstance(item, dict) and item.get("look"):
-                        looks.append(str(item["look"]).strip())
-    except json.JSONDecodeError:
-        looks = []
+    data = _loads_json_lenient(content, prefer="array")
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, str) and item.strip():
+                looks.append(re.sub(r"\s+", " ", item).strip())
+            elif isinstance(item, dict) and item.get("look"):
+                looks.append(re.sub(r"\s+", " ", str(item["look"])).strip())
 
     if len(looks) < 2:
         return {
@@ -383,11 +409,8 @@ def generate_prompt_slots(
         }
 
     content = result.get("content") or ""
-    try:
-        start = content.find("{")
-        end = content.rfind("}")
-        data = json.loads(content[start : end + 1]) if start >= 0 and end > start else {}
-    except json.JSONDecodeError:
+    data = _loads_json_lenient(content, prefer="object")
+    if data is None:
         return {
             "ok": False,
             "source": "openrouter",
