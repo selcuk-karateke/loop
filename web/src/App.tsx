@@ -546,9 +546,10 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
             <p className="text-ash">
-              Prompts prüfen und bei Bedarf anpassen, bevor Higgsfield läuft. Danach
-              Bildoptionen wählen. Start-/Endbild, Dauer und Ton stecken in den
-              Generierungsparametern — nicht im Prompt-Text.
+              Prompts prüfen und bei Bedarf anpassen, bevor Higgsfield läuft. Die
+              Creator-Regeln (16:9, Fensterregel warm/kalt, Ankerobjekt, keine Personen,
+              Start=Ende, Draft 480p, Seedance-Ton + Musik separat, Thumbnail ohne Text)
+              stehen fest in den drei Texten — editierbar.
             </p>
             <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
               <p className="text-xs uppercase tracking-[0.18em] text-ash">
