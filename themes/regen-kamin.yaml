@@ -23,7 +23,8 @@ video_prompt: >
   motion for sleep video, photorealistic cinematic, no cuts, no people, no text
 thumbnail_prompt: >
   YouTube thumbnail still of cozy cabin rainy night fireplace interior,
-  warm inviting glow, large readable mood, photorealistic, 16:9, no text overlay
+  warm inviting glow, large readable mood, photorealistic, 16:9,
+  short bold text overlay with 2-4 words e.g. "Regen & Kamin"
 image_model: soul_cinematic
 # HTTP mapping (Open Higgsfield): bytedance/seedance-2.5/image-to-video
 video_model: seedance_2_5
@@ -54,8 +55,8 @@ mix:
   true_peak_db: -1.5
   # Creator guide: music ≈ half the atmosphere mix weight
   music_vs_ambience_ratio: 0.5
-# Thumbnail: bewusst ohne Text (Creator oft 2–4 Wörter) — Loop-Entscheidung
-thumbnail_no_text: true
+# Creator-Video: kurzer Text (2–4 Wörter) im Thumbnail
+thumbnail_no_text: false
 preview:
   loops: 3
   show_transitions: 2

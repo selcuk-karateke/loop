@@ -24,7 +24,7 @@ Feste Creator-Regeln (verbindlich, nicht abschwächen):
 5) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
 6) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
 7) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-8) Thumbnail ohne Text (kein Overlay, keine Wörter im Bild).
+8) Thumbnail: kurzer Text (2–4 Wörter) im Bild, wie im Creator-Video.
 """
 
 SCENE_TEMPLATE = (
@@ -35,7 +35,7 @@ SCENE_TEMPLATE = (
     "Tageszeit und Licht: {licht}. "
     "Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
     "Die Kamera zeigt {perspektive}. "
-    "Keine Personen. Kein Text im Bild."
+    "Keine Personen. Kein Text im Standbild (Text nur im Thumbnail)."
 )
 
 SEEDANCE_TEMPLATE = (
@@ -56,8 +56,9 @@ THUMBNAIL_TEMPLATE = (
     "Hebe das Ankerobjekt ({motiv}) mit Licht und Kontrast hervor, "
     "damit es auch klein erkennbar ist. "
     "Ausgabe in 16:9. "
-    "Thumbnail ohne Text: kein Text-Overlay, keine Wörter, keine Logos, "
-    "keine zusätzlichen Objekte."
+    "Kurzer Thumbnail-Text (2–4 Wörter) gut lesbar im Bild, "
+    "passend zum Thema „{thema}“ — wie im Creator-Schlafvideo-Workflow. "
+    "Keine langen Sätze, keine Logos außer dem kurzen Titeltext."
 )
 
 PROMPT_FILES = {
@@ -313,7 +314,8 @@ def build_prompts(
         "notes": [
             "Creator-Regeln sind feste Textbestandteile der drei Vorlagen "
             "(16:9, Fensterregel warm innen/kalt außen, Ankerobjekt, keine Personen, "
-            "Start=Ende, Draft 480p, Seedance-Ton + Musik separat, Thumbnail ohne Text).",
+            "Start=Ende, Draft 480p, Seedance-Ton + Musik separat, "
+            "Thumbnail mit kurzem Text 2–4 Wörter).",
             "Slot-Werte stammen aus Heuristik"
             + (" + LLM-Verfeinerung." if llm_meta.get("llm_slots") else "."),
         ],
@@ -349,8 +351,8 @@ def _ensure_creator_rules(text: str, *, kind: str) -> str:
     elif kind == "thumbnail":
         if "16:9" not in text:
             extras.append("Ausgabe 16:9.")
-        if "ohne text" not in lower and "no text" not in lower:
-            extras.append("Thumbnail ohne Text: kein Overlay, keine Wörter.")
+        if "2–4" not in text and "2-4" not in text and "kurzer" not in lower:
+            extras.append("Kurzer Thumbnail-Text (2–4 Wörter) im Bild.")
     if not extras:
         return text
     return text.rstrip() + " " + " ".join(extras)

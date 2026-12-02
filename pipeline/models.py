@@ -117,11 +117,11 @@ class RunManifest(BaseModel):
     # Own product decisions (not inferred from Creator guide)
     decisions: dict[str, Any] = Field(
         default_factory=lambda: {
-            "thumbnail_no_text": True,
+            "thumbnail_no_text": False,
             "target_lufs": -16,
             "true_peak_db": -1.5,
             "notes": {
-                "thumbnail_no_text": "Loop-Entscheidung — Creator oft 2–4 Wörter im Bild",
+                "thumbnail_no_text": "Creator: kurzer Text (2–4 Wörter) im Thumbnail",
                 "target_lufs": "Loop-Wahl für Sleep-Mix",
                 "true_peak_db": "Loop-Wahl True-Peak-Grenzwert",
             },

@@ -24,22 +24,20 @@ def slugify(text: str) -> str:
     return s.strip("-") or "run"
 
 
-def load_theme(theme_id: str | None = None, topic: str | None = None) -> Theme:
-    if theme_id:
-        path = THEMES_DIR / f"{theme_id}.yaml"
-        if not path.exists():
-            raise FileNotFoundError(f"Theme not found: {path}")
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        return Theme.model_validate(data)
+def _theme_from_yaml(theme_id: str) -> Theme | None:
+    path = THEMES_DIR / f"{theme_id}.yaml"
+    if not path.exists():
+        return None
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return Theme.model_validate(data)
 
-    # Match by topic keywords, else default regen-kamin
-    topic_l = (topic or "").lower()
-    if any(k in topic_l for k in ("regen", "kamin", "rain", "fire", "fireplace")) or not topic:
-        return load_theme("regen-kamin")
 
-    # Dynamic theme from topic text
-    base = load_theme("regen-kamin")
-    base.id = slugify(topic or "custom")
+def _dynamic_theme(topic: str, *, theme_id: str | None = None) -> Theme:
+    """Build a Theme for free-form topics when no YAML exists (never raise)."""
+    base = _theme_from_yaml("regen-kamin")
+    if base is None:
+        raise FileNotFoundError("Default theme regen-kamin.yaml fehlt")
+    base.id = theme_id or slugify(topic or "custom")
     base.title = topic or base.title
     base.title_de = topic or base.title_de
     base.description_de = (
@@ -48,17 +46,44 @@ def load_theme(theme_id: str | None = None, topic: str | None = None) -> Theme:
     )
     base.scene_prompt = (
         f"Cinematic cozy sleep ambience scene about {topic}, photorealistic, "
-        "16:9, warm soft lighting, no text, no people, calm atmosphere"
+        "16:9, warm soft lighting, no people, calm atmosphere"
     )
     base.video_prompt = (
         f"Seamless looping sleep ambience video about {topic}, slow gentle motion, "
-        "photorealistic cinematic, no cuts, no people, no text"
+        "photorealistic cinematic, no cuts, no people"
     )
+    # Creator guide: short text on thumbnail (2–4 words)
+    short = (topic or "Sleep").strip()
+    words = short.split()
+    overlay = " ".join(words[:4]) if words else "Sleep"
     base.thumbnail_prompt = (
         f"YouTube thumbnail still for sleep video about {topic}, "
-        "warm inviting mood, photorealistic, 16:9, no text overlay"
+        f"warm inviting mood, photorealistic, 16:9, "
+        f"short bold title text overlay reading exactly: {overlay!r}"
     )
     return base
+
+
+def load_theme(theme_id: str | None = None, topic: str | None = None) -> Theme:
+    """
+    Load a theme YAML, or synthesize from topic.
+    Never raise FileNotFoundError for dynamic theme_ids stored on free-topic runs.
+    """
+    if theme_id:
+        found = _theme_from_yaml(theme_id)
+        if found is not None:
+            return found
+        # Manifest stores slugified free topics (no YAML) — rebuild dynamically
+        return _dynamic_theme(topic or theme_id.replace("-", " "), theme_id=theme_id)
+
+    topic_l = (topic or "").lower()
+    if any(k in topic_l for k in ("regen", "kamin", "rain", "fire", "fireplace")) or not topic:
+        found = _theme_from_yaml("regen-kamin")
+        if found is None:
+            raise FileNotFoundError("Default theme regen-kamin.yaml fehlt")
+        return found
+
+    return _dynamic_theme(topic)
 
 
 def new_run_dir(topic: str) -> Path:

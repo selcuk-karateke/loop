@@ -46,6 +46,7 @@ export default function App() {
   const [access, setAccess] = useState<AccessStatus | null>(null);
   const [examplesSource, setExamplesSource] = useState<string>("fallback");
   const [examplesModel, setExamplesModel] = useState<string | null>(null);
+  const [testMode, setTestMode] = useState(false);
 
   useEffect(() => {
     api
@@ -197,10 +198,11 @@ export default function App() {
         topic,
         look,
         minutes,
-        skip_research: false,
+        // Thema ist schon gewählt — keine Auto-Recherche beim Start
+        skip_research: true,
       });
       setRun(created);
-      setStep(2);
+      setStep(3);
     });
 
   const doResearch = () =>
@@ -213,7 +215,10 @@ export default function App() {
   const genScenes = () =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.generateScenes(run.run_id);
+      const updated = await api.generateScenes(run.run_id, {
+        test_mode: testMode,
+        force: true,
+      });
       setRun(updated);
     });
 
@@ -479,11 +484,13 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
             <p className="text-ash">
-              Optional. Quelle:{" "}
+              Optional — wer das Thema schon kennt, kann diesen Schritt überspringen.
+              Im Creator-Workflow kommt die Recherche vor der Nischenwahl; hier nachholen
+              oder später ausbauen. Quelle:{" "}
               <span className="text-mist">
                 {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
               </span>
-              . Produktion läuft auch ohne Recherche weiter.
+              .
             </p>
             {run.research.error_message ? (
               <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
@@ -546,11 +553,18 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
             <p className="text-ash">
-              Prompts prüfen und bei Bedarf anpassen, bevor Higgsfield läuft. Die
-              Creator-Regeln (16:9, Fensterregel warm/kalt, Ankerobjekt, keine Personen,
-              Start=Ende, Draft 480p, Seedance-Ton + Musik separat, Thumbnail ohne Text)
-              stehen fest in den drei Texten — editierbar.
+              Prompts prüfen, dann „Optionen generieren“ — ruft Higgsfield Open API
+              (soul) auf. Creator-Regeln stehen in den Texten; Thumbnail mit kurzem Text
+              (2–4 Wörter). Ohne Guthaben bleibt der Schritt offen.
             </p>
+            <label className="flex items-center gap-2 text-sm text-ash">
+              <input
+                type="checkbox"
+                checked={testMode}
+                onChange={(e) => setTestMode(e.target.checked)}
+              />
+              Testmodus: drei Sample-Kopien (kein Higgsfield)
+            </label>
             <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
               <p className="text-xs uppercase tracking-[0.18em] text-ash">
                 Prompts für diesen Run
@@ -613,7 +627,13 @@ export default function App() {
               onClick={genScenes}
               className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
             >
-              Optionen generieren
+              {busy
+                ? testMode
+                  ? "Sample…"
+                  : "Higgsfield…"
+                : testMode
+                  ? "Test-Optionen (Sample)"
+                  : "Optionen generieren"}
             </button>
             <div className="grid gap-4 sm:grid-cols-3">
               {sceneOptions.map((opt) => {
@@ -929,8 +949,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">7 · Ausgabeordner</h1>
             <p className="text-ash">
-              Thumbnail aus dem Szenenbild (drei Varianten, eine wählen). Titel und
-              Beschreibung entstehen aus dem gewählten Thema. Kein Publish.
+              Thumbnail-Varianten wählen (kurzer Text 2–4 Wörter laut Creator). Titel
+              und Beschreibung aus dem Thema. Kein Publish.
             </p>
             {thumbOptions.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-3">

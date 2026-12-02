@@ -63,9 +63,15 @@ def register_mcp_executor(
     _MCP_EXECUTOR = fn
 
 
-def transport_order() -> list[str]:
-    """Default: prefer MCP (Ultra plan credits), then Open HTTP API."""
+def transport_order(*, prefer_http: bool = False) -> list[str]:
+    """
+    Transport preference.
+    App/standalone runs should pass prefer_http=True (Open API wallet).
+    Env HIGGSFIELD_TRANSPORT_ORDER overrides when prefer_http is False.
+    """
     load_project_env()
+    if prefer_http:
+        return ["http", "mcp"]
     raw = (os.environ.get("HIGGSFIELD_TRANSPORT_ORDER") or "mcp,http").strip()
     order = [p.strip().lower() for p in raw.split(",") if p.strip()]
     return order or ["mcp", "http"]
@@ -90,10 +96,11 @@ def _with_transport_fallback(
     kind: str,
     mcp_fn: Callable[[], Path],
     http_fn: Callable[[], Path],
+    prefer_http: bool = False,
 ) -> Path:
     """Try transports in order; MCP failures fall through to HTTP."""
     errors: list[str] = []
-    for transport in transport_order():
+    for transport in transport_order(prefer_http=prefer_http):
         try:
             if transport == "mcp":
                 path = mcp_fn()
@@ -381,6 +388,7 @@ def generate_scene_still(
     theme: Theme,
     *,
     force: bool = False,
+    prefer_http: bool = False,
 ) -> Path:
     """Generate or reuse raw/scene_still.png — MCP first, then HTTP."""
     run_dir = Path(manifest.run_dir)
@@ -475,7 +483,9 @@ def generate_scene_still(
         write_provenance_sidecar(manifest)
         return out
 
-    return _with_transport_fallback(kind="scene", mcp_fn=via_mcp, http_fn=via_http)
+    return _with_transport_fallback(
+        kind="scene", mcp_fn=via_mcp, http_fn=via_http, prefer_http=prefer_http
+    )
 
 
 def generate_seedance_draft(
@@ -484,6 +494,7 @@ def generate_seedance_draft(
     *,
     scene_path: Path | None = None,
     force: bool = False,
+    prefer_http: bool = False,
 ) -> Path:
     """Generate Seedance draft — MCP first, then HTTP (draft:true → 480p)."""
     run_dir = Path(manifest.run_dir)
@@ -588,7 +599,9 @@ def generate_seedance_draft(
         write_provenance_sidecar(manifest)
         return out
 
-    return _with_transport_fallback(kind="loop", mcp_fn=via_mcp, http_fn=via_http)
+    return _with_transport_fallback(
+        kind="loop", mcp_fn=via_mcp, http_fn=via_http, prefer_http=prefer_http
+    )
 
 
 def finalize_seedance_draft(
@@ -660,24 +673,35 @@ def generate_assets(
     force_scene: bool = False,
     force_loop: bool = False,
     finalize: bool = False,
+    prefer_http: bool = True,
 ) -> dict[str, Any]:
     """
     Scene → Seedance draft → optional finalize.
-    Transport order: MCP (Ultra credits) then Open HTTP API.
+    App/standalone default: Open HTTP API first (prefer_http=True).
     Reuses existing raw files unless force_* is set.
     """
     if not configured():
         raise HiggsfieldError(
             "Weder MCP-Executor noch HIGGSFIELD_API_KEY / HF_KEY verfügbar"
         )
+    if prefer_http and not api_key():
+        raise HiggsfieldError(
+            "Open API Key fehlt (HIGGSFIELD_API_KEY). "
+            "App-Lauf braucht das Open-API-Wallet — Schritt bleibt offen."
+        )
 
-    scene = generate_scene_still(manifest, theme, force=force_scene)
+    scene = generate_scene_still(
+        manifest, theme, force=force_scene, prefer_http=prefer_http
+    )
     loop = generate_seedance_draft(
-        manifest, theme, scene_path=scene, force=force_loop
+        manifest,
+        theme,
+        scene_path=scene,
+        force=force_loop,
+        prefer_http=prefer_http,
     )
     finalized = None
     if finalize:
-        # Finalize is Open-API-native; MCP finalize uses same draft_job flow when wired
         finalized = finalize_seedance_draft(manifest)
 
     return {
@@ -685,6 +709,6 @@ def generate_assets(
         "loop": str(loop),
         "finalized": str(finalized) if finalized else None,
         "transports": last_transport(),
-        "transport_order": transport_order(),
+        "transport_order": transport_order(prefer_http=prefer_http),
         "jobs": [j.model_dump() for j in manifest.jobs[-3:]],
     }

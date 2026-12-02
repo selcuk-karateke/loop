@@ -226,8 +226,11 @@ export const api = {
   getRun: (runId: string) => request<RunPayload>(`/api/runs/${runId}`),
   research: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}/research`, { method: "POST" }),
-  generateScenes: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/scenes/generate`, { method: "POST" }),
+  generateScenes: (runId: string, body?: { test_mode?: boolean; force?: boolean }) =>
+    request<RunPayload>(`/api/runs/${runId}/scenes/generate`, {
+      method: "POST",
+      body: JSON.stringify(body ?? { test_mode: false, force: true }),
+    }),
   selectScene: (runId: string, option_id: string) =>
     request<RunPayload>(`/api/runs/${runId}/scenes/select`, {
       method: "POST",
