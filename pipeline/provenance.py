@@ -133,11 +133,36 @@ def clear_bindings_from(manifest: RunManifest, stages: list[str]) -> None:
     manifest.approvals = [b for b in manifest.approvals if b.stage not in drop]
 
 
+def draft_binding_paths(run_dir: Path) -> dict[str, Path | None]:
+    """Same keys as bind_approval(stage='draft') — must match for validation."""
+    return {
+        "draft": run_dir / "preview" / "draft_30s.mp4",
+        "seam": run_dir / "preview" / "draft_seam_check.mp4",
+        "bed": run_dir / "preview" / "draft_bed.wav",
+        "loop": run_dir / "raw" / "loop.mp4",
+        "music": run_dir / "raw" / "music_bed.wav",
+        "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
+    }
+
+
+def final_loop_binding_paths(run_dir: Path) -> dict[str, Path | None]:
+    """Same keys as bind_approval(stage='final_loop') — must match for validation."""
+    return {
+        "final_loop": run_dir / "preview" / "final_loop_1080p.mp4",
+        "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
+        "unit": run_dir / "preview" / "final_unit_1080p.mp4",
+        "unit_video": run_dir / "preview" / "final_unit_1080p_video.mp4",
+        "loop": run_dir / "raw" / "loop.mp4",
+        "music": run_dir / "raw" / "music_bed.wav",
+        "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
+    }
+
+
 def binding_still_valid(
     manifest: RunManifest,
     stage: str,
     *,
-    paths: dict[str, Path | None],
+    paths: dict[str, Path | None] | None = None,
     music_gain_db: float | None = None,
     clip_gain_db: float | None = None,
 ) -> tuple[bool, list[str]]:
@@ -145,12 +170,28 @@ def binding_still_valid(
     binding = get_binding(manifest, stage)
     if not binding:
         return False, [f"Keine Freigabe für Stufe '{stage}'"]
+    run_dir = Path(manifest.run_dir)
+    if paths is None:
+        if stage == "draft":
+            paths = draft_binding_paths(run_dir)
+        elif stage == "final_loop":
+            paths = final_loop_binding_paths(run_dir)
+        else:
+            paths = {}
     reasons: list[str] = []
-    current = snapshot_paths(Path(manifest.run_dir), paths)
+    current = snapshot_paths(run_dir, paths)
     for name, expected in binding.file_hashes.items():
         got = current.get(name)
         if got is None:
-            reasons.append(f"Datei fehlt: {name}")
+            # Path not passed or file gone from disk
+            path = paths.get(name) if paths else None
+            if path is None:
+                reasons.append(
+                    f"Datei fehlt: {name} (Prüfpfad nicht übergeben — "
+                    "Freigabe und Validation müssen dieselben Keys nutzen)"
+                )
+            else:
+                reasons.append(f"Datei fehlt: {name}")
         elif got != expected:
             reasons.append(f"Datei geändert seit Freigabe: {name}")
     for name in current:

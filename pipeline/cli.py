@@ -34,7 +34,12 @@ from .manifest import (
     save_manifest,
 )
 from .models import JobRecord, RunManifest, Stage
-from .provenance import binding_still_valid, write_provenance_sidecar
+from .provenance import (
+    binding_still_valid,
+    draft_binding_paths,
+    final_loop_binding_paths,
+    write_provenance_sidecar,
+)
 from .research import research_topic
 
 app = typer.Typer(
@@ -291,25 +296,17 @@ def continue_cmd(
         )
         raise typer.Exit(2)
 
-    draft_paths = {
-        "draft": run_dir / "preview" / "draft_30s.mp4",
-        "seam": run_dir / "preview" / "draft_seam_check.mp4",
-    }
     ok_draft, reasons_draft = binding_still_valid(
         manifest,
         "draft",
-        paths=draft_paths,
+        paths=draft_binding_paths(run_dir),
         music_gain_db=wizard.get("music_gain_db"),
         clip_gain_db=wizard.get("clip_gain_db"),
     )
-    final_paths = {
-        "final_loop": run_dir / "preview" / "final_loop_1080p.mp4",
-        "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
-    }
     ok_final, reasons_final = binding_still_valid(
         manifest,
         "final_loop",
-        paths=final_paths,
+        paths=final_loop_binding_paths(run_dir),
         music_gain_db=wizard.get("music_gain_db"),
         clip_gain_db=wizard.get("clip_gain_db"),
     )

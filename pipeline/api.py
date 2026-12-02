@@ -61,7 +61,10 @@ from .prompt_builder import (
 )
 from .provenance import (
     bind_approval,
+    binding_still_valid,
     clear_bindings_from,
+    draft_binding_paths,
+    final_loop_binding_paths,
     write_provenance_sidecar,
 )
 from .research import research_topic
@@ -1363,14 +1366,7 @@ def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
     bind_approval(
         manifest,
         stage="draft",
-        paths={
-            "draft": draft,
-            "seam": run_dir / "preview" / "draft_seam_check.mp4",
-            "bed": run_dir / "preview" / "draft_bed.wav",
-            "loop": run_dir / "raw" / "loop.mp4",
-            "music": run_dir / "raw" / "music_bed.wav",
-            "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
-        },
+        paths=draft_binding_paths(run_dir),
         extra={"kind": "preview_approve"},
     )
     clear_bindings_from(manifest, ["final_loop"])
@@ -1443,15 +1439,7 @@ def approve_final_loop(run_id: str, body: ApproveBody) -> dict[str, Any]:
     bind_approval(
         manifest,
         stage="final_loop",
-        paths={
-            "final_loop": final,
-            "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
-            "unit": run_dir / "preview" / "final_unit_1080p.mp4",
-            "unit_video": run_dir / "preview" / "final_unit_1080p_video.mp4",
-            "loop": run_dir / "raw" / "loop.mp4",
-            "music": run_dir / "raw" / "music_bed.wav",
-            "sfx_clip": run_dir / "raw" / "sfx_clip.wav",
-        },
+        paths=final_loop_binding_paths(run_dir),
         extra={"kind": "final_loop_approve", "requires_recheck_after_1080p": True},
     )
     _set_wizard(manifest, loop_final_approved=True, step=6)
@@ -1559,8 +1547,6 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
 
 @app.post("/api/runs/{run_id}/full")
 def make_full(run_id: str) -> dict[str, Any]:
-    from .provenance import binding_still_valid
-
     manifest = _load(run_id)
     wizard = _wizard(manifest)
     if wizard.get("preview_approved") is not True:
@@ -1571,23 +1557,18 @@ def make_full(run_id: str) -> dict[str, Any]:
             "Final-Loop (1080p) zuerst prüfen und freigeben — erst dann Langvideo",
         )
     run_dir = Path(manifest.run_dir)
+    # Must use the same path keys as bind_approval (draft / final_loop)
     ok_d, reasons_d = binding_still_valid(
         manifest,
         "draft",
-        paths={
-            "draft": run_dir / "preview" / "draft_30s.mp4",
-            "seam": run_dir / "preview" / "draft_seam_check.mp4",
-        },
+        paths=draft_binding_paths(run_dir),
         music_gain_db=wizard.get("music_gain_db"),
         clip_gain_db=wizard.get("clip_gain_db"),
     )
     ok_f, reasons_f = binding_still_valid(
         manifest,
         "final_loop",
-        paths={
-            "final_loop": run_dir / "preview" / "final_loop_1080p.mp4",
-            "seam": run_dir / "preview" / "final_loop_seam_check.mp4",
-        },
+        paths=final_loop_binding_paths(run_dir),
         music_gain_db=wizard.get("music_gain_db"),
         clip_gain_db=wizard.get("clip_gain_db"),
     )
