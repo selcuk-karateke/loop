@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import {
   api,
   clearActivityError,
@@ -39,13 +40,15 @@ export default function App() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<string | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
+  /** Immediate UI label — set with flushSync on click, before any await. */
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
 
-  const busy = activity.busy || jobBusy;
+  const busy = Boolean(pendingAction) || activity.busy || jobBusy;
   const error = localError || activity.lastError;
   const statusLabel =
-    jobBusy && jobStatus
-      ? `Langvideo… (${jobStatus})`
-      : activity.label;
+    pendingAction ||
+    (jobBusy && jobStatus ? `Langvideo… (${jobStatus})` : null) ||
+    activity.label;
   const [output, setOutput] = useState<{
     title: string;
     description: string;
@@ -202,13 +205,19 @@ export default function App() {
     return true;
   }, [run, step]);
 
-  async function wrap(fn: () => Promise<void>) {
-    clearActivityError();
-    setLocalError(null);
+  async function wrap(fn: () => Promise<void>, label: string) {
+    // Paint spinner/label BEFORE the long API call (HF can take minutes)
+    flushSync(() => {
+      setPendingAction(label);
+      setLocalError(null);
+      clearActivityError();
+    });
     try {
       await fn();
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPendingAction(null);
     }
   }
 
@@ -223,19 +232,18 @@ export default function App() {
         topic,
         look,
         minutes,
-        // Thema ist schon gewählt — keine Auto-Recherche beim Start
         skip_research: true,
       });
       setRun(created);
       setStep(3);
-    });
+    }, "Run starten…");
 
   const doResearch = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.research(run.run_id);
       setRun(updated);
-    });
+    }, "YouTube-Recherche…");
 
   const genScenes = () =>
     wrap(async () => {
@@ -245,21 +253,21 @@ export default function App() {
         force: true,
       });
       setRun(updated);
-    });
+    }, testMode ? "Test-Optionen (Sample)…" : "Generiere Optionen…");
 
   const pickScene = (id: string) =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.selectScene(run.run_id, id);
       setRun(updated);
-    });
+    }, "Szene speichern…");
 
   const genAudio = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.generateAudio(run.run_id);
       setRun(updated);
-    });
+    }, "Warte auf Seedance / Audio laden…");
 
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
@@ -271,14 +279,14 @@ export default function App() {
         return;
       }
       if (updated.urls.draft || updated.urls.preview) setStep(5);
-    });
+    }, approved ? "Audio freigeben & Draft bauen…" : "Audio ablehnen…");
 
   const makePreview = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.draft(run.run_id);
       setRun(updated);
-    });
+    }, "30s-Draft rendern…");
 
   const decidePreview = (approved: boolean) =>
     wrap(async () => {
@@ -290,14 +298,14 @@ export default function App() {
         return;
       }
       setStep(6);
-    });
+    }, approved ? "Draft freigeben…" : "Draft ablehnen…");
 
   const makeFinalLoop = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.finalLoop(run.run_id);
       setRun(updated);
-    });
+    }, "Final-Loop 1080p rendern…");
 
   const decideFinalLoop = (approved: boolean) =>
     wrap(async () => {
@@ -306,7 +314,7 @@ export default function App() {
       setRun(updated);
       if (!approved)
         setLocalError("Final-Loop abgelehnt — Schritt bleibt offen.");
-    });
+    }, approved ? "Final-Loop freigeben…" : "Final-Loop ablehnen…");
 
   const startFull = () =>
     wrap(async () => {
@@ -316,14 +324,14 @@ export default function App() {
       setJobId(res.job.id);
       setJobStatus(res.job.status);
       setJobBusy(true);
-    });
+    }, "Langvideo starten…");
 
   const pickThumb = (id: string) =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.selectThumbnail(run.run_id, id);
       setRun(updated);
-    });
+    }, "Thumbnail wählen…");
 
   return (
     <div className="min-h-screen bg-ink text-mist">
@@ -449,17 +457,20 @@ export default function App() {
                     setExamplesSource(res.source ?? "fallback");
                     setExamplesModel(res.model ?? null);
                     if (res.error) setLocalError(res.error);
-                  })
+                  }, "Beispiele per KI generieren…")
                 }
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                className="inline-flex items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                Beispiele per KI neu
+                {busy && statusLabel?.includes("Beispiele") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    {statusLabel}
+                  </>
+                ) : (
+                  "Beispiele per KI neu"
+                )}
               </button>
-              <StatusHint
-                busy={busy}
-                match="Beispiele"
-                label={statusLabel}
-              />
+              <StatusHint busy={busy} label={statusLabel} />
               <p className="text-xs text-ash">
                 Quelle:{" "}
                 <span className="text-mist">
@@ -481,7 +492,7 @@ export default function App() {
                       setTopic(ex.topic);
                       setLook(ex.look);
                       await loadLooksForTopic(ex.topic, ex.look);
-                    })
+                    }, "Look-Varianten laden…")
                   }
                 >
                   <span className="text-ash">{ex.category ?? "Beispiel"} · </span>
@@ -553,11 +564,19 @@ export default function App() {
                 type="button"
                 disabled={busy || !topic.trim()}
                 onClick={startRun}
-                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+                aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                Run starten
+                {busy && statusLabel?.includes("Run starten") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel}</span>
+                  </>
+                ) : (
+                  "Run starten"
+                )}
               </button>
-              <StatusHint busy={busy} match="Run starten" label={statusLabel} />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
           </section>
         )}
@@ -593,15 +612,19 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={doResearch}
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                aria-busy={busy && Boolean(statusLabel?.includes("Recherche"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                Recherche aktualisieren
+                {busy && statusLabel?.includes("Recherche") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel}</span>
+                  </>
+                ) : (
+                  "Recherche aktualisieren"
+                )}
               </button>
-              <StatusHint
-                busy={busy}
-                match="Recherche"
-                label={statusLabel}
-              />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             <ul className="space-y-3">
               {(run.research.items ?? []).length === 0 ? (
@@ -724,15 +747,24 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={genScenes}
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                aria-busy={busy && Boolean(statusLabel?.includes("Optionen"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                {testMode ? "Test-Optionen (Sample)" : "Optionen generieren"}
+                {busy &&
+                (statusLabel?.includes("Optionen") ||
+                  statusLabel?.includes("Bild") ||
+                  statusLabel?.includes("Sample")) ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel ?? "Generiere Optionen…"}</span>
+                  </>
+                ) : testMode ? (
+                  "Test-Optionen (Sample)"
+                ) : (
+                  "Optionen generieren"
+                )}
               </button>
-              <StatusHint
-                busy={busy}
-                match={testMode ? "Test-Optionen" : "Bild"}
-                label={statusLabel}
-              />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               {sceneOptions.map((opt) => {
@@ -796,15 +828,19 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={genAudio}
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                aria-busy={busy && Boolean(statusLabel?.includes("Seedance"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                Audio laden
+                {busy && statusLabel?.includes("Seedance") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel}</span>
+                  </>
+                ) : (
+                  "Audio laden"
+                )}
               </button>
-              <StatusHint
-                busy={busy}
-                match="Seedance"
-                label={statusLabel}
-              />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             <ul className="space-y-5">
               {audioOptions.map((opt) => (
@@ -933,11 +969,19 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={makePreview}
-                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+                aria-busy={busy && Boolean(statusLabel?.includes("Draft"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                30s-Draft erneut rendern
+                {busy && statusLabel?.includes("Draft") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel}</span>
+                  </>
+                ) : (
+                  "30s-Draft erneut rendern"
+                )}
               </button>
-              <StatusHint busy={busy} match="Draft" label={statusLabel} />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <div className="space-y-2">
@@ -1016,11 +1060,19 @@ export default function App() {
                 type="button"
                 disabled={busy || run.wizard.preview_approved !== true}
                 onClick={makeFinalLoop}
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
+                aria-busy={busy && Boolean(statusLabel?.includes("Final-Loop"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
               >
-                Final-Loop 1080p rendern
+                {busy && statusLabel?.includes("Final-Loop") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel}</span>
+                  </>
+                ) : (
+                  "Final-Loop 1080p rendern"
+                )}
               </button>
-              <StatusHint busy={busy} match="Final-Loop" label={statusLabel} />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {(run.urls.final_loop_seam || run.urls.final_loop) ? (
               <div className="space-y-2">
@@ -1057,15 +1109,20 @@ export default function App() {
                 type="button"
                 disabled={busy || run.wizard.loop_final_approved !== true}
                 onClick={startFull}
-                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+                aria-busy={busy && Boolean(statusLabel?.includes("Langvideo"))}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                Langvideo starten
+                {busy &&
+                (statusLabel?.includes("Langvideo") || jobBusy) ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    <span>{statusLabel ?? `Langvideo… (${jobStatus})`}</span>
+                  </>
+                ) : (
+                  "Langvideo starten"
+                )}
               </button>
-              <StatusHint
-                busy={busy}
-                match="Langvideo"
-                label={statusLabel}
-              />
+              <StatusHint busy={busy} label={statusLabel} />
             </div>
             {jobStatus ? (
               <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
@@ -1127,7 +1184,7 @@ export default function App() {
                       setRun(updated);
                       const out = await api.output(run.run_id, true);
                       setOutput(out);
-                    })
+                    }, "Testlauf-Export freigeben…")
                   }
                 >
                   Testlauf-Export freigeben
@@ -1144,11 +1201,18 @@ export default function App() {
                       Boolean(run.wizard.allow_sample_export),
                     );
                     setOutput(out);
-                  })
+                  }, "Ausgabe laden…")
                 }
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm"
+                className="inline-flex items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm disabled:opacity-40"
               >
-                Ausgabe aktualisieren
+                {busy && statusLabel?.includes("Ausgabe") ? (
+                  <>
+                    <span className="spinner" aria-hidden />
+                    {statusLabel}
+                  </>
+                ) : (
+                  "Ausgabe aktualisieren"
+                )}
               </button>
             )}
             {output ? (

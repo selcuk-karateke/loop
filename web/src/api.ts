@@ -363,7 +363,7 @@ export const api = {
       },
       body?.test_mode
         ? "Test-Optionen (Sample)…"
-        : "Generiere Bild (Higgsfield soul)…",
+        : "Generiere Optionen…",
     ),
   selectScene: (runId: string, option_id: string) =>
     request<RunPayload>(
