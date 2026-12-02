@@ -1,0 +1,33 @@
+---
+description: Plan — Loop/Zero als Module in DachPRO/manager; Content-Integration
+alwaysApply: true
+---
+
+# Shop-Manager Content-Integration — Plan (verbindlich)
+
+Vollständige Notiz: `docs/shop-manager-content-integration-plan.md`.
+
+## Vision
+
+Loop und Projekt Zero langfristig **nicht** als eigene Repos weiterführen. Beide werden **Module in `DachPRO/manager`**, analog Tracker/Voice-Agent um Manager.
+
+## Warum
+
+Manager ist Multi-Tenant (Benutzer, Shops, Teams, Einladungen). Module erben Mandantenlogik, Auth, Deploy, Debug.
+
+## Bausteine (Richtung)
+
+- `CanonicalMediaAsset` / `CanonicalPublishPackage`
+- `publish(package)` — YouTube/Instagram/Spotify/Shopify-Media, **getrennt** von Commerce
+- Zentraler Job-Runner (Status/Debug) **vor**/über bestehenden Cron-Jobs, kein paralleler Cron
+- Anbindung: `lib/integration-types.ts`, `integration-mappers.ts`, `channels/providers.ts`, Product-Funnel als Asset-Quelle
+
+## Prozessfluss
+
+Neuer Schritt in Shop-Überwachung → Prozessfluss: nach Produktauswahl, vor Freigabe (generieren → prüfen → veröffentlichen). Sync vs. Hintergrundjob noch offen.
+
+## Pflicht-Vorgehen
+
+**Nicht blind zusammenflicken.** Zuerst gegenprüfen: Ware, Einkauf, Katalog, Verkauf, Einstellungen, Produktpflege, Funnels, Integrationen, Channels. **Zero nicht 1:1 übernehmen.**
+
+Kurzfristig Loop lauffähig halten; Migration nur spezifiziert und inkrementell.

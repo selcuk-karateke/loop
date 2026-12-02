@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Shared Content Core (Architektur-Regel)
 
-Langfristige Vision für Content-Pipelines in diesem Workspace (Loop und verwandte Pipelines):
+Technische Pfeiler für Content-Pipelines (Host langfristig: `DachPRO/manager`):
 
 1. **Gemeinsames Datenmodell** für Assets und Metadaten — eine Quelle speist Instagram-Posts und YouTube-Videos (sowie Spotify wo relevant).
 2. **Upload-Abstraktion** — Interface pro Plattform; der Kern ruft keine Plattform-APIs direkt auf, nur Adapter.
@@ -13,10 +13,14 @@ Langfristige Vision für Content-Pipelines in diesem Workspace (Loop und verwand
 
 Zielbild: Content einmal anlegen, gezielt auf YouTube, Instagram und Spotify verteilen; plattformspezifische Anpassungen nur in den Adaptern.
 
+## Produkt-Host (Plan)
+
+Loop und Projekt Zero werden **nicht** dauerhaft als Parallel-Repos geführt, sondern als **Manager-Module** aufgenommen. Details und Pflicht-Vorgehen: `.cursor/rules/shop-manager-content-integration.mdc`, `docs/shop-manager-content-integration-plan.md`.
+
 ## Verbindliche Abgrenzung
 
-- **Projekt Zero nicht in Loop hineinzwingen.** Anderes Produkt (Social-Cards vs. Sleep-Loops). Nur Ideen klauen (Packaging, Credential-Trennung, wiederholbare Stages).
-- Konvergenz heißt: geteilter Kern + Adapter — nicht Zero-Code nach Loop kopieren oder Loop auf Zero umbauen.
-- Kurzfristig Loop eigenständig und lauffähig halten; Architektur-Schritte nur bewusst und inkrementell.
+- **Zero nicht 1:1** in Loop oder Manager kopieren — nur Ideen (Packaging, Credential-Trennung, Stages).
+- **Nicht blind zusammenflicken** — bestehende Manager-Bereiche (Katalog, Verkauf, Channels, …) zuerst gegenprüfen.
+- Kurzfristig Loop eigenständig und lauffähig halten; Architektur-Schritte bewusst und inkrementell.
 
 Bei neuen Upload-/Publish-/Job-Features: Adapter-Grenze und gemeinsames Asset/Metadaten-Modell bevorzugen statt neuer Direkt-Integrationen im Kern.
