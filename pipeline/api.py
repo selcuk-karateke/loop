@@ -862,6 +862,14 @@ def _seed_options(
     music_path = raw / "music_bed.wav"
     music_preview = raw / "music_preview.mp3"
     music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    from .music_gen import read_music_profile
+
+    music_prof = read_music_profile(Path(manifest.run_dir))
+    music_label = (
+        str(music_prof.get("ui_label"))
+        if music_prof and music_prof.get("ui_label")
+        else "Piano-Layer (unter Ambient)"
+    )
     if music_path.exists():
         # Prefer compact MP3 for the browser player (full WAV is ~35 MB)
         play_rel = (
@@ -869,11 +877,17 @@ def _seed_options(
             if music_preview.exists()
             else "raw/music_bed.wav"
         )
+        note = "Zweite Ebene unter Ambient — Kurzvorschau; volle WAV im Draft."
+        if music_prof:
+            note = (
+                f"Profil {music_prof.get('label')} · "
+                "pro Thema/Run anders — Kurzvorschau; volle WAV im Draft."
+            )
         audio.append(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": "Piano-/Music-Layer (unter Ambient)",
+                "label": music_label,
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": "raw/music_bed.wav",
@@ -882,7 +896,8 @@ def _seed_options(
                 "full_url": _media_url(manifest.run_id, "raw/music_bed.wav"),
                 "sample": False,
                 "enabled_default": True,
-                "note": "Zweite Ebene unter Ambient — Kurzvorschau; volle WAV im Draft.",
+                "note": note,
+                "profile": music_prof,
                 "duration_seconds": 180,
             }
         )
@@ -891,14 +906,14 @@ def _seed_options(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": "Piano-/Music-Layer (unter Ambient)",
+                "label": "Piano-Layer (unter Ambient)",
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": None,
                 "url": None,
                 "sample": True,
                 "enabled_default": True,
-                "note": "Noch nicht erzeugt — „Audio laden“ legt die zweite Ebene an.",
+                "note": "Noch nicht erzeugt — „Audio laden“ legt eine thema-eigene Ebene an.",
             }
         )
 
@@ -1433,7 +1448,9 @@ def _generate_audio_sync(run_id: str) -> dict[str, Any]:
 
     if bool((theme.music or {}).get("enabled", True)):
         # Rebuild when generator version changed; always ensure MP3 preview exists
-        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        ensure_music_bed(
+            run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+        )
 
     # Refresh audio option list without wiping real scene options
     _seed_options(manifest, theme, audio_only=True)

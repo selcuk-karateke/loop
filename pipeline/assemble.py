@@ -10,9 +10,9 @@ from . import ffmpeg_ops
 from .manifest import save_manifest, write_package_copy
 from .models import RunManifest, Stage, Theme
 from .music_gen import (
-    MUSIC_BED_VERSION,
     generate_loopable_music_wav,
     generate_music_preview_mp3,
+    music_fingerprint,
 )
 
 
@@ -188,24 +188,39 @@ def ensure_music_bed(
     theme: Theme,
     *,
     topic: str,
+    seed: str | None = None,
     force: bool = False,
 ) -> Path:
-    """Create raw/music_bed.wav (3 min, loopable) + compact MP3 preview for the UI."""
+    """Create raw/music_bed.wav (3 min, loopable) + compact MP3 preview for the UI.
+
+    Beds are unique per topic+seed (usually run_id). Version/fingerprint mismatch
+    forces rebuild so old v4 “always the same” pads get replaced.
+    """
     out = run_dir / "raw" / "music_bed.wav"
     preview = run_dir / "raw" / "music_preview.mp3"
     version_path = _music_version_path(run_dir)
+    topic_s = topic or theme.title or ""
+    seed_s = (seed or "").strip() or Path(run_dir).name
+    wanted = music_fingerprint(topic_s, seed=seed_s)
     current = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else ""
-    stale = current != MUSIC_BED_VERSION
+    stale = current != wanted
     if force or stale or not out.exists():
-        generate_loopable_music_wav(
+        _, profile = generate_loopable_music_wav(
             out,
             seconds=MUSIC_SECONDS,
-            topic=topic or theme.title,
+            topic=topic_s,
+            seed=seed_s,
         )
-        version_path.write_text(MUSIC_BED_VERSION + "\n", encoding="utf-8")
+        version_path.write_text(str(profile["fingerprint"]) + "\n", encoding="utf-8")
         # Preview must match the new bed
         if preview.exists():
             preview.unlink()
+        meta = Path(run_dir) / "meta"
+        meta.mkdir(parents=True, exist_ok=True)
+        (meta / "music_profile.json").write_text(
+            json.dumps(profile, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
     if not preview.exists() and out.exists():
         generate_music_preview_mp3(out, preview)
     return out
@@ -336,7 +351,9 @@ def build_draft_30s(
 
     # Ensure music bed exists when theme enables it
     if bool((theme.music or {}).get("enabled", True)):
-        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        ensure_music_bed(
+            run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+        )
         assets = discover_assets(run_dir)
 
     mix_cfg = theme.mix or {}
@@ -523,7 +540,9 @@ def build_final_loop(
         raise FileNotFoundError("Missing raw assets for final loop:\n- " + "\n- ".join(gaps))
 
     if bool((theme.music or {}).get("enabled", True)):
-        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        ensure_music_bed(
+            run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+        )
         assets = discover_assets(run_dir)
 
     wizard = (manifest.research or {}).get("wizard") or {}
@@ -640,7 +659,9 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
         raise FileNotFoundError("Missing raw assets for full render:\n- " + "\n- ".join(gaps))
 
     if bool((theme.music or {}).get("enabled", True)):
-        ensure_music_bed(run_dir, theme, topic=manifest.topic)
+        ensure_music_bed(
+            run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+        )
         assets = discover_assets(run_dir)
 
     minutes = minutes or manifest.duration_minutes or int(theme.full.get("default_minutes", 60))
