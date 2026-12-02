@@ -133,6 +133,7 @@ export default function App() {
   const [ytDescription, setYtDescription] = useState("");
   const [ytTags, setYtTags] = useState("");
   const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
+  const [ytPublishApproved, setYtPublishApproved] = useState(false);
 
   useEffect(() => {
     api
@@ -348,6 +349,10 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    setYtPublishApproved(Boolean(run?.wizard?.youtube_publish_approved));
+  }, [run?.run_id, run?.wizard?.youtube_publish_approved]);
+
+  useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
       if (ev.data?.type === "loop-youtube-oauth" && ev.data?.ok) {
         void api
@@ -406,6 +411,12 @@ export default function App() {
   const publishToYouTube = () =>
     wrap(async () => {
       if (!run) return;
+      if (!ytPublishApproved) {
+        setLocalError(
+          "Zuerst Upload freigeben (Ja) — ohne Freigabe kein YouTube-Upload.",
+        );
+        return;
+      }
       const status = await api.youtubeOAuthStatus();
       setYtOAuth(status);
       if (!status.configured) {
@@ -432,6 +443,7 @@ export default function App() {
           ytDescription.trim() || output?.description?.trim() || undefined,
         tags,
         allow_low_quality: ytAllowLowQuality,
+        confirmed: true,
       });
       if (res.run) setRun(res.run);
       if (res.youtube) {
@@ -2122,11 +2134,68 @@ export default function App() {
                   />
                   Draft/Preview erlauben (niedrige Qualität)
                 </label>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-mist">
+                  <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Upload freigeben
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="youtube-approve-yes"
+                    disabled={busy}
+                    onClick={() =>
+                      wrap(async () => {
+                        if (!run) return;
+                        const updated = await api.youtubeApprovePublish(
+                          run.run_id,
+                          true,
+                        );
+                        setRun(updated);
+                        setYtPublishApproved(true);
+                      }, "Upload-Freigabe…")
+                    }
+                    className={`rounded-md border px-3 py-1.5 text-sm ${
+                      ytPublishApproved
+                        ? "border-ember/60 bg-ember/20 text-ember"
+                        : "border-mist/25 text-mist hover:border-ember/40"
+                    }`}
+                  >
+                    Ja
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="youtube-approve-no"
+                    disabled={busy}
+                    onClick={() =>
+                      wrap(async () => {
+                        if (!run) return;
+                        const updated = await api.youtubeApprovePublish(
+                          run.run_id,
+                          false,
+                        );
+                        setRun(updated);
+                        setYtPublishApproved(false);
+                      }, "Freigabe zurücknehmen…")
+                    }
+                    className={`rounded-md border px-3 py-1.5 text-sm ${
+                      !ytPublishApproved
+                        ? "border-mist/40 text-mist"
+                        : "border-mist/25 text-ash hover:border-mist/40"
+                    }`}
+                  >
+                    Nein
+                  </button>
+                  <span className="text-xs text-ash">
+                    {ytPublishApproved
+                      ? "Freigegeben — Upload erlaubt"
+                      : "Ohne Ja kein Upload"}
+                  </span>
+                </div>
                 <button
                   type="button"
                   data-testid="youtube-publish-btn"
                   disabled={
                     busy ||
+                    !ytPublishApproved ||
                     !ytOAuth?.authorized ||
                     (!ytPrepare?.video?.acceptable && !ytAllowLowQuality)
                   }

@@ -328,13 +328,15 @@ class LookVariantsBody(BaseModel):
 
 
 class YouTubePublishBody(BaseModel):
-    """Upload run video via OAuth videos.insert."""
+    """Upload run video via OAuth videos.insert — requires explicit UI Freigabe."""
     privacy_status: str = Field(default="private")
     title: str | None = None
     description: str | None = None
     tags: list[str] | None = None
     category_id: str = "10"
     allow_low_quality: bool = False
+    # Ja-Nein Freigabe from step 7 — without this, PublishPort refuses upload
+    confirmed: bool = False
 
 
 def _now() -> str:
@@ -2197,10 +2199,11 @@ def youtube_publish(
     run_id: str, body: YouTubePublishBody | None = None
 ) -> dict[str, Any]:
     """
-    Upload the run's video to YouTube (async job).
-    Requires OAuth client + prior consent. Never silently skips.
-    Default: only 1080p full/final-loop (set allow_low_quality for draft).
+    Upload via PublishPort → YouTube adapter (resumable videos.insert).
+    Requires OAuth + explicit UI Freigabe (confirmed=true). Never auto-publishes.
+    Default privacy: private. Draft only with allow_low_quality.
     """
+    from .publish import CanonicalPublishPackage, get_publish_port
     from .youtube_upload import (
         SETUP_HELP,
         clean_youtube_description,
@@ -2208,10 +2211,14 @@ def youtube_publish(
         oauth_configured,
         resolve_publish_video,
         resolve_thumbnail,
-        upload_video_file,
     )
 
     body = body or YouTubePublishBody()
+    if not body.confirmed:
+        raise HTTPException(
+            400,
+            "Explizite Freigabe fehlt — in der UI zuerst „Ja“ zum Upload bestätigen.",
+        )
     if not oauth_configured():
         raise HTTPException(
             503,
@@ -2226,6 +2233,13 @@ def youtube_publish(
 
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
+    wizard = _wizard(manifest)
+    if not wizard.get("youtube_publish_approved"):
+        raise HTTPException(
+            400,
+            "Upload-Freigabe nicht gesetzt — Ja/Nein in Schritt 7 bestätigen.",
+        )
+
     try:
         video_path, video_meta = resolve_publish_video(
             run_dir, allow_low_quality=bool(body.allow_low_quality)
@@ -2261,54 +2275,149 @@ def youtube_publish(
 
     thumb = resolve_thumbnail(run_dir)
     privacy = body.privacy_status or "private"
+    if privacy not in ("private", "unlisted", "public"):
+        privacy = "private"
     category_id = body.category_id or "10"
+    package_id = f"pkg_yt_{run_id}"
+    idempotency_key = f"youtube:{run_id}:{video_meta.get('rel') or video_path.name}"
+
+    pkg = CanonicalPublishPackage(
+        id=package_id,
+        target="youtube",
+        title=title,
+        description=description,
+        tags=tags,
+        video_path=str(video_path),
+        thumbnail_path=str(thumb) if thumb else None,
+        privacy_status=privacy,
+        category_id=category_id,
+        allow_low_quality=bool(body.allow_low_quality),
+        idempotency_key=idempotency_key,
+        run_id=run_id,
+        status="queued",
+        confirmed=True,
+        existing_video_id=wizard.get("youtube_video_id"),
+        existing_url=wizard.get("youtube_url"),
+        meta={
+            "run_dir": str(run_dir),
+            "quality": video_meta.get("quality"),
+            "video_rel": video_meta.get("rel"),
+        },
+    )
+
+    loop_db.upsert_upload_package(
+        run_id,
+        title=title,
+        description=description,
+        tags=tags,
+        midroll_seconds=0,
+        privacy_status=privacy,
+        video_rel=video_meta.get("rel"),
+        thumbnail_rel=(
+            str(thumb.resolve().relative_to(run_dir.resolve())) if thumb else None
+        ),
+        publish_status="queued",
+        publish_target="youtube",
+        publish_package_id=package_id,
+        idempotency_key=idempotency_key,
+    )
 
     def work() -> dict[str, Any]:
-        result = upload_video_file(
-            video_path,
-            title=title,
-            description=description,
-            privacy_status=privacy,
-            tags=tags,
-            category_id=category_id,
-            thumbnail_path=thumb,
-            run_dir=run_dir,
-        )
-        result["source_quality"] = video_meta.get("quality")
-        m = _load(run_id)
-        _set_wizard(
-            m,
-            youtube_publish=result,
-            youtube_video_id=result.get("video_id"),
-            youtube_url=result.get("url"),
-        )
-        note = (
-            f"YouTube upload: {result.get('url')} "
-            f"({result.get('privacy_status')}, {result.get('quality')})"
-        )
-        if result.get("thumbnail_set") is False:
-            note += f" · Thumbnail fehlgeschlagen: {result.get('thumbnail_error')}"
-        m.notes.append(note)
-        save_manifest(m)
+        port = get_publish_port()
         loop_db.upsert_upload_package(
             run_id,
             title=title,
             description=description,
             tags=tags,
-            midroll_seconds=0,
             privacy_status=privacy,
-            video_rel=video_meta.get("rel"),
-            thumbnail_rel=(
-                str(thumb.resolve().relative_to(run_dir.resolve()))
-                if thumb
-                else None
-            ),
-            youtube_video_id=result.get("video_id"),
-            youtube_url=result.get("url"),
-            privacy_applied=result.get("privacy_status") or privacy,
-            uploaded_at=_now(),
+            publish_status="publishing",
+            publish_target="youtube",
+            publish_package_id=package_id,
+            idempotency_key=idempotency_key,
         )
-        return {"run": _run_payload(m), "youtube": result}
+        pub = port.publish(pkg)
+        raw = (pub.platform_refs.raw if pub.platform_refs else None) or {}
+        result: dict[str, Any] = {
+            "ok": pub.ok,
+            "video_id": pub.platform_refs.external_id if pub.platform_refs else None,
+            "url": pub.platform_refs.url if pub.platform_refs else None,
+            "studio_url": (
+                pub.platform_refs.studio_url if pub.platform_refs else None
+            ),
+            "privacy_status": raw.get("privacy_status") or privacy,
+            "title": raw.get("title") or title,
+            "description": raw.get("description") or description,
+            "tags": raw.get("tags") or tags,
+            "thumbnail_set": (
+                pub.platform_refs.thumbnail_set if pub.platform_refs else None
+            ),
+            "thumbnail_error": raw.get("thumbnail_error"),
+            "quality": raw.get("quality") or video_meta.get("quality"),
+            "file_name": raw.get("file_name"),
+            "source_quality": video_meta.get("quality"),
+            "publish": pub.to_dict(),
+            "warnings": list(pub.warnings),
+        }
+        m = _load(run_id)
+        if pub.ok:
+            _set_wizard(
+                m,
+                youtube_publish=result,
+                youtube_video_id=result.get("video_id"),
+                youtube_url=result.get("url"),
+            )
+            note = (
+                f"YouTube upload: {result.get('url')} "
+                f"({result.get('privacy_status')}, {result.get('quality')})"
+            )
+            if result.get("thumbnail_set") is False:
+                note += (
+                    f" · Thumbnail fehlgeschlagen: {result.get('thumbnail_error')}"
+                )
+            m.notes.append(note)
+            save_manifest(m)
+            loop_db.upsert_upload_package(
+                run_id,
+                title=title,
+                description=description,
+                tags=tags,
+                midroll_seconds=0,
+                privacy_status=privacy,
+                video_rel=video_meta.get("rel"),
+                thumbnail_rel=(
+                    str(thumb.resolve().relative_to(run_dir.resolve()))
+                    if thumb
+                    else None
+                ),
+                youtube_video_id=result.get("video_id"),
+                youtube_url=result.get("url"),
+                privacy_applied=result.get("privacy_status") or privacy,
+                uploaded_at=_now(),
+                publish_status="published",
+                publish_target="youtube",
+                publish_package_id=package_id,
+                publish_error=None,
+                idempotency_key=idempotency_key,
+            )
+            return {"run": _run_payload(m), "youtube": result}
+
+        err = pub.error.to_dict() if pub.error else {
+            "code": "INTERNAL",
+            "message": "Publish fehlgeschlagen",
+        }
+        loop_db.upsert_upload_package(
+            run_id,
+            title=title,
+            description=description,
+            tags=tags,
+            privacy_status=privacy,
+            publish_status="failed",
+            publish_target="youtube",
+            publish_package_id=package_id,
+            publish_error=err,
+            idempotency_key=idempotency_key,
+        )
+        raise RuntimeError(err.get("message") or "YouTube-Publish fehlgeschlagen")
 
     job_id = str(uuid.uuid4())
     with _JOBS_LOCK:
@@ -2353,6 +2462,28 @@ def youtube_publish(
             "quality": video_meta.get("quality"),
         },
     }
+
+
+@app.post("/api/runs/{run_id}/youtube/approve")
+def youtube_approve_publish(
+    run_id: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Ja/Nein Freigabe for YouTube upload (no network upload here)."""
+    body = body or {}
+    approved = bool(body.get("approved"))
+    manifest = _load(run_id)
+    _set_wizard(
+        manifest,
+        youtube_publish_approved=approved,
+        youtube_publish_approved_at=_now() if approved else None,
+    )
+    save_manifest(manifest)
+    loop_db.upsert_upload_package(
+        run_id,
+        publish_status="validated" if approved else "draft",
+        publish_target="youtube",
+    )
+    return _run_payload(manifest)
 
 def _media_type_for(path: Path) -> str | None:
     ext = path.suffix.lower()

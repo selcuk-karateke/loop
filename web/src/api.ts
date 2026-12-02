@@ -359,6 +359,9 @@ export type RunPayload = {
     finalize_mode?: string | null;
     is_sample_run?: boolean;
     allow_sample_export?: boolean;
+    youtube_publish_approved?: boolean | null;
+    youtube_video_id?: string | null;
+    youtube_url?: string | null;
     music_gain_db?: number;
     clip_gain_db?: number;
     full_job_id?: string | null;
@@ -789,6 +792,12 @@ export const api = {
       undefined,
       "YouTube-Vorschau laden…",
     ),
+  youtubeApprovePublish: (runId: string, approved: boolean) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/youtube/approve`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+      approved ? "Upload freigeben…" : "Freigabe zurücknehmen…",
+    ),
   youtubePublish: async (
     runId: string,
     body?: {
@@ -798,6 +807,7 @@ export const api = {
       tags?: string[];
       category_id?: string;
       allow_low_quality?: boolean;
+      confirmed?: boolean;
     },
   ) => {
     beginActivity("Auf YouTube hochladen…");
@@ -808,7 +818,11 @@ export const api = {
         preview?: { title?: string; file?: string; quality?: string };
       }>(`/api/runs/${runId}/youtube/publish`, {
         method: "POST",
-        body: JSON.stringify(body ?? { privacy_status: "private" }),
+        body: JSON.stringify({
+          privacy_status: "private",
+          confirmed: true,
+          ...body,
+        }),
       });
       const jobId = started.job.id;
       let transientFails = 0;

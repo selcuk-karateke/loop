@@ -891,6 +891,11 @@ def upsert_upload_package(
     youtube_url: str | None = None,
     privacy_applied: str | None = None,
     uploaded_at: str | None = None,
+    publish_status: str | None = None,
+    publish_target: str | None = None,
+    publish_package_id: str | None = None,
+    publish_error: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
 ) -> bool:
     def _do() -> bool:
         with connect() as conn:
@@ -908,13 +913,18 @@ def upsert_upload_package(
                       run_id, title, description, tags_json, midroll_seconds,
                       privacy_status, video_rel, thumbnail_rel, warnings_json,
                       youtube_video_id, youtube_url, privacy_applied,
-                      uploaded_at, updated_at
+                      uploaded_at, updated_at,
+                      publish_status, publish_target, publish_package_id,
+                      publish_error_json, idempotency_key
                     ) VALUES (
                       %(run_id)s, %(title)s, %(description)s, %(tags_json)s::jsonb,
                       %(midroll_seconds)s, %(privacy_status)s, %(video_rel)s,
                       %(thumbnail_rel)s, %(warnings_json)s::jsonb,
                       %(youtube_video_id)s, %(youtube_url)s, %(privacy_applied)s,
-                      %(uploaded_at)s::timestamptz, NOW()
+                      %(uploaded_at)s::timestamptz, NOW(),
+                      COALESCE(%(publish_status)s, 'draft'), %(publish_target)s,
+                      %(publish_package_id)s, %(publish_error_json)s::jsonb,
+                      %(idempotency_key)s
                     )
                     ON CONFLICT (run_id) DO UPDATE SET
                       title = EXCLUDED.title,
@@ -941,6 +951,23 @@ def upsert_upload_package(
                       uploaded_at = COALESCE(
                         EXCLUDED.uploaded_at, upload_packages.uploaded_at
                       ),
+                      publish_status = COALESCE(
+                        EXCLUDED.publish_status, upload_packages.publish_status
+                      ),
+                      publish_target = COALESCE(
+                        EXCLUDED.publish_target, upload_packages.publish_target
+                      ),
+                      publish_package_id = COALESCE(
+                        EXCLUDED.publish_package_id,
+                        upload_packages.publish_package_id
+                      ),
+                      publish_error_json = COALESCE(
+                        EXCLUDED.publish_error_json,
+                        upload_packages.publish_error_json
+                      ),
+                      idempotency_key = COALESCE(
+                        EXCLUDED.idempotency_key, upload_packages.idempotency_key
+                      ),
                       updated_at = NOW()
                     """,
                     {
@@ -957,6 +984,13 @@ def upsert_upload_package(
                         "youtube_url": youtube_url,
                         "privacy_applied": privacy_applied,
                         "uploaded_at": uploaded_at,
+                        "publish_status": publish_status,
+                        "publish_target": publish_target,
+                        "publish_package_id": publish_package_id,
+                        "publish_error_json": _json(publish_error)
+                        if publish_error is not None
+                        else None,
+                        "idempotency_key": idempotency_key,
                     },
                 )
         return True
