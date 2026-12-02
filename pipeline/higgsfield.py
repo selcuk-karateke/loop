@@ -1,10 +1,11 @@
-"""Higgsfield generation with MCP-first fallback to Open HTTP API.
+"""Higgsfield generation — MCP by default (Plan credits), HTTP only if opted in.
 
-Transports (default order: mcp → http):
-  - mcp: Ultra/plan credits via Cursor MCP executor or inbox bridge
-  - http: Open API Key wallet (HIGGSFIELD_API_KEY / HF_KEY = KEY_ID:KEY_SECRET)
+Transports:
+  - mcp (default): Cursor MCP / inbox bridge → Plan-Credits (not Open API USD)
+  - http (opt-in): Open API Key wallet — only with HIGGSFIELD_ALLOW_HTTP=1
 
 See docs/cost-mcp-vs-api.md — MCP and HTTP are separate wallets.
+App must NOT burn the Open API key unless the user explicitly allows it.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from .provenance import record_asset, write_provenance_sidecar
 
 BASE_URL = "https://api.higgsfield.ai"
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
+# How long to wait for an agent to drop meta/mcp_inbox/<kind>.result.json
+_DEFAULT_MCP_WAIT = {"scene": 300.0, "loop": 900.0, "thumbnail": 300.0}
 
 IMAGE_MODEL_ALIASES = {
     "soul_cinematic": "higgsfield-ai/soul/standard",
@@ -63,32 +66,55 @@ def register_mcp_executor(
     _MCP_EXECUTOR = fn
 
 
+def http_allowed() -> bool:
+    """Open API Key wallet is opt-in — default off so Plan/MCP credits are used."""
+    load_project_env()
+    flag = (os.environ.get("HIGGSFIELD_ALLOW_HTTP") or "").strip().lower()
+    return flag in {"1", "true", "yes", "on"}
+
+
 def transport_order(*, prefer_http: bool = False) -> list[str]:
     """
-    Transport preference.
-    App/standalone runs should pass prefer_http=True (Open API wallet).
-    Env HIGGSFIELD_TRANSPORT_ORDER overrides when prefer_http is False.
+    Default: MCP only (Plan credits via Cursor/inbox).
+    HTTP only when HIGGSFIELD_ALLOW_HTTP=1 (and optionally prefer_http).
+    HIGGSFIELD_TRANSPORT_ORDER can override, but http is stripped unless allowed.
     """
     load_project_env()
-    if prefer_http:
-        return ["http", "mcp"]
-    raw = (os.environ.get("HIGGSFIELD_TRANSPORT_ORDER") or "mcp,http").strip()
-    order = [p.strip().lower() for p in raw.split(",") if p.strip()]
-    return order or ["mcp", "http"]
+    raw = (os.environ.get("HIGGSFIELD_TRANSPORT_ORDER") or "").strip()
+    if raw:
+        order = [p.strip().lower() for p in raw.split(",") if p.strip()]
+    elif prefer_http and http_allowed():
+        order = ["http", "mcp"]
+    elif http_allowed():
+        order = ["mcp", "http"]
+    else:
+        order = ["mcp"]
+    if not http_allowed():
+        order = [t for t in order if t != "http"]
+    return order or ["mcp"]
 
 
 def mcp_available() -> bool:
-    """True if an MCP executor is registered or an inbox result can be claimed."""
-    if _MCP_EXECUTOR is not None:
-        return True
-    # Bearer alone is not enough to speak MCP tool protocol from Python;
-    # still signal "configured for agent bridge".
-    return bool((os.environ.get("HIGGSFIELD_MCP_BEARER") or "").strip())
+    """MCP path is always usable via inbox bridge (agent drops results)."""
+    return True
+
+
+def mcp_wait_seconds(kind: str) -> float:
+    load_project_env()
+    env = (os.environ.get("HIGGSFIELD_MCP_WAIT_SECONDS") or "").strip()
+    if env:
+        try:
+            return max(0.0, float(env))
+        except ValueError:
+            pass
+    return float(_DEFAULT_MCP_WAIT.get(kind, 300.0))
 
 
 def configured() -> bool:
-    """True if at least one transport can attempt generation."""
-    return mcp_available() or bool(api_key())
+    """True if MCP inbox path is available, or HTTP is allowed and keyed."""
+    if mcp_available():
+        return True
+    return http_allowed() and bool(api_key())
 
 
 def _with_transport_fallback(
@@ -98,15 +124,19 @@ def _with_transport_fallback(
     http_fn: Callable[[], Path],
     prefer_http: bool = False,
 ) -> Path:
-    """Try transports in order; MCP failures fall through to HTTP."""
+    """Try transports in order. HTTP is skipped unless HIGGSFIELD_ALLOW_HTTP=1."""
     errors: list[str] = []
-    for transport in transport_order(prefer_http=prefer_http):
+    order = transport_order(prefer_http=prefer_http)
+    for transport in order:
         try:
             if transport == "mcp":
                 path = mcp_fn()
                 _note_transport(kind, "mcp")
                 return path
             if transport == "http":
+                if not http_allowed():
+                    errors.append("http: HIGGSFIELD_ALLOW_HTTP nicht gesetzt")
+                    continue
                 if not api_key():
                     raise HiggsfieldError("HTTP-Transport: kein API-Key")
                 path = http_fn()
@@ -115,9 +145,9 @@ def _with_transport_fallback(
             errors.append(f"Unbekannter Transport: {transport}")
         except McpUnavailable as exc:
             errors.append(f"mcp: {exc}")
+            # Do NOT fall through to HTTP unless explicitly allowed in order
             continue
         except HiggsfieldError as exc:
-            # Credits / auth on one wallet → try the other
             msg = str(exc)
             if transport == "mcp":
                 errors.append(f"mcp: {msg}")
@@ -131,8 +161,14 @@ def _with_transport_fallback(
                 errors.append(f"mcp: {type(exc).__name__}: {exc}")
                 continue
             raise
+    hint = (
+        " MCP-Inbox: meta/mcp_inbox/<kind>.request.json — Cursor-Agent mit Higgsfield-MCP "
+        "füllt *.result.json. Open-API nur mit HIGGSFIELD_ALLOW_HTTP=1."
+    )
     raise HiggsfieldError(
-        f"Kein Transport erfolgreich für {kind}. Versuche: " + " | ".join(errors)
+        f"Kein Transport erfolgreich für {kind}. Versuche: "
+        + " | ".join(errors)
+        + hint
     )
 
 
@@ -356,31 +392,45 @@ def _write_mcp_request(run_dir: Path, kind: str, payload: dict[str, Any]) -> Pat
 
 
 def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) -> dict[str, Any]:
-    """Run registered MCP executor or raise McpUnavailable for HTTP fallback."""
+    """
+    MCP path: claim inbox result, call registered executor, or write request and wait.
+    Never charges the Open API Key wallet.
+    """
     claimed = _claim_mcp_inbox(run_dir, kind, out)
     if claimed:
         return claimed
 
-    if _MCP_EXECUTOR is None:
-        _write_mcp_request(run_dir, kind, payload)
-        raise McpUnavailable(
-            f"Kein MCP-Executor registriert (Cursor CallDynamicTool). "
-            f"Request liegt unter meta/mcp_inbox/{kind}.request.json — "
-            f"HTTP-Fallback wird versucht. MCP_URL={MCP_URL}"
-        )
+    if _MCP_EXECUTOR is not None:
+        result = _MCP_EXECUTOR(kind, payload)
+        url = result.get("result_url")
+        local = result.get("local_path")
+        if local and Path(local).is_file():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if Path(local).resolve() != out.resolve():
+                out.write_bytes(Path(local).read_bytes())
+        elif url:
+            download_url(str(url), out)
+        else:
+            raise HiggsfieldError(
+                f"MCP-Executor lieferte keine Media für {kind}: {result}"
+            )
+        return result
 
-    result = _MCP_EXECUTOR(kind, payload)
-    url = result.get("result_url")
-    local = result.get("local_path")
-    if local and Path(local).is_file():
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if Path(local).resolve() != out.resolve():
-            out.write_bytes(Path(local).read_bytes())
-    elif url:
-        download_url(str(url), out)
-    else:
-        raise HiggsfieldError(f"MCP-Executor lieferte keine Media für {kind}: {result}")
-    return result
+    # No in-process executor: write request and poll inbox (agent fulfills via MCP tools)
+    req_path = _write_mcp_request(run_dir, kind, payload)
+    wait_s = mcp_wait_seconds(kind)
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        claimed = _claim_mcp_inbox(run_dir, kind, out)
+        if claimed:
+            return claimed
+        time.sleep(2.0)
+    raise McpUnavailable(
+        f"MCP-Auftrag wartet auf Cursor/Higgsfield-MCP "
+        f"({req_path.name}, {wait_s:.0f}s Timeout). "
+        f"Kein Open-API-Fallback — Plan-Credits statt API-USD. "
+        f"MCP_URL={MCP_URL}"
+    )
 
 
 def generate_scene_still(
@@ -673,21 +723,21 @@ def generate_assets(
     force_scene: bool = False,
     force_loop: bool = False,
     finalize: bool = False,
-    prefer_http: bool = True,
+    prefer_http: bool = False,
 ) -> dict[str, Any]:
     """
     Scene → Seedance draft → optional finalize.
-    App/standalone default: Open HTTP API first (prefer_http=True).
+    Default: MCP only (Plan credits). HTTP only with HIGGSFIELD_ALLOW_HTTP=1.
     Reuses existing raw files unless force_* is set.
     """
     if not configured():
         raise HiggsfieldError(
-            "Weder MCP-Executor noch HIGGSFIELD_API_KEY / HF_KEY verfügbar"
+            "Kein Higgsfield-Transport — MCP-Inbox oder "
+            "HIGGSFIELD_ALLOW_HTTP=1 + API-Key"
         )
-    if prefer_http and not api_key():
+    if prefer_http and http_allowed() and not api_key():
         raise HiggsfieldError(
-            "Open API Key fehlt (HIGGSFIELD_API_KEY). "
-            "App-Lauf braucht das Open-API-Wallet — Schritt bleibt offen."
+            "Open API Key fehlt (HIGGSFIELD_API_KEY), obwohl HTTP gewünscht."
         )
 
     scene = generate_scene_still(
@@ -702,6 +752,11 @@ def generate_assets(
     )
     finalized = None
     if finalize:
+        if not http_allowed():
+            raise HiggsfieldError(
+                "Finalize (1080p) braucht aktuell Open API — "
+                "setze HIGGSFIELD_ALLOW_HTTP=1 oder nutze local_ffmpeg_1080p."
+            )
         finalized = finalize_seedance_draft(manifest)
 
     return {
@@ -710,5 +765,6 @@ def generate_assets(
         "finalized": str(finalized) if finalized else None,
         "transports": last_transport(),
         "transport_order": transport_order(prefer_http=prefer_http),
+        "http_allowed": http_allowed(),
         "jobs": [j.model_dump() for j in manifest.jobs[-3:]],
     }

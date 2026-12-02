@@ -21,7 +21,7 @@
   - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
 - Schritt 7: Ausgabe — Thumbnail wählen; Titel/Beschreibung kopieren; Dateien **herunterladen**; optional **YouTube** (OAuth → Vorschau/Metadaten editieren → `videos.insert` + `thumbnails.set`). Standard nur 1080p Full/Final-Loop; Draft nur mit Opt-in. Ohne OAuth-Client: klarer Setup-Hinweis, kein stiller Ersatz
 - Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
-- Higgsfield HTTP-Worker (`pipeline/higgsfield.py`): `sleep-video generate` / `POST /api/runs/{id}/generate` — submit, poll, download, finalize; Rohdateien mit Provenance wiederverwenden
+- Higgsfield **MCP-first** (`pipeline/higgsfield.py`): Plan-Credits über Cursor/Inbox (`meta/mcp_inbox/`). Open-API-USD nur mit `HIGGSFIELD_ALLOW_HTTP=1`. Siehe `docs/cost-mcp-vs-api.md`
 - Seedance-Clip-Tonspur: eine Spur → nur `clip_gain_db` vs. Musik; getrennte Beds nur wenn `sfx_rain`/`sfx_fireplace` vorliegen
 - Freigaben an Datei-Hashes gebunden; `continue --yes` setzt keine Freigabe, prüft nur den Stand
 - Kurzer 1080p-Unit einmal encodieren, Langvideo per Stream-Copy; Musik-Bed separat

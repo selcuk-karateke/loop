@@ -47,6 +47,9 @@ from .higgsfield import configured as hf_configured
 from .higgsfield import generate_assets as hf_generate_assets
 from .higgsfield import generate_scene_still as hf_generate_scene
 from .higgsfield import generate_seedance_draft as hf_generate_loop
+from .higgsfield import http_allowed as hf_http_allowed
+from .higgsfield import last_transport as hf_last_transport
+from .higgsfield import transport_order as hf_transport_order
 from .manifest import (
     ROOT,
     load_manifest,
@@ -421,6 +424,13 @@ def health() -> dict[str, Any]:
         "openrouter_configured": bool(openrouter_api_key()),
         "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
         "postgres": loop_db.status(),
+        "higgsfield": {
+            "configured": hf_configured(),
+            "http_allowed": hf_http_allowed(),
+            "transport_order": hf_transport_order(),
+            "open_api_key_set": bool(hf_api_key()),
+            "last_transport": hf_last_transport(),
+        },
         "access": access,
     }
 
@@ -1188,7 +1198,7 @@ def generate_scenes(
 ) -> dict[str, Any]:
     """
     Prepare scene options (async job — poll GET /api/jobs/{id}).
-    Default: Open Higgsfield API (soul) — echte Bilder.
+    Default: Higgsfield MCP (Plan-Credits) — kein Open-API-USD.
     test_mode=True: drei gekennzeichnete Sample-Kopien (kein HF).
     """
     body = body or ScenesGenerateBody()
@@ -1241,24 +1251,25 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
         save_manifest(manifest)
         return _run_payload(manifest)
 
-    if not hf_api_key():
+    # MCP by default — Open API Key is NOT required (and not used unless ALLOW_HTTP)
+    if not hf_configured():
         raise HTTPException(
             503,
-            "Higgsfield Open API Key fehlt (HIGGSFIELD_API_KEY). "
-            "Ohne Key keine echten Szenen — Schritt bleibt offen. "
+            "Higgsfield nicht nutzbar. Default ist MCP (Plan-Credits). "
             "Optional: Testmodus für Sample-Kopien.",
         )
 
     try:
         scene_path = hf_generate_scene(
-            manifest, theme, force=body.force, prefer_http=True
+            manifest, theme, force=body.force, prefer_http=False
         )
     except HiggsfieldError as exc:
         msg = str(exc)
         code = 402 if "not_enough_credits" in msg.lower() or "credit" in msg.lower() else 503
         raise HTTPException(
             code,
-            f"Higgsfield-Generierung fehlgeschlagen: {msg}. Schritt bleibt offen.",
+            f"Higgsfield-MCP fehlgeschlagen: {msg}. "
+            "Kein Open-API-Fallback (setzt keine API-USD). Schritt bleibt offen.",
         ) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
@@ -1266,13 +1277,14 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
             f"Higgsfield-Generierung fehlgeschlagen: {exc}. Schritt bleibt offen.",
         ) from exc
 
+    transport = hf_last_transport("scene") or "mcp"
     # One real option (+ optional mild variants as same file until multi-gen)
     dest1 = run_dir / "raw" / "scene_option_1.png"
     shutil.copy2(scene_path, dest1)
     scenes = [
         {
             "id": "scene-1",
-            "label": "Higgsfield · soul",
+            "label": f"Higgsfield · soul ({transport})",
             "prompt": theme.scene_prompt.strip(),
             "file": "raw/scene_option_1.png",
             "url": _media_url(manifest.run_id, "raw/scene_option_1.png"),
@@ -1602,10 +1614,12 @@ def _ensure_loop(
         manifest is not None
         and theme is not None
         and scene.exists()
-        and hf_api_key()
+        and hf_configured()
         and not allow_sample
     ):
-        hf_generate_loop(manifest, theme, scene_path=scene, force=False, prefer_http=True)
+        hf_generate_loop(
+            manifest, theme, scene_path=scene, force=False, prefer_http=False
+        )
         if (run_dir / "raw" / "loop.mp4").exists():
             return
     if allow_sample:
@@ -1790,11 +1804,11 @@ def approve_final_loop(run_id: str, body: ApproveBody) -> dict[str, Any]:
 def _generate_higgsfield_sync(
     run_id: str, body: GenerateBody
 ) -> dict[str, Any]:
-    """Sync Higgsfield worker body — used inside background job."""
-    if not hf_api_key():
+    """Sync Higgsfield worker body — MCP by default (no Open API USD)."""
+    if not hf_configured():
         raise HTTPException(
             503,
-            "Higgsfield Open API Key fehlt (HIGGSFIELD_API_KEY). Schritt bleibt offen.",
+            "Higgsfield nicht nutzbar (MCP-Pfad). Schritt bleibt offen.",
         )
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
@@ -1805,12 +1819,15 @@ def _generate_higgsfield_sync(
             force_scene=body.force_scene,
             force_loop=body.force_loop,
             finalize=body.finalize,
-            prefer_http=True,
+            prefer_http=False,
         )
     except HiggsfieldError as exc:
         msg = str(exc)
         code = 402 if "credit" in msg.lower() else 503
-        raise HTTPException(code, f"{msg}. Schritt bleibt offen.") from exc
+        raise HTTPException(
+            code,
+            f"{msg}. Kein Open-API-Fallback. Schritt bleibt offen.",
+        ) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, str(exc)) from exc
     if body.force_scene or body.force_loop:
@@ -1820,6 +1837,7 @@ def _generate_higgsfield_sync(
         is_sample_run=False,
         test_mode=False,
         step=max(int(_wizard(manifest).get("step") or 3), 3),
+        higgsfield_transport=hf_last_transport(),
     )
     write_provenance_sidecar(manifest)
     save_manifest(manifest)
@@ -1828,13 +1846,12 @@ def _generate_higgsfield_sync(
 
 @app.post("/api/runs/{run_id}/generate")
 def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[str, Any]:
-    """Backend-Worker as async job — poll GET /api/jobs/{id} (avoids Failed to fetch)."""
+    """Backend-Worker as async job — MCP Plan-Credits, not Open API USD."""
     body = body or GenerateBody()
-    # Fail fast before spawning when key missing
-    if not hf_api_key():
+    if not hf_configured():
         raise HTTPException(
             503,
-            "Higgsfield Open API Key fehlt (HIGGSFIELD_API_KEY). Schritt bleibt offen.",
+            "Higgsfield nicht nutzbar (MCP-Pfad). Schritt bleibt offen.",
         )
     _load(run_id)  # 404 if unknown
     return _spawn_run_job(

@@ -380,9 +380,9 @@ def generate_cmd(
         help="Nach Draft-Review Seedance auf 1080p finalisieren (Credits).",
     ),
 ) -> None:
-    """Unbeaufsichtigt: Higgsfield HTTP — Szene + Seedance-Draft (reuse raw/ wenn vorhanden)."""
+    """Szene + Seedance-Draft — Default MCP (Plan-Credits), kein Open-API-USD."""
     if not hf_configured():
-        console.print("[red]HIGGSFIELD_API_KEY / HF_KEY fehlt.[/red]")
+        console.print("[red]Higgsfield MCP-Pfad nicht nutzbar.[/red]")
         raise typer.Exit(2)
     run_dir = run or find_latest_run()
     if not run_dir:
@@ -392,7 +392,9 @@ def generate_cmd(
     theme_obj = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     console.print(
         Panel(
-            "Higgsfield HTTP: submit → poll → download (nur geänderte Dateien bei force)",
+            "Higgsfield MCP-first (Plan-Credits). "
+            "HTTP nur mit HIGGSFIELD_ALLOW_HTTP=1. "
+            "Inbox: meta/mcp_inbox/*.request.json",
             title="Generate",
         )
     )
@@ -402,6 +404,7 @@ def generate_cmd(
         force_scene=force_scene,
         force_loop=force_loop,
         finalize=finalize,
+        prefer_http=False,
     )
     write_provenance_sidecar(manifest)
     save_manifest(manifest)

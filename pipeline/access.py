@@ -71,12 +71,16 @@ _ACCESS_DEFS: list[dict[str, Any]] = [
     },
     {
         "id": "higgsfield",
-        "name": "Higgsfield",
-        "kind": "api_key",
+        "name": "Higgsfield MCP",
+        "kind": "mcp",
         "required": True,
         "required_label": "Pflicht",
-        "env": ("HIGGSFIELD_API_KEY", "HF_API_KEY"),
-        "detail": "Bild, Video-Loop, Finalize; ohne Key nur Beispieldaten",
+        # Open API Key is NOT required — MCP uses Plan credits via Cursor inbox
+        "env": (),
+        "detail": (
+            "Soul/Seedance über MCP (Plan-Credits). "
+            "Open API Key nur mit HIGGSFIELD_ALLOW_HTTP=1 (USD-Wallet)"
+        ),
     },
     {
         "id": "youtube_data",
@@ -150,6 +154,35 @@ def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
         if spec["id"] == "ffmpeg":
             present = _ffmpeg_ok()
             env_checked: list[str] = []
+        elif spec["id"] == "higgsfield":
+            from .higgsfield import configured as hf_configured
+            from .higgsfield import http_allowed as hf_http_allowed
+            from .higgsfield import transport_order as hf_transport_order
+
+            present = bool(hf_configured())
+            env_checked = ["HIGGSFIELD_ALLOW_HTTP", "HIGGSFIELD_API_KEY"]
+            detail = (
+                f"MCP-first ({','.join(hf_transport_order())})"
+                + (
+                    " · HTTP opt-in aktiv"
+                    if hf_http_allowed()
+                    else " · Open API aus (keine API-USD)"
+                )
+            )
+            items.append(
+                {
+                    "id": spec["id"],
+                    "name": spec["name"],
+                    "kind": spec["kind"],
+                    "required": bool(spec["required"]),
+                    "required_label": spec["required_label"],
+                    "set": present,
+                    "detail": detail,
+                    "env_vars": env_checked,
+                    "api_ok": True if present else False,
+                }
+            )
+            continue
         else:
             env_checked = list(spec["env"])
             present = _env_set(spec["env"])
