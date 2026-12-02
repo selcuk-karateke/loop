@@ -160,8 +160,31 @@ def _parse_api_error(status: int, body: dict[str, Any]) -> dict[str, str]:
             break
     msg = str(err.get("message") or f"YouTube API HTTP {status}")
     status_name = str(err.get("status") or "")
-    # Human hint for the common Cloud Console misconfig
-    if status == 403 or reason in {"ACCESS_DENIED", "accessNotConfigured", "forbidden"}:
+    # Also catch nested quota reasons (errors[].reason / details)
+    reasons = {reason}
+    for e in errors:
+        if isinstance(e, dict) and e.get("reason"):
+            reasons.add(str(e["reason"]))
+    for d in details:
+        if isinstance(d, dict) and d.get("reason"):
+            reasons.add(str(d["reason"]))
+
+    if reasons & {"quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"}:
+        msg = (
+            "YouTube Data API: Tageskontingent für Suchanfragen aufgebraucht "
+            "(Search Queries / day). Recherche heute pausieren — Produktion läuft "
+            "ohne Recherche weiter. Quota setzt sich typischerweise nach Mitternacht "
+            "Pacific Time zurück; optional neues Cloud-Projekt/Key oder Quota-Erhöhung."
+        )
+        reason = next(
+            (r for r in reasons if "quota" in r.lower() or "limit" in r.lower()),
+            "quotaExceeded",
+        )
+    elif status == 403 or reason in {
+        "ACCESS_DENIED",
+        "accessNotConfigured",
+        "forbidden",
+    }:
         msg = (
             f"{msg} — YouTube Data API v3 im Google-Cloud-Projekt aktivieren "
             f"(console.cloud.google.com → APIs & Services → Library → YouTube Data API v3) "
