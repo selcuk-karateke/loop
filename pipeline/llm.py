@@ -1,4 +1,4 @@
-"""OpenRouter chat-completions client for Loop example generation."""
+"""OpenRouter chat-completions client for Loop example / prompt generation."""
 
 from __future__ import annotations
 
@@ -12,42 +12,8 @@ import httpx
 from .access import load_project_env, _PLACEHOLDERS
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Cheap, widely available default on OpenRouter
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 CATEGORIES = ("Schlaf", "Affirmation", "Ambient", "Lofi", "Natur")
-
-FALLBACK_EXAMPLES: list[dict[str, str]] = [
-    {
-        "id": "schlaf-regen",
-        "category": "Schlaf",
-        "topic": "Regen & Kamin",
-        "look": "Holzhütte, Kaminlicht, Regen am Fenster, ruhige Amber-Töne",
-    },
-    {
-        "id": "affirmation-morgen",
-        "category": "Affirmation",
-        "topic": "Morgen-Affirmationen",
-        "look": "Helles Softlicht, sanfte Pastelltöne, ruhige Textflächen, clean",
-    },
-    {
-        "id": "ambient-weltraum",
-        "category": "Ambient",
-        "topic": "Weltraum Ambient",
-        "look": "Tiefer Weltraum, langsame Sterne, kühle Blau-Schwarz-Palette",
-    },
-    {
-        "id": "lofi-studie",
-        "category": "Lofi",
-        "topic": "Lofi Study Room",
-        "look": "Schreibtisch bei Nacht, warmes Lampenlicht, Regenfenster, analog",
-    },
-    {
-        "id": "natur-bach",
-        "category": "Natur",
-        "topic": "Bachlauf im Wald",
-        "look": "Moosiger Wald, fließendes Wasser, weiches Tageslicht, Grün-Töne",
-    },
-]
 
 
 def openrouter_api_key() -> str | None:
@@ -145,7 +111,6 @@ def chat_completion(
 
 
 def _slug(value: str) -> str:
-    # Share German transliteration + typo fixes (glabe→glaube) with run slugs
     from .manifest import slugify
 
     return (slugify(value) or "beispiel")[:48]
@@ -155,14 +120,12 @@ def _parse_examples_json(content: str) -> list[dict[str, str]]:
     text = (content or "").strip()
     if not text:
         return []
-    # Strip markdown fences if present
     fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
     if fence:
         text = fence.group(1).strip()
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        # Try to find first JSON array
         start = text.find("[")
         end = text.rfind("]")
         if start >= 0 and end > start:
@@ -199,20 +162,17 @@ def generate_look_examples(
     model: str | None = None,
     per_category: int = 1,
 ) -> dict[str, Any]:
-    """
-    Generate fresh topic/look examples for the five Loop categories.
-    Falls back to FALLBACK_EXAMPLES when OpenRouter is unavailable.
-    """
+    """Fresh topic/look examples via OpenRouter only — empty list on failure."""
     per_category = max(3, min(5, int(per_category)))
 
     if not openrouter_api_key():
         return {
-            "ok": True,
-            "source": "fallback",
+            "ok": False,
+            "source": "openrouter",
             "model": None,
-            "examples": list(FALLBACK_EXAMPLES),
-            "error": None,
-            "note": "Kein OPENROUTER_API_KEY — feste Fallback-Beispiele",
+            "examples": [],
+            "error": "OPENROUTER_API_KEY fehlt",
+            "note": "Keine Beispiele — OpenRouter nicht konfiguriert",
         }
 
     hint = topic_hint.strip() or "Schlafvideos / Loop-Videos allgemein"
@@ -242,23 +202,23 @@ def generate_look_examples(
     if not result["ok"]:
         return {
             "ok": False,
-            "source": "fallback",
+            "source": "openrouter",
             "model": result.get("model"),
-            "examples": list(FALLBACK_EXAMPLES),
+            "examples": [],
             "error": result.get("error"),
             "status_code": result.get("status_code"),
-            "note": "OpenRouter fehlgeschlagen — Fallback-Beispiele",
+            "note": "OpenRouter fehlgeschlagen — keine Beispiele",
         }
 
     examples = _parse_examples_json(result.get("content") or "")
     if len(examples) < 3:
         return {
             "ok": False,
-            "source": "fallback",
+            "source": "openrouter",
             "model": result.get("model"),
-            "examples": list(FALLBACK_EXAMPLES),
+            "examples": [],
             "error": "LLM-Antwort nicht parsebar oder zu kurz",
-            "note": "Parse-Fehler — Fallback-Beispiele",
+            "note": "Parse-Fehler — keine Beispiele",
         }
 
     return {
@@ -272,42 +232,19 @@ def generate_look_examples(
     }
 
 
-def _fallback_looks_for_topic(topic: str) -> list[str]:
-    topic_l = topic.lower()
-    for ex in FALLBACK_EXAMPLES:
-        if ex["topic"].lower() in topic_l or topic_l in ex["topic"].lower():
-            base = ex["look"]
-            return [
-                base,
-                f"{base}; etwas weicherer Kontrast",
-                f"{base}; engere Bildausschnitt-Variante",
-                f"{base}; kühlere Nebenpalette",
-                f"{base}; wärmere Nebenpalette",
-            ]
-    return [
-        f"Ruhige Bildsprache zu „{topic}“, softes Licht, klare Formen, kein Text",
-        f"Cinematic Look für „{topic}“, dezente Farbpalette, 16:9, leer von Personen",
-        f"Minimaler Look für „{topic}“, viel Negativraum, weiche Gradienten",
-        f"Fotorealistischer Look für „{topic}“, natürliches Licht, ruhige Texturen",
-        f"Sanfter Pastell-Look für „{topic}“, soft glow, clean, ohne Text",
-    ]
-
-
 def generate_look_variants_for_topic(
     *,
     topic: str,
     count: int = 5,
     model: str | None = None,
 ) -> dict[str, Any]:
-    """
-    After a topic is chosen, load several Look options for that topic only.
-    """
+    """Look options for one topic — OpenRouter only, empty on failure."""
     topic = (topic or "").strip()
     count = max(3, min(8, int(count)))
     if not topic:
         return {
             "ok": False,
-            "source": "fallback",
+            "source": "openrouter",
             "model": None,
             "looks": [],
             "error": "Thema fehlt",
@@ -316,12 +253,12 @@ def generate_look_variants_for_topic(
 
     if not openrouter_api_key():
         return {
-            "ok": True,
-            "source": "fallback",
+            "ok": False,
+            "source": "openrouter",
             "model": None,
-            "looks": _fallback_looks_for_topic(topic)[:count],
-            "error": None,
-            "note": "Kein OPENROUTER_API_KEY — Look-Fallbacks",
+            "looks": [],
+            "error": "OPENROUTER_API_KEY fehlt",
+            "note": "Keine Look-Varianten — OpenRouter nicht konfiguriert",
         }
 
     system = (
@@ -347,11 +284,11 @@ def generate_look_variants_for_topic(
     if not result["ok"]:
         return {
             "ok": False,
-            "source": "fallback",
+            "source": "openrouter",
             "model": result.get("model"),
-            "looks": _fallback_looks_for_topic(topic)[:count],
+            "looks": [],
             "error": result.get("error"),
-            "note": "OpenRouter fehlgeschlagen — Look-Fallbacks",
+            "note": "OpenRouter fehlgeschlagen — keine Looks",
         }
 
     looks: list[str] = []
@@ -373,11 +310,11 @@ def generate_look_variants_for_topic(
     if len(looks) < 2:
         return {
             "ok": False,
-            "source": "fallback",
+            "source": "openrouter",
             "model": result.get("model"),
-            "looks": _fallback_looks_for_topic(topic)[:count],
+            "looks": [],
             "error": "LLM-Looks nicht parsebar",
-            "note": "Parse-Fehler — Look-Fallbacks",
+            "note": "Parse-Fehler — keine Looks",
         }
 
     return {
@@ -387,5 +324,126 @@ def generate_look_variants_for_topic(
         "looks": looks[:count],
         "error": None,
         "note": f"{len(looks[:count])} Look-Varianten für „{topic}“",
+        "usage": result.get("usage"),
+    }
+
+
+def generate_prompt_slots(
+    *,
+    topic: str = "",
+    look: str = "",
+    model: str | None = None,
+) -> dict[str, Any]:
+    """
+    LLM invents / fills prompt slots. If topic/look empty, invents them too.
+    No YAML / hardcoded scene content.
+    """
+    if not openrouter_api_key():
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": None,
+            "slots": {},
+            "topic": topic,
+            "look": look,
+            "error": "OPENROUTER_API_KEY fehlt",
+        }
+
+    system = (
+        "Du planst Loop-/Schlaf-/Affirmation-Videos. "
+        "Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln: "
+        "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche. "
+        "Regeln: 16:9; Fensterregel warm innen / kalt außen; ein Ankerobjekt; "
+        "keine Personen; Bewegung durchgehend sichtbar (kein Standbild); "
+        "deutsche Schreibweise bei Affirmationstext (z.B. „Glaube an dich selbst“)."
+    )
+    user = (
+        f"Gegebenes Thema (darf leer sein → erfinde eines): {topic!r}\n"
+        f"Gegebener Look (darf leer sein → erfinde einen): {look!r}\n"
+        "Fülle alle Slot-Werte kurz und konkret (DE)."
+    )
+    result = chat_completion(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.7,
+        max_tokens=1200,
+    )
+    if not result.get("ok"):
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "slots": {},
+            "topic": topic,
+            "look": look,
+            "error": result.get("error"),
+        }
+
+    content = result.get("content") or ""
+    try:
+        start = content.find("{")
+        end = content.rfind("}")
+        data = json.loads(content[start : end + 1]) if start >= 0 and end > start else {}
+    except json.JSONDecodeError:
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "slots": {},
+            "topic": topic,
+            "look": look,
+            "error": "LLM-Slots nicht parsebar",
+        }
+
+    if not isinstance(data, dict):
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "slots": {},
+            "topic": topic,
+            "look": look,
+            "error": "LLM-Slots kein Objekt",
+        }
+
+    out_topic = str(data.get("topic") or topic or "").strip()
+    out_look = str(data.get("look") or look or "").strip()
+    slots = {
+        "thema": out_topic or "Loop-Video",
+        "schauplatz": str(data.get("schauplatz") or "").strip(),
+        "look": out_look,
+        "licht": str(data.get("licht") or "").strip(),
+        "motiv": str(data.get("motiv") or "").strip(),
+        "perspektive": str(data.get("perspektive") or "").strip(),
+        "bewegte_elemente": str(data.get("bewegte_elemente") or "").strip(),
+        "geraeusche": str(data.get("geraeusche") or "").strip(),
+        "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+        "keywords": "sleep, ambient, loop",
+    }
+    missing = [k for k, v in slots.items() if k in {
+        "schauplatz", "licht", "motiv", "perspektive", "bewegte_elemente", "geraeusche"
+    } and not v]
+    if missing:
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "slots": slots,
+            "topic": out_topic,
+            "look": out_look,
+            "error": f"Unvollständige Slots: {', '.join(missing)}",
+        }
+
+    return {
+        "ok": True,
+        "source": "openrouter",
+        "model": result.get("model"),
+        "slots": slots,
+        "topic": out_topic,
+        "look": out_look,
+        "error": None,
         "usage": result.get("usage"),
     }

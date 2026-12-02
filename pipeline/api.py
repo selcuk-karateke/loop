@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 from .access import access_status, load_project_env
 from .llm import (
     DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL,
-    FALLBACK_EXAMPLES,
     generate_look_examples,
     generate_look_variants_for_topic,
     openrouter_api_key,
@@ -51,6 +50,7 @@ from .manifest import (
     new_run_dir,
     normalize_topic,
     save_manifest,
+    slugify,
     write_package_copy,
 )
 from .models import RunManifest, Stage
@@ -76,9 +76,6 @@ app.add_middleware(
 
 FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
 JOBS: dict[str, dict[str, Any]] = {}
-# Static fallback; dynamic examples come from pipeline.llm via OpenRouter
-LOOK_EXAMPLES = list(FALLBACK_EXAMPLES)
-
 
 class StartBody(BaseModel):
     topic: str = ""
@@ -222,8 +219,8 @@ def health() -> dict[str, Any]:
         "ffmpeg": ffmpeg_ok,
         "error": ffmpeg_error,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
-        "examples": LOOK_EXAMPLES,
-        "examples_source": "fallback",
+        "examples": [],
+        "examples_source": "openrouter",
         "openrouter_configured": bool(openrouter_api_key()),
         "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
         "access": access,
@@ -238,11 +235,13 @@ def get_access() -> dict[str, Any]:
 
 @app.get("/api/examples")
 def examples() -> dict[str, Any]:
-    """Return static fallback examples (no LLM call)."""
+    """No static list — use POST /api/examples/generate (OpenRouter)."""
     return {
-        "examples": LOOK_EXAMPLES,
-        "source": "fallback",
+        "examples": [],
+        "source": "openrouter",
         "model": None,
+        "ok": False,
+        "error": "Beispiele nur via POST /api/examples/generate (OpenRouter)",
         "openrouter_configured": bool(openrouter_api_key()),
         "openrouter_default_model": OPENROUTER_DEFAULT_MODEL,
     }
@@ -250,7 +249,7 @@ def examples() -> dict[str, Any]:
 
 @app.post("/api/examples/generate")
 def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any]:
-    """Generate fresh topic/look examples via OpenRouter, or fall back to static list."""
+    """Generate fresh topic/look examples via OpenRouter only."""
     body = body or ExamplesGenerateBody()
     result = generate_look_examples(
         topic_hint=body.topic,
@@ -258,8 +257,8 @@ def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any
         per_category=body.per_category,
     )
     return {
-        "examples": result.get("examples") or LOOK_EXAMPLES,
-        "source": result.get("source") or "fallback",
+        "examples": result.get("examples") or [],
+        "source": result.get("source") or "openrouter",
         "model": result.get("model") or resolve_model(body.model),
         "ok": bool(result.get("ok")),
         "error": result.get("error"),
@@ -271,7 +270,7 @@ def examples_generate(body: ExamplesGenerateBody | None = None) -> dict[str, Any
 
 @app.post("/api/examples/looks")
 def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
-    """Look-Varianten für ein festes Thema (nach Themenwahl / Affirmation)."""
+    """Look-Varianten für ein festes Thema — OpenRouter only."""
     if not body.topic.strip():
         raise HTTPException(400, "Thema fehlt für Look-Varianten")
     result = generate_look_variants_for_topic(
@@ -282,7 +281,7 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
     return {
         "topic": body.topic.strip(),
         "looks": result.get("looks") or [],
-        "source": result.get("source") or "fallback",
+        "source": result.get("source") or "openrouter",
         "model": result.get("model") or resolve_model(body.model),
         "ok": bool(result.get("ok")),
         "error": result.get("error"),
@@ -305,9 +304,18 @@ def create_run(body: StartBody) -> dict[str, Any]:
         )
 
     run_dir = new_run_dir(topic)
-    built = build_and_write(
-        run_dir, topic=topic, look=body.look, theme=theme
-    )
+    try:
+        built = build_and_write(
+            run_dir, topic=topic, look=body.look, theme=theme
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if built.get("topic"):
+        topic = str(built["topic"])
+        body.topic = topic
+        theme.title = topic
+        theme.title_de = topic
+        theme.id = slugify(topic)
     # Keep theme object aligned with built prompts for plan/seed helpers
     theme.scene_prompt = built["prompts"]["scene"]
     theme.video_prompt = built["prompts"]["seedance"]

@@ -6,11 +6,10 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
-
 from .models import RunManifest, Stage, Theme
 
 ROOT = Path(__file__).resolve().parents[1]
+# YAML under themes/ is documentation/examples only — never loaded at runtime.
 THEMES_DIR = ROOT / "themes"
 RUNS_DIR = ROOT / "runs"
 
@@ -21,7 +20,7 @@ _TOPIC_WORD_FIXES = {
     "glauber": "glaube",
     "selbt": "selbst",
     "selbs": "selbst",
-    "self": "selbst",  # English slip on Affirmation boards / topics
+    "self": "selbst",
     "ueber": "über",
     "fuer": "für",
 }
@@ -38,7 +37,6 @@ def normalize_topic(text: str) -> str:
         return ""
 
     def fix_token(token: str) -> str:
-        # Keep punctuation glued to words: "glabe," → "glaube,"
         m = re.match(r"^([^\w]*)(.*?)([^\w]*)$", token, flags=re.UNICODE)
         if not m:
             return token
@@ -46,7 +44,6 @@ def normalize_topic(text: str) -> str:
         if not core:
             return token
         key = core.casefold()
-        # ASCII-fold for lookup so "GLABE" / "Glabe" match
         key_ascii = (
             key.replace("ä", "ae")
             .replace("ö", "oe")
@@ -56,7 +53,6 @@ def normalize_topic(text: str) -> str:
         fixed = _TOPIC_WORD_FIXES.get(key) or _TOPIC_WORD_FIXES.get(key_ascii)
         if not fixed:
             return token
-        # Preserve capitalization style of the original token
         if core.isupper():
             fixed_out = fixed.upper()
         elif core[:1].isupper():
@@ -72,83 +68,62 @@ def normalize_topic(text: str) -> str:
 def slugify(text: str) -> str:
     """ASCII slug with German transliteration; applies topic spelling fixes first."""
     s = normalize_topic(text).casefold().strip()
-    # Prefer explicit German mappings before generic accents
     s = (
         s.replace("ä", "ae")
         .replace("ö", "oe")
         .replace("ü", "ue")
         .replace("ß", "ss")
     )
-    # Strip remaining diacritics (é→e) without eating ASCII letters
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = re.sub(r"[^a-z0-9]+", "-", s)
     return s.strip("-") or "run"
 
 
-def _theme_from_yaml(theme_id: str) -> Theme | None:
-    path = THEMES_DIR / f"{theme_id}.yaml"
-    if not path.exists():
-        return None
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return Theme.model_validate(data)
-
-
-def _dynamic_theme(topic: str, *, theme_id: str | None = None) -> Theme:
-    """Build a Theme for free-form topics when no YAML exists (never raise)."""
-    base = _theme_from_yaml("regen-kamin")
-    if base is None:
-        raise FileNotFoundError("Default theme regen-kamin.yaml fehlt")
-    topic = normalize_topic(topic or "")
-    base.id = theme_id or slugify(topic or "custom")
-    base.title = topic or base.title
-    base.title_de = topic or base.title_de
-    base.description_de = (
-        f"Ruhiger Sleep-Loop zum Thema „{topic}“. Sanfte Bewegung, "
-        "keine Stimme, keine Schnitte — gemacht zum Durchschlafen."
+def synthesize_theme(topic: str | None = None, *, theme_id: str | None = None) -> Theme:
+    """
+    Runtime theme from topic only — no YAML.
+    Prompt texts stay empty here; prompt_builder + OpenRouter fill them.
+    Technical defaults (models, mix, music) are pipeline infrastructure, not content.
+    """
+    topic_n = normalize_topic(topic or "") or "Loop"
+    tid = theme_id or slugify(topic_n)
+    return Theme(
+        id=tid,
+        title=topic_n,
+        title_de=topic_n,
+        description_de=(
+            f"Loop-Video zum Thema „{topic_n}“. Sanfte Bewegung, "
+            "keine Stimme, keine Schnitte."
+        ),
+        tags=[],
+        scene_prompt="",
+        video_prompt="",
+        thumbnail_prompt="",
+        image_model="soul_cinematic",
+        video_model="seedance_2_5",
+        video_duration_seconds=5,
+        video_resolution_preview="480p",
+        video_resolution_full="1080p",
+        sfx=[],
+        music={"enabled": True, "gain_db": -12.0, "seconds": 180},
+        mix={"target_lufs": -16.0, "true_peak_db": -1.5, "music_vs_ambience_ratio": 0.5},
+        preview={"loops": 3, "show_transitions": 2, "draft_seconds": 30},
+        full={"default_minutes": 180},
     )
-    base.scene_prompt = (
-        f"Cinematic cozy sleep ambience scene about {topic}, photorealistic, "
-        "16:9, warm soft lighting, no people, calm atmosphere"
-    )
-    base.video_prompt = (
-        f"Seamless looping sleep ambience video about {topic}, fixed camera, "
-        "start frame equals end frame, continuous visible gentle motion "
-        "(mist, light, foliage — never a frozen still), photorealistic cinematic, "
-        "no cuts, no people, draft 480p"
-    )
-    # Creator guide: short text on thumbnail (2–4 words)
-    short = (topic or "Sleep").strip()
-    words = short.split()
-    overlay = " ".join(words[:4]) if words else "Sleep"
-    base.thumbnail_prompt = (
-        f"YouTube thumbnail still for sleep video about {topic}, "
-        f"warm inviting mood, photorealistic, 16:9, "
-        f"short bold title text overlay reading exactly: {overlay!r}"
-    )
-    return base
 
 
 def load_theme(theme_id: str | None = None, topic: str | None = None) -> Theme:
     """
-    Load a theme YAML, or synthesize from topic.
-    Never raise FileNotFoundError for dynamic theme_ids stored on free-topic runs.
+    Always synthesize a runtime Theme from topic / theme_id.
+    Never reads themes/*.yaml (examples only).
     """
+    if topic:
+        return synthesize_theme(topic, theme_id=theme_id or slugify(topic))
     if theme_id:
-        found = _theme_from_yaml(theme_id)
-        if found is not None:
-            return found
-        # Manifest stores slugified free topics (no YAML) — rebuild dynamically
-        return _dynamic_theme(topic or theme_id.replace("-", " "), theme_id=theme_id)
-
-    topic_l = (topic or "").lower()
-    if any(k in topic_l for k in ("regen", "kamin", "rain", "fire", "fireplace")) or not topic:
-        found = _theme_from_yaml("regen-kamin")
-        if found is None:
-            raise FileNotFoundError("Default theme regen-kamin.yaml fehlt")
-        return found
-
-    return _dynamic_theme(topic)
+        # Reconstruct a readable topic from a stored slug
+        return synthesize_theme(theme_id.replace("-", " "), theme_id=theme_id)
+    return synthesize_theme("Loop", theme_id="loop")
 
 
 def new_run_dir(topic: str) -> Path:
@@ -186,7 +161,6 @@ def find_latest_run(topic: str | None = None) -> Path | None:
         reverse=True,
     )
     if not runs:
-        # Also accept folders with raw assets but no manifest yet
         runs = sorted(
             [p for p in RUNS_DIR.iterdir() if p.is_dir() and p.name != ".gitkeep"],
             key=lambda p: p.stat().st_mtime,
@@ -215,5 +189,4 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         + "Hinweis: Nicht automatisch veröffentlicht. Manuell prüfen und hochladen.\n",
         encoding="utf-8",
     )
-    tags_path = out / "tags.txt"
-    tags_path.write_text("\n".join(theme.tags) + "\n", encoding="utf-8")
+    (out / "tags.txt").write_text("\n".join(theme.tags) + "\n", encoding="utf-8")

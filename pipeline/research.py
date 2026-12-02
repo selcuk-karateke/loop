@@ -20,27 +20,7 @@ _YT_API = "https://www.googleapis.com/youtube/v3"
 CACHE_DIR = project_root() / "cache" / "youtube"
 CACHE_TTL = timedelta(hours=24)
 
-# YouTube chrome / settings strings that appear next to title.runs in HTML
-_JUNK_TITLES = {
-    "search filters",
-    "keyboard shortcuts",
-    "subtitles and closed captions",
-    "spherical videos",
-    "transcript",
-    "report history",
-    "help",
-    "send feedback",
-    "settings",
-    "restricted mode: off",
-    "location",
-    "about",
-    "press",
-    "copyright",
-    "contact us",
-    "creators",
-    "advertise",
-    "developers",
-}
+# No fixed topic/content filter lists. HTML scrape only drops empty/tiny chrome crumbs.
 
 # Last API probe/research error for the status bar (no secrets).
 _LAST_YT_STATUS: dict[str, Any] = {
@@ -79,12 +59,11 @@ def _set_yt_status(
 
 
 def is_junk_title(title: str) -> bool:
+    """Structural scrape noise only — no fixed content/topic blocklist."""
     low = title.strip().lower()
-    if low in _JUNK_TITLES:
+    if len(low) < 8:
         return True
-    if len(low) < 12:
-        return True
-    if low.endswith("...") and len(low) < 20:
+    if low.endswith("...") and len(low) < 16:
         return True
     return False
 

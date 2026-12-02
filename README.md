@@ -5,8 +5,8 @@
 - App steuert den Ablauf in sieben Schritten (UI `web/`, Port 4317; Backend `loop-api`, Port 8787); CLI teilt dieselbe Run-ID und denselben Status im Manifest (`meta/manifest.json` → `research.wizard`)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, OpenRouter, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
 - Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`)
-- OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): frische Themen-/Look-Beispiele; ohne Key Fallback auf feste Liste
-- Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur) — per KI neu generierbar
+- OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen
+- Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Chips nur aus OpenRouter
 - Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche
 - Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben
 - Schritt 4: Audio laden
@@ -29,7 +29,7 @@
 - CLI: `sleep-video start` / `generate` / `preview` / `continue --yes`
 - Runs unter `runs/<topic>-<timestamp>/` (raw, preview, full, meta, out)
 - Keine Datenbank; nichts wird auf YouTube veröffentlicht
-- Themes unter `themes/` (z. B. `regen-kamin.yaml`)
+- Theme-YAML nur als Referenz unter `themes/examples/` — Runtime lädt keine YAML
 
 ## Start
 
@@ -45,7 +45,7 @@ cd web && npm install && npm run dev   # :4317
 
 # CLI
 sleep-video doctor
-sleep-video start --topic "Regen & Kamin" --minutes 180
+sleep-video start --topic "Dein Thema" --minutes 180
 sleep-video generate --run runs/<id>   # Higgsfield HTTP (Credits auf API-Key)
 sleep-video preview --run runs/<id>
 # Draft + Final-Loop in der App freigeben, dann:

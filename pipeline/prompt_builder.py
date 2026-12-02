@@ -1,9 +1,7 @@
 """Fill Loop prompt templates from topic + look; persist per-run under meta/.
 
-Creator-Regeln (aus dem Creator-Ansatz) sind feste Vorgaben in den drei
-Vorlagen — sie erscheinen immer in meta/*.txt und sind in Schritt 3 editierbar.
-Slot-Werte (Schauplatz, Motiv, …) werden inferiert; optional per LLM verfeinert,
-wobei CREATOR_SYSTEM_RULES als System-Vorgaben gelten.
+Creator-Regeln sind feste Struktur-Vorgaben in den drei Vorlagen.
+Slot-Werte kommen von OpenRouter (kein YAML-/Theme-Prompt-Fallback).
 """
 
 from __future__ import annotations
@@ -76,200 +74,6 @@ def _norm(text: str | None) -> str:
     return (text or "").strip()
 
 
-def _infer_slots(topic: str, look: str, theme: Theme | None = None) -> dict[str, str]:
-    """Derive template placeholders from topic/look with cozy-sleep defaults."""
-    topic_l = topic.lower()
-    look_l = look.lower()
-    blob = f"{topic_l} {look_l}"
-
-    rainy = any(k in blob for k in ("regen", "rain", "storm", "niesel"))
-    fire = any(k in blob for k in ("kamin", "fire", "fireplace", "feuer"))
-    cabin = any(k in blob for k in ("cabin", "hütte", "huette", "lodge", "zimmer", "room"))
-    night = any(k in blob for k in ("nacht", "night", "abend", "evening", "dunkel"))
-    affirm = any(
-        k in blob
-        for k in (
-            "affirm",
-            "morgen",
-            "morning",
-            "meditation",
-            "glaube",
-            "believe",
-            "selbst",
-            "motivation",
-        )
-    )
-
-    if rainy and fire:
-        schauplatz = (
-            "gemütliches Kabinen-Interieur mit großem Fenster, "
-            "Regen draußen und warmem Kamin innen"
-        )
-        motiv = "Kaminfeuer und Regentropfen am Glas"
-        bewegte_elemente = (
-            "Regentropfen, die langsam am Fensterglas hinunterlaufen, "
-            "und sanft flackerndes Kaminfeuer"
-        )
-        geraeusche = "Regen am Fenster, knisterndes Kaminfeuer"
-    elif rainy:
-        schauplatz = "ruhiger Innenraum mit großem Fenster und Regen draußen"
-        motiv = "Regen am Fenster"
-        bewegte_elemente = "Regentropfen am Glas, leichte Dampf- oder Lichtbewegung"
-        geraeusche = "Regen am Fenster, leises Raumrauschen"
-    elif fire:
-        schauplatz = "warmer Innenraum mit Kamin und weichem Amberlicht"
-        motiv = "Kaminfeuer"
-        bewegte_elemente = "sanft flackernde Flammen und glühende Glut"
-        geraeusche = "knisterndes Kaminfeuer"
-    elif affirm:
-        # Orientierung am Creator-Look / Nutzer-Referenz: warmes Zimmer,
-        # großes Fenster, kühler nebliger Garten außen, Ankerobjekt zentral.
-        schauplatz = (
-            "gemütlicher Innenraum mit warmen hellen Wänden und einem großen "
-            "breiten Fenster; Blick auf einen kühlen, nebligen Garten mit "
-            "kahlen Bäumen — klarer Kontrast warm innen / kalt außen"
-        )
-        motiv = (
-            "zentrales Ankerobjekt vor dem Fenster "
-            "(Holztafel oder Ständer mit kurzem Affirmations-Motiv), klar lesbar"
-        )
-        bewegte_elemente = (
-            "langsam ziehender Nebel und leichte Baumzweig-Bewegung draußen, "
-            "sanft wanderndes Licht auf der Wand und dem Ankerobjekt innen — "
-            "durchgehend sichtbar, kein eingefrorenes Standbild"
-        )
-        geraeusche = "leises Raumrauschen, sanfter Wind und Nebel draußen"
-    else:
-        schauplatz = (
-            f"{topic or (theme.title_de if theme else 'ruhige Sleep-Szene')} — "
-            "Innenraum mit Fenster, warm innen / kühler außen"
-        )
-        motiv = topic or "zentrale ruhige Anker-Szene"
-        bewegte_elemente = "langsame, minimale Umgebungsbewegung"
-        geraeusche = "dezente Umgebungsgeräusche passend zur Szene"
-
-    if cabin and "Kabinen" not in schauplatz and "cabin" not in schauplatz.lower():
-        schauplatz = f"cozy cabin / Hütte — {schauplatz}"
-
-    # Licht folgt immer der Fensterregel (auch ohne Regen)
-    if rainy or night:
-        licht = (
-            "Nacht oder Abend — innen warm und geborgen, "
-            "außen kühles Wetter / Regen (Kontrast warm–kalt)"
-        )
-    elif affirm:
-        licht = (
-            "früher Morgen — innen warmes Softlicht, "
-            "außen kühleres Tageslicht (Kontrast warm–kalt)"
-        )
-    else:
-        licht = (
-            "weiches Licht — Innenraum behaglich warm, "
-            "Blick nach draußen kühler (Fensterregel warm–kalt)"
-        )
-
-    if look:
-        look_slot = look
-    elif theme and theme.id == "regen-kamin":
-        look_slot = "cinematic cozy sleep ambience, photorealistic, warm amber"
-    else:
-        look_slot = "ruhig, fotorealistisch, cinematic sleep ambience"
-
-    perspektive = "mittlere Weitwinkelaufnahme des Interieurs, stabile Horizontlinie"
-    zweck = "Schlaf- und Entspannungsvideo ohne Kommentar"
-    keywords = ", ".join(
-        (theme.tags[:6] if theme and theme.tags else ["sleep", "ambient", "cozy"])
-    )
-
-    return {
-        "thema": topic or (theme.title_de if theme else "Sleep Ambience"),
-        "schauplatz": schauplatz,
-        "look": look_slot,
-        "licht": licht,
-        "motiv": motiv,
-        "perspektive": perspektive,
-        "bewegte_elemente": bewegte_elemente,
-        "geraeusche": geraeusche,
-        "zweck": zweck,
-        "keywords": keywords,
-    }
-
-
-def _refine_slots_with_llm(
-    topic: str,
-    look: str,
-    base: dict[str, str],
-) -> tuple[dict[str, str], dict[str, Any]]:
-    """
-    Optional: LLM fills/refines slot values while CREATOR_SYSTEM_RULES stay fixed
-    in the templates. Falls back silently to base slots.
-    """
-    meta: dict[str, Any] = {"llm_slots": False, "llm_error": None}
-    try:
-        from .llm import chat_completion, openrouter_api_key
-    except ImportError:
-        return base, meta
-
-    if not openrouter_api_key():
-        return base, meta
-
-    system = (
-        CREATOR_SYSTEM_RULES
-        + "\nDu füllst nur die Platzhalter-Werte für Prompt-Vorlagen. "
-        "Antworte NUR mit gültigem JSON-Objekt, kein Markdown. "
-        "Schlüssel: schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche. "
-        "Werte kurz (DE), passend zu Thema/Look, und sie müssen die Creator-Regeln stützen "
-        "(Fensterregel, Ankerobjekt, keine Personen)."
-    )
-    user = (
-        f"Thema: {topic!r}\nLook: {look!r}\n"
-        f"Ausgangswerte: {json.dumps(base, ensure_ascii=False)}\n"
-        "Gib verbesserte Slot-Werte als JSON zurück."
-    )
-    result = chat_completion(
-        [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        temperature=0.5,
-        max_tokens=900,
-    )
-    if not result.get("ok"):
-        meta["llm_error"] = result.get("error")
-        return base, meta
-
-    content = result.get("content") or ""
-    try:
-        start = content.find("{")
-        end = content.rfind("}")
-        if start < 0 or end <= start:
-            raise json.JSONDecodeError("no object", content, 0)
-        data = json.loads(content[start : end + 1])
-    except json.JSONDecodeError as exc:
-        meta["llm_error"] = f"parse: {exc}"
-        return base, meta
-
-    if not isinstance(data, dict):
-        meta["llm_error"] = "not an object"
-        return base, meta
-
-    merged = dict(base)
-    for key in (
-        "schauplatz",
-        "licht",
-        "motiv",
-        "perspektive",
-        "bewegte_elemente",
-        "geraeusche",
-    ):
-        val = data.get(key)
-        if isinstance(val, str) and val.strip():
-            merged[key] = val.strip()
-    meta["llm_slots"] = True
-    meta["model"] = result.get("model")
-    return merged, meta
-
-
 def fill_template(template: str, slots: dict[str, str]) -> str:
     class _Safe(dict):
         def __missing__(self, key: str) -> str:
@@ -286,102 +90,64 @@ def build_prompts(
     use_llm_slots: bool = True,
 ) -> dict[str, Any]:
     """
-    Build scene / seedance / thumbnail prompts.
-    Fallback: empty topic+look → theme YAML prompts, with Creator-Regeln angehängt.
+    Build scene / seedance / thumbnail prompts via OpenRouter slots + templates.
+    No theme-YAML prompt fallback. Empty topic/look → LLM invents them.
     """
     topic_s = _norm(topic)
     look_s = _norm(look)
+    from .llm import generate_prompt_slots
 
-    if not topic_s and not look_s and theme is not None:
-        # Theme-Fallback: Creator-Regeln trotzdem sichtbar machen
-        prompts = {
-            "scene": _ensure_creator_rules(theme.scene_prompt.strip(), kind="scene"),
-            "seedance": _ensure_creator_rules(
-                theme.video_prompt.strip(), kind="seedance"
-            ),
-            "thumbnail": _ensure_creator_rules(
-                theme.thumbnail_prompt.strip(), kind="thumbnail"
-            ),
-        }
-        return {
-            "source": "theme_fallback",
-            "theme_id": theme.id,
-            "slots": {},
-            "prompts": prompts,
-            "templates_used": False,
-            "creator_rules_embedded": True,
-            "notes": [
-                "Theme-Prompts genutzt; Creator-Regeln (16:9, Fensterregel, Anker, "
-                "keine Personen, Start=Ende, Draft 480p, Seedance-Ton + Musik separat, "
-                "Thumbnail ohne Text) wurden angehängt.",
-            ],
-        }
+    if not use_llm_slots:
+        raise RuntimeError("Prompt-Bau ohne LLM ist deaktiviert (kein YAML-Fallback).")
 
-    slots = _infer_slots(topic_s, look_s, theme)
-    llm_meta: dict[str, Any] = {"llm_slots": False}
-    if use_llm_slots:
-        slots, llm_meta = _refine_slots_with_llm(topic_s, look_s, slots)
+    llm = generate_prompt_slots(topic=topic_s, look=look_s)
+    if not llm.get("ok"):
+        raise RuntimeError(
+            llm.get("error")
+            or "OpenRouter konnte keine Prompt-Slots erzeugen (kein YAML-Fallback)."
+        )
+
+    slots = dict(llm.get("slots") or {})
+    topic_out = _norm(llm.get("topic")) or topic_s or slots.get("thema") or "Loop"
+    look_out = _norm(llm.get("look")) or look_s or slots.get("look") or ""
+    slots["thema"] = topic_out
+    slots["look"] = look_out
 
     prompts = {
         "scene": fill_template(SCENE_TEMPLATE, slots),
         "seedance": fill_template(SEEDANCE_TEMPLATE, slots),
         "thumbnail": fill_template(THUMBNAIL_TEMPLATE, slots),
     }
+
+    # Keep theme object in sync when prompts were empty placeholders
+    if theme is not None:
+        theme.scene_prompt = prompts["scene"]
+        theme.video_prompt = prompts["seedance"]
+        theme.thumbnail_prompt = prompts["thumbnail"]
+        if not theme.title or theme.title in {"Loop", theme.id}:
+            theme.title = topic_out
+            theme.title_de = topic_out
+
     return {
-        "source": "builder",
+        "source": "openrouter",
         "theme_id": theme.id if theme else None,
+        "topic": topic_out,
+        "look": look_out,
         "slots": slots,
         "prompts": prompts,
         "templates_used": True,
         "creator_rules_embedded": True,
-        "llm_slots": llm_meta.get("llm_slots"),
-        "llm_model": llm_meta.get("model"),
-        "llm_error": llm_meta.get("llm_error"),
+        "llm_slots": True,
+        "llm_model": llm.get("model"),
+        "llm_error": None,
         "notes": [
+            "Slot-Werte und ggf. Thema/Look stammen von OpenRouter.",
             "Creator-Regeln sind feste Textbestandteile der drei Vorlagen "
-            "(16:9, Fensterregel warm innen/kalt außen, Ankerobjekt, keine Personen, "
-            "Start=Ende, Draft 480p, Seedance-Ton + Musik separat, "
-            "Thumbnail mit kurzem Text 2–4 Wörter).",
-            "Slot-Werte stammen aus Heuristik"
-            + (" + LLM-Verfeinerung." if llm_meta.get("llm_slots") else "."),
+            "(16:9, Fensterregel, Ankerobjekt, keine Personen, Start=Ende, "
+            "Draft 480p, Seedance-Ton + Musik separat, Thumbnail-Text 2–4 Wörter).",
+            "Kein YAML-/Theme-Prompt-Fallback.",
         ],
     }
-
-
-def _ensure_creator_rules(text: str, *, kind: str) -> str:
-    """Append missing Creator fixed phrases to theme-fallback prompts."""
-    lower = text.lower()
-    extras: list[str] = []
-    if kind == "scene":
-        if "16:9" not in lower and "16:9" not in text:
-            extras.append("Format 16:9.")
-        if "fensterregel" not in lower and "warm innen" not in lower:
-            extras.append(
-                "Fensterregel: innen warm und geborgen, außen kälteres Wetter/Licht."
-            )
-        if "anker" not in lower:
-            extras.append("Ein klares Ankerobjekt als zentrales Motiv.")
-        if "keine personen" not in lower and "no people" not in lower:
-            extras.append("Keine Personen.")
-        if "kein text" not in lower and "no text" not in lower:
-            extras.append("Kein Text im Bild.")
-    elif kind == "seedance":
-        if "startbild" not in lower and "start" not in lower:
-            extras.append("Startbild = Endbild; Szene kehrt zur Ausgangskomposition zurück.")
-        if "480" not in lower and "draft" not in lower:
-            extras.append("Draft-Vorschau 480p (draft:true); Final später 1080p.")
-        if "musik" not in lower:
-            extras.append(
-                "Seedance nur Umgebungston; Musik kommt separat und wird später gemischt."
-            )
-    elif kind == "thumbnail":
-        if "16:9" not in text:
-            extras.append("Ausgabe 16:9.")
-        if "2–4" not in text and "2-4" not in text and "kurzer" not in lower:
-            extras.append("Kurzer Thumbnail-Text (2–4 Wörter) im Bild.")
-    if not extras:
-        return text
-    return text.rstrip() + " " + " ".join(extras)
 
 
 def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
@@ -469,11 +235,36 @@ def build_and_write(
 
 def prompts_for_generation(run_dir: Path, theme: Theme) -> dict[str, str]:
     """
-    Prompts to send to Higgsfield: prefer meta/*.txt, else theme fallbacks.
+    Prompts for Higgsfield: meta/*.txt first, else theme fields already filled
+    by build_prompts (OpenRouter). Never reads YAML.
     """
     files = read_prompt_files(run_dir)
+    scene = (files.get("scene") or theme.scene_prompt or "").strip()
+    seedance = (files.get("seedance") or theme.video_prompt or "").strip()
+    thumbnail = (files.get("thumbnail") or theme.thumbnail_prompt or "").strip()
+    if not scene or not seedance:
+        built = build_prompts(
+            topic=theme.title_de or theme.title,
+            look="",
+            theme=theme,
+            use_llm_slots=True,
+        )
+        write_prompt_files(run_dir, built)
+        prompts = built["prompts"]
+        return {
+            "scene": prompts["scene"],
+            "seedance": prompts["seedance"],
+            "thumbnail": prompts["thumbnail"],
+        }
     return {
-        "scene": files.get("scene") or theme.scene_prompt.strip(),
-        "seedance": files.get("seedance") or theme.video_prompt.strip(),
-        "thumbnail": files.get("thumbnail") or theme.thumbnail_prompt.strip(),
+        "scene": scene,
+        "seedance": seedance,
+        "thumbnail": thumbnail
+        or fill_template(
+            THUMBNAIL_TEMPLATE,
+            {
+                "thema": theme.title_de or theme.title,
+                "motiv": theme.title_de or theme.title,
+            },
+        ),
     }

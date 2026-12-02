@@ -34,7 +34,7 @@ export default function App() {
   const [looksSource, setLooksSource] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
   const [look, setLook] = useState("");
-  const [minutes, setMinutes] = useState(180);
+  const [minutes, setMinutes] = useState<number | null>(null);
   const [run, setRun] = useState<RunPayload | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -58,9 +58,9 @@ export default function App() {
     thumbnail_options?: ThumbOption[];
     thumbnail_selected?: string | null;
   } | null>(null);
-  const [musicGainDb, setMusicGainDb] = useState(-12);
+  const [musicGainDb, setMusicGainDb] = useState<number | null>(null);
   const [access, setAccess] = useState<AccessStatus | null>(null);
-  const [examplesSource, setExamplesSource] = useState<string>("fallback");
+  const [examplesSource, setExamplesSource] = useState<string>("openrouter");
   const [examplesModel, setExamplesModel] = useState<string | null>(null);
   const [testMode, setTestMode] = useState(false);
 
@@ -68,8 +68,9 @@ export default function App() {
     api
       .health()
       .then((h) => {
-        setExamples(h.examples ?? []);
-        if (h.full_minutes_default) setMinutes(h.full_minutes_default);
+        if (typeof h.full_minutes_default === "number") {
+          setMinutes(h.full_minutes_default);
+        }
         if (h.access) setAccess(h.access);
       })
       .catch((e: Error) => setLocalError(e.message));
@@ -80,12 +81,11 @@ export default function App() {
       .generateExamples({ topic: "", per_category: 3 })
       .then((res) => {
         setExamples(res.examples ?? []);
-        setExamplesSource(res.source ?? "fallback");
+        setExamplesSource(res.source ?? "openrouter");
         setExamplesModel(res.model ?? null);
+        if (res.error) setLocalError(res.error);
       })
-      .catch(() => {
-        /* keep health fallback examples */
-      });
+      .catch((e: Error) => setLocalError(e.message));
     api
       .preferredRun()
       .then((latest) => {
@@ -228,6 +228,9 @@ export default function App() {
 
   const startRun = () =>
     wrap(async () => {
+      if (minutes == null) {
+        throw new Error("Ziellänge noch nicht von der API geladen.");
+      }
       const created = await api.createRun({
         topic,
         look,
@@ -267,12 +270,26 @@ export default function App() {
       if (!run) return;
       const updated = await api.generateAudio(run.run_id);
       setRun(updated);
+      const gain = (updated.wizard as { music_gain_db?: number }).music_gain_db;
+      if (typeof gain === "number") setMusicGainDb(gain);
+      else {
+        const musicOpt = (updated.wizard.audio_options ?? []).find(
+          (o) => o.kind === "music" && typeof o.gain_db === "number",
+        );
+        if (musicOpt && typeof musicOpt.gain_db === "number") {
+          setMusicGainDb(musicOpt.gain_db);
+        }
+      }
     }, "Warte auf Seedance / Audio laden…");
 
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.approveAudio(run.run_id, approved, musicGainDb);
+      const updated = await api.approveAudio(
+        run.run_id,
+        approved,
+        musicGainDb ?? undefined,
+      );
       setRun(updated);
       if (!approved) {
         setLocalError("Audio abgelehnt — Schritt bleibt offen.");
@@ -440,8 +457,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
             <p className="max-w-2xl text-ash">
-              Freies Thema und Look eingeben. Beispiele nur als Vorlage —
-              Schlaf, Affirmation, Ambient und andere Loop-Typen.
+              Freies Thema und Look eingeben. Beispiel-Chips kommen frisch von
+              OpenRouter — keine festen Listen in der App.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -454,7 +471,7 @@ export default function App() {
                       per_category: 3,
                     });
                     setExamples(res.examples ?? []);
-                    setExamplesSource(res.source ?? "fallback");
+                    setExamplesSource(res.source ?? "openrouter");
                     setExamplesModel(res.model ?? null);
                     if (res.error) setLocalError(res.error);
                   }, "Beispiele per KI generieren…")
@@ -474,38 +491,44 @@ export default function App() {
               <p className="text-xs text-ash">
                 Quelle:{" "}
                 <span className="text-mist">
-                  {examplesSource === "openrouter"
-                    ? `OpenRouter (${examplesModel ?? "Modell"})`
-                    : "feste Fallbacks"}
+                  {examples.length
+                    ? `OpenRouter (${examplesModel ?? examplesSource})`
+                    : "noch keine — bitte generieren"}
                 </span>
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {examples.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  disabled={busy}
-                  className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
-                  onClick={() =>
-                    wrap(async () => {
-                      setTopic(ex.topic);
-                      setLook(ex.look);
-                      await loadLooksForTopic(ex.topic, ex.look);
-                    }, "Look-Varianten laden…")
-                  }
-                >
-                  <span className="text-ash">{ex.category ?? "Beispiel"} · </span>
-                  {ex.topic}
-                </button>
-              ))}
+              {examples.length === 0 ? (
+                <p className="text-sm text-ash">
+                  Noch keine Beispiele geladen. Button „Beispiele per KI neu“ nutzen.
+                </p>
+              ) : (
+                examples.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    disabled={busy}
+                    className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
+                    onClick={() =>
+                      wrap(async () => {
+                        setTopic(ex.topic);
+                        setLook(ex.look);
+                        await loadLooksForTopic(ex.topic, ex.look);
+                      }, "Look-Varianten laden…")
+                    }
+                  >
+                    <span className="text-ash">{ex.category} · </span>
+                    {ex.topic}
+                  </button>
+                ))
+              )}
             </div>
             <label className="block space-y-2">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">Thema</span>
               <input
                 className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={topic}
-                placeholder="z. B. Regen & Kamin, Morgen-Affirmationen, Weltraum Ambient"
+                placeholder="Thema frei eingeben oder Chip wählen"
                 onChange={(e) => setTopic(e.target.value)}
                 onBlur={() => {
                   if (topic.trim()) {
@@ -542,7 +565,7 @@ export default function App() {
               <textarea
                 className="min-h-28 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={look}
-                placeholder="Bildsprache, Licht, Farben, Setting — frei formulieren oder Chip wählen"
+                placeholder="Look frei formulieren oder API-Chip wählen"
                 onChange={(e) => setLook(e.target.value)}
               />
             </label>
@@ -555,14 +578,17 @@ export default function App() {
                 min={1}
                 max={600}
                 className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                value={minutes}
-                onChange={(e) => setMinutes(Number(e.target.value) || 180)}
+                value={minutes ?? ""}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setMinutes(Number.isFinite(n) && n > 0 ? n : null);
+                }}
               />
             </label>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || !topic.trim()}
+                disabled={busy || !topic.trim() || minutes == null}
                 onClick={startRun}
                 aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
                 className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
@@ -809,8 +835,8 @@ export default function App() {
             <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
             <p className="text-ash">
               {run.wizard.audio_source === "clip"
-                ? "Umgebungston kommt aus dem Video-Draft als eine gemeinsame Tonspur (Regen und Kamin nicht einzeln trennbar)."
-                : "Separate Umgebungsgeräusche plus 3-Minuten-Musik-WAV — Einzelgains möglich."}{" "}
+                ? "Umgebungston kommt aus dem Video-Draft als eine gemeinsame Tonspur (Rollen nicht einzeln trennbar)."
+                : "Separate Umgebungsgeräusche plus Musik-WAV — Einzelgains möglich."}{" "}
               Fehlt brauchbarer Ton, als Testlauf mit Beispieldaten markieren oder auf Ersatz warten.
             </p>
             {run.wizard.audio_source ? (
@@ -871,7 +897,7 @@ export default function App() {
                   ) : (
                     <p className="mt-2 text-sm text-ash">{opt.note ?? "Keine Datei"}</p>
                   )}
-                  {opt.kind === "music" ? (
+                  {opt.kind === "music" && musicGainDb != null ? (
                     <label className="mt-4 block space-y-2">
                       <span className="text-xs uppercase tracking-[0.18em] text-ash">
                         Musik-Lautstärke ({musicGainDb} dB)
@@ -901,6 +927,10 @@ export default function App() {
                         <p className="text-xs text-ash">{opt.note}</p>
                       ) : null}
                     </label>
+                  ) : opt.kind === "music" ? (
+                    <p className="mt-3 text-xs text-ash">
+                      Lautstärke erscheint nach „Audio laden“ (Wert aus API).
+                    </p>
                   ) : null}
                   {opt.kind === "clip" ? (
                     <label className="mt-4 block space-y-2">
