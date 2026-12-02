@@ -247,7 +247,7 @@ def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, An
 
 
 def _research_via_api(topic: str, key: str) -> dict[str, Any]:
-    query = f"{topic} youtube loop video"
+    query = (topic or "").strip()
     params = urlencode(
         {
             "part": "snippet",
@@ -344,7 +344,7 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
 
 def _research_via_html(topic: str) -> dict[str, Any]:
     """Fallback only when no API key is configured."""
-    query = f"{topic} youtube loop video"
+    query = (topic or "").strip()
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
     result: dict[str, Any] = {
         "query": query,
