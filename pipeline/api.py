@@ -59,6 +59,7 @@ from .models import RunManifest, Stage
 from .prompt_builder import (
     apply_prompt_overrides,
     build_and_write,
+    hard_rules_report,
     read_prompt_files,
 )
 from .provenance import (
@@ -1141,18 +1142,22 @@ def get_prompts(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     prompts = read_prompt_files(Path(manifest.run_dir))
     wizard = _wizard(manifest)
+    merged = prompts or wizard.get("prompts") or {}
     return {
         "run_id": run_id,
-        "prompts": prompts or wizard.get("prompts") or {},
+        "prompts": merged,
         "source": wizard.get("prompt_source"),
         "slots": wizard.get("prompt_slots") or {},
         "edited": bool(wizard.get("prompts_edited")),
+        "hard_rules": hard_rules_report(
+            {k: str(merged.get(k) or "") for k in ("scene", "seedance", "thumbnail")}
+        ),
     }
 
 
 @app.put("/api/runs/{run_id}/prompts")
 def update_prompts(run_id: str, body: PromptsUpdateBody) -> dict[str, Any]:
-    """Edit scene/seedance/thumbnail prompts before Higgsfield submit."""
+    """Edit prompts; hard Guru rules are re-enforced on save (manual edits too)."""
     manifest = _load(run_id)
     overrides = {
         k: v
@@ -1172,14 +1177,18 @@ def update_prompts(run_id: str, body: PromptsUpdateBody) -> dict[str, Any]:
     theme.thumbnail_prompt = current.get("thumbnail") or theme.thumbnail_prompt
     write_generation_plan(Path(manifest.run_dir), theme, manifest.duration_minutes)
     _invalidate_downstream(manifest, from_scene=True)
+    rules = hard_rules_report(current)
     _set_wizard(
         manifest,
         prompts=current,
         prompts_edited=True,
+        hard_rules=rules,
         step=max(int(_wizard(manifest).get("step") or 3), 3),
     )
     save_manifest(manifest)
-    return _run_payload(manifest)
+    payload = _run_payload(manifest)
+    payload["hard_rules"] = rules
+    return payload
 
 
 @app.post("/api/runs/{run_id}/scenes/select")

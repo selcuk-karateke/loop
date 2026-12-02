@@ -64,7 +64,11 @@ SCENE_TEMPLATE = (
 )
 
 SEEDANCE_TEMPLATE = (
-    "Animiere die Szene mit fester Kamera (kein Zoom, kein Schwenk). "
+    "Animiere die Szene in 16:9 mit fester Kamera (kein Zoom, kein Schwenk). "
+    "Fensterregel bleibt: warm innen / kalt außen. "
+    "Genau ein Ankerobjekt bleibt zentral und stabil. "
+    "Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. "
+    "Keine Personen, keine Menschen. "
     "Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; "
     "die Szene kehrt fließend zur Ausgangskomposition zurück — "
     "geeignet für saubere Loop-Übergänge ohne Geisterbild. "
@@ -79,12 +83,14 @@ SEEDANCE_TEMPLATE = (
 
 THUMBNAIL_TEMPLATE = (
     "Verwende das ausgewählte Szenenbild als Referenz. "
-    "Behalte Motiv und Komposition bei. "
-    "Hebe das Ankerobjekt ({motiv}) mit Licht und Kontrast hervor, "
+    "Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. "
+    "Fensterregel sichtbar: warm innen / kalt außen. "
+    "Hebe das eine Ankerobjekt ({motiv}) mit Licht und Kontrast hervor, "
     "damit es auch klein erkennbar ist. "
     "Ausgabe in 16:9. "
     "Kurzer Thumbnail-Text (2–4 Wörter) gut lesbar im Bild, "
     "passend zum Thema „{thema}“ — wie im Creator-Schlafvideo-Workflow. "
+    "Keine Personen, keine Menschen. "
     "Keine langen Sätze, keine Logos außer dem kurzen Titeltext."
 )
 
@@ -115,23 +121,46 @@ def missing_hard_rules(text: str) -> list[str]:
     folded = _fold_rules(text)
     missing: list[str] = []
     for rule_id, needles in HARD_RULE_CHECKS:
-        if not any(n in folded for n in needles):
+        if not any(_fold_rules(n) in folded for n in needles):
             missing.append(rule_id)
     return missing
+
+
+def hard_rules_report(prompts: dict[str, str]) -> dict[str, Any]:
+    """Per-prompt missing-rule report for API/UI after edits."""
+    out: dict[str, Any] = {}
+    for key in PROMPT_FILES:
+        if key not in prompts:
+            continue
+        miss = missing_hard_rules(str(prompts.get(key) or ""))
+        out[key] = {
+            "ok": not miss,
+            "missing": miss,
+        }
+    out["ok"] = bool(out) and all(
+        bool(out[k]["ok"]) for k in PROMPT_FILES if k in out
+    )
+    return out
 
 
 def enforce_hard_rules(text: str) -> str:
     """
     Hart verdrahten: fehlende Fenster-/Anker-/Menschen-/16:9-/Still-Regeln
     werden als Appendix angehängt (auch nach UI-Edits).
+    Idempotent: alter Appendix wird ersetzt, wenn Regeln weiter fehlen.
     """
     body = _norm(text)
+    marker = HARD_RULE_APPENDIX.strip()
     if not body:
-        return HARD_RULE_APPENDIX.strip()
-    if missing_hard_rules(body):
-        if HARD_RULE_APPENDIX.strip() not in body:
-            body = f"{body.rstrip()}{HARD_RULE_APPENDIX}"
-    return body
+        return marker
+    if not missing_hard_rules(body):
+        return body
+    if marker in body:
+        body = body.replace(marker, "").rstrip()
+    # Nach Entfernen erneut prüfen — ggf. nur Appendix reicht
+    if not missing_hard_rules(body):
+        return body
+    return f"{body.rstrip()}{HARD_RULE_APPENDIX}"
 
 
 def fill_template(template: str, slots: dict[str, str]) -> str:
@@ -216,18 +245,24 @@ def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
     meta = Path(run_dir) / "meta"
     meta.mkdir(parents=True, exist_ok=True)
     prompts = built.get("prompts") or {}
+    # Disk always stores enforced text (source of truth for later edits)
+    enforced: dict[str, str] = {}
     paths: dict[str, str] = {}
     for key, filename in PROMPT_FILES.items():
-        text = str(prompts.get(key) or "").strip() + "\n"
+        text = enforce_hard_rules(str(prompts.get(key) or ""))
+        enforced[key] = text
         path = meta / filename
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text + "\n", encoding="utf-8")
         paths[key] = str(path.relative_to(run_dir))
+    built["prompts"] = enforced
     sidecar = {
         "source": built.get("source"),
         "theme_id": built.get("theme_id"),
         "slots": built.get("slots") or {},
         "templates_used": built.get("templates_used"),
         "creator_rules_embedded": built.get("creator_rules_embedded"),
+        "hard_rules_enforced": True,
+        "hard_rules": hard_rules_report(enforced),
         "llm_slots": built.get("llm_slots"),
         "notes": built.get("notes") or [],
         "files": paths,
@@ -273,6 +308,7 @@ def apply_prompt_overrides(
             sidecar = {}
     sidecar["prompts_edited"] = True
     sidecar["hard_rules_enforced"] = True
+    sidecar["hard_rules"] = hard_rules_report(current)
     sidecar["creator_system_rules"] = CREATOR_SYSTEM_RULES.strip()
     sidecar["files"] = {k: f"meta/{PROMPT_FILES[k]}" for k in current}
     sidecar_path.write_text(
@@ -320,7 +356,7 @@ def prompts_for_generation(run_dir: Path, theme: Theme) -> dict[str, str]:
             "seedance": prompts["seedance"],
             "thumbnail": prompts["thumbnail"],
         }
-    return {
+    out = {
         "scene": enforce_hard_rules(scene),
         "seedance": enforce_hard_rules(seedance),
         "thumbnail": enforce_hard_rules(
@@ -334,3 +370,29 @@ def prompts_for_generation(run_dir: Path, theme: Theme) -> dict[str, str]:
             )
         ),
     }
+    # Persist if enforcement changed disk content (manual strip / stale files)
+    dirty = False
+    meta = Path(run_dir) / "meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    for key, filename in PROMPT_FILES.items():
+        path = meta / filename
+        prev = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+        if prev != out[key]:
+            path.write_text(out[key] + "\n", encoding="utf-8")
+            dirty = True
+    if dirty:
+        sidecar_path = meta / "prompts.json"
+        sidecar: dict[str, Any] = {}
+        if sidecar_path.exists():
+            try:
+                sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                sidecar = {}
+        sidecar["hard_rules_enforced"] = True
+        sidecar["hard_rules"] = hard_rules_report(out)
+        sidecar["creator_system_rules"] = CREATOR_SYSTEM_RULES.strip()
+        sidecar_path.write_text(
+            json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    return out
