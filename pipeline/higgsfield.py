@@ -11,9 +11,12 @@ App must NOT burn the Open API key unless the user explicitly allows it.
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
 import os
+import re
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,10 +27,16 @@ from .access import load_project_env
 from .models import JobRecord, RunManifest, Theme
 from .provenance import record_asset, write_provenance_sidecar
 
+logger = logging.getLogger(__name__)
+
 BASE_URL = "https://api.higgsfield.ai"
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
 # How long to wait for an agent to drop meta/mcp_inbox/<kind>.result.json
 _DEFAULT_MCP_WAIT = {"scene": 300.0, "loop": 900.0, "thumbnail": 300.0}
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_URL_RE = re.compile(r"https://[^\s\"'<>]+")
 
 IMAGE_MODEL_ALIASES = {
     "soul_cinematic": "higgsfield-ai/soul/standard",
@@ -94,8 +103,15 @@ def transport_order(*, prefer_http: bool = False) -> list[str]:
     return order or ["mcp"]
 
 
+def mcp_bearer() -> str | None:
+    """Optional OAuth bearer for direct MCP HTTP (Plan-Credits wallet)."""
+    load_project_env()
+    val = (os.environ.get("HIGGSFIELD_MCP_BEARER") or "").strip()
+    return val or None
+
+
 def mcp_available() -> bool:
-    """MCP path is always usable via inbox bridge (agent drops results)."""
+    """MCP path: HTTP client and/or inbox bridge (never Open-API USD)."""
     return True
 
 
@@ -391,34 +407,402 @@ def _write_mcp_request(run_dir: Path, kind: str, payload: dict[str, Any]) -> Pat
     return path
 
 
-def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) -> dict[str, Any]:
-    """
-    MCP path: claim inbox result, call registered executor, or write request and wait.
-    Never charges the Open API Key wallet.
-    """
-    claimed = _claim_mcp_inbox(run_dir, kind, out)
-    if claimed:
-        return claimed
+def _parse_sse_jsonrpc(body: str) -> dict[str, Any] | None:
+    """Extract the last JSON-RPC message from an SSE body."""
+    last: dict[str, Any] | None = None
+    for block in body.split("\n\n"):
+        data_lines = [
+            ln[5:].strip()
+            for ln in block.splitlines()
+            if ln.startswith("data:")
+        ]
+        if not data_lines:
+            continue
+        raw = "\n".join(data_lines).strip()
+        if not raw or raw == "[DONE]":
+            continue
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(msg, dict) and ("result" in msg or "error" in msg or "id" in msg):
+            last = msg
+    return last
 
-    if _MCP_EXECUTOR is not None:
-        result = _MCP_EXECUTOR(kind, payload)
-        url = result.get("result_url")
-        local = result.get("local_path")
-        if local and Path(local).is_file():
-            out.parent.mkdir(parents=True, exist_ok=True)
-            if Path(local).resolve() != out.resolve():
-                out.write_bytes(Path(local).read_bytes())
-        elif url:
-            download_url(str(url), out)
-        else:
-            raise HiggsfieldError(
-                f"MCP-Executor lieferte keine Media für {kind}: {result}"
+
+def _tool_result_text(result: Any) -> str:
+    """Flatten MCP tools/call result into searchable text."""
+    chunks: list[str] = []
+    if isinstance(result, dict):
+        content = result.get("content")
+        if isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict):
+                    if item.get("type") == "text" and item.get("text"):
+                        chunks.append(str(item["text"]))
+                    elif "json" in item:
+                        chunks.append(json.dumps(item["json"]))
+                    else:
+                        chunks.append(json.dumps(item))
+                else:
+                    chunks.append(str(item))
+        structured = result.get("structuredContent") or result.get("structured_content")
+        if structured is not None:
+            chunks.append(json.dumps(structured))
+        if not chunks:
+            chunks.append(json.dumps(result))
+    else:
+        chunks.append(str(result))
+    return "\n".join(chunks)
+
+
+def _first_uuid(text: str) -> str | None:
+    m = _UUID_RE.search(text or "")
+    return m.group(0) if m else None
+
+
+def _first_media_url(text: str) -> str | None:
+    for m in _URL_RE.finditer(text or ""):
+        url = m.group(0).rstrip(").,;\"'")
+        if any(ext in url.lower() for ext in (".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm")):
+            return url
+        if "cloudfront.net" in url or "higgsfield" in url:
+            return url
+    return None
+
+
+class McpHttpClient:
+    """Minimal Streamable-HTTP MCP client (JSON-RPC) against MCP_URL."""
+
+    def __init__(self, url: str = MCP_URL, *, bearer: str | None = None) -> None:
+        self.url = url
+        self.bearer = bearer
+        self.session_id: str | None = None
+        self._rpc_id = 0
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.bearer:
+            headers["Authorization"] = f"Bearer {self.bearer}"
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        return headers
+
+    def _next_id(self) -> int:
+        self._rpc_id += 1
+        return self._rpc_id
+
+    def _post(
+        self, payload: dict[str, Any], *, timeout: float = 60.0
+    ) -> tuple[int, dict[str, str], str]:
+        with httpx.Client(timeout=timeout) as client:
+            res = client.post(self.url, headers=self._headers(), json=payload)
+        hdrs = {k.lower(): v for k, v in res.headers.items()}
+        return res.status_code, hdrs, res.text
+
+    def _decode_response(
+        self, status: int, headers: dict[str, str], body: str
+    ) -> dict[str, Any]:
+        if status == 401:
+            raise McpUnavailable(
+                "MCP HTTP 401 Unauthorized — HIGGSFIELD_MCP_BEARER setzen "
+                f"(OAuth Bearer für {self.url})."
             )
-        return result
+        if status >= 400:
+            raise McpUnavailable(f"MCP HTTP {status}: {body[:400]}")
+        sid = headers.get("mcp-session-id")
+        if sid:
+            self.session_id = sid
+        ctype = (headers.get("content-type") or "").lower()
+        msg: dict[str, Any] | None = None
+        if "text/event-stream" in ctype or body.lstrip().startswith("event:"):
+            msg = _parse_sse_jsonrpc(body)
+        else:
+            try:
+                parsed = json.loads(body) if body.strip() else {}
+            except json.JSONDecodeError as exc:
+                raise McpUnavailable(
+                    f"MCP-Antwort kein JSON: {body[:300]}"
+                ) from exc
+            if isinstance(parsed, dict):
+                msg = parsed
+        if not isinstance(msg, dict):
+            raise McpUnavailable(f"Leere/ungültige MCP-Antwort: {body[:300]}")
+        if msg.get("error"):
+            err = msg["error"]
+            raise McpUnavailable(f"MCP JSON-RPC error: {err}")
+        return msg
 
-    # No in-process executor: write request and poll inbox (agent fulfills via MCP tools)
-    req_path = _write_mcp_request(run_dir, kind, payload)
-    wait_s = mcp_wait_seconds(kind)
+    def initialize(self) -> dict[str, Any]:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._next_id(),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "loop-pipeline", "version": "0.1.0"},
+            },
+        }
+        status, headers, body = self._post(payload, timeout=45.0)
+        msg = self._decode_response(status, headers, body)
+        # Required notification after initialize
+        note = {
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+            "params": {},
+        }
+        try:
+            self._post(note, timeout=15.0)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("MCP initialized notification: %s", exc)
+        return msg.get("result") or {}
+
+    def call_tool(
+        self, name: str, arguments: dict[str, Any], *, timeout: float = 120.0
+    ) -> Any:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._next_id(),
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        status, headers, body = self._post(payload, timeout=timeout)
+        msg = self._decode_response(status, headers, body)
+        return msg.get("result")
+
+    def wait_job(
+        self,
+        job_id: str,
+        *,
+        timeout_seconds: float,
+        poll_window: int = 15,
+    ) -> dict[str, Any]:
+        """Poll jobs_wait until terminal or timeout."""
+        deadline = time.monotonic() + timeout_seconds
+        last_text = ""
+        while time.monotonic() < deadline:
+            window = min(poll_window, max(1, int(deadline - time.monotonic())))
+            result = self.call_tool(
+                "jobs_wait",
+                {
+                    "jobs": [{"index": 0, "job_id": job_id}],
+                    "timeout_seconds": window,
+                },
+                timeout=float(window) + 30.0,
+            )
+            text = _tool_result_text(result)
+            last_text = text
+            low = text.lower()
+            if "failed" in low and job_id.lower() in low and "completed" not in low:
+                raise HiggsfieldError(f"MCP-Job {job_id} failed: {text[:500]}")
+            url = _first_media_url(text)
+            terminal = (
+                "completed" in low
+                or "all_terminal: true" in low
+                or '"status": "completed"' in low
+                or "status:completed" in low.replace(" ", "")
+            )
+            if "in_progress" in low and not terminal:
+                time.sleep(2.0)
+                continue
+            if url and terminal:
+                return {"job_id": job_id, "result_url": url, "raw_text": text}
+            if url and "failed" not in low:
+                # Some payloads only return the URL once done
+                return {"job_id": job_id, "result_url": url, "raw_text": text}
+            time.sleep(2.0)
+        raise McpUnavailable(
+            f"MCP-Job {job_id} Timeout nach {timeout_seconds:.0f}s. "
+            f"Letzter Stand: {last_text[:400]}"
+        )
+
+
+def _mcp_upload_local_image(client: McpHttpClient, path: Path) -> str:
+    """Upload local image via MCP media_upload + PUT + media_confirm → media_id."""
+    path = Path(path)
+    if not path.is_file():
+        raise McpUnavailable(f"Scene-Datei fehlt für MCP-Upload: {path}")
+    ctype = "image/png" if path.suffix.lower() == ".png" else (
+        mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    )
+    result = client.call_tool(
+        "media_upload",
+        {"filename": path.name, "content_type": ctype},
+        timeout=60.0,
+    )
+    text = _tool_result_text(result)
+    media_id = _first_uuid(text)
+    # Prefer explicit upload URL from tool text
+    upload_url = None
+    for m in _URL_RE.finditer(text):
+        cand = m.group(0).rstrip(").,;\"'")
+        if "upload" in cand or "X-Amz-" in cand or "amazonaws" in cand:
+            upload_url = cand
+            break
+    if not media_id:
+        raise McpUnavailable(f"media_upload ohne media_id: {text[:400]}")
+    if not upload_url:
+        # Fallback: parse curl command style single quotes
+        m = re.search(r"curl[^']+'([^']+)'", text)
+        if m:
+            upload_url = m.group(1)
+    if not upload_url:
+        raise McpUnavailable(f"media_upload ohne upload_url: {text[:400]}")
+    with httpx.Client(timeout=120.0) as http:
+        put = http.put(
+            upload_url,
+            content=path.read_bytes(),
+            headers={"Content-Type": ctype},
+        )
+    if put.status_code >= 400:
+        raise McpUnavailable(
+            f"MCP media PUT fehlgeschlagen: {put.status_code} {put.text[:200]}"
+        )
+    client.call_tool(
+        "media_confirm",
+        {"type": "image", "media_id": media_id},
+        timeout=60.0,
+    )
+    return media_id
+
+
+def _default_mcp_http_executor(
+    kind: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """
+    Call Higgsfield MCP over HTTP (Plan credits). Never uses Open API Key wallet.
+    Requires HIGGSFIELD_MCP_BEARER (OAuth). Raises McpUnavailable on auth/transport errors.
+    """
+    bearer = mcp_bearer()
+    if not bearer:
+        raise McpUnavailable(
+            "Kein HIGGSFIELD_MCP_BEARER — MCP-HTTP übersprungen, Inbox-Fallback."
+        )
+    client = McpHttpClient(MCP_URL, bearer=bearer)
+    client.initialize()
+    wait_s = mcp_wait_seconds(kind if kind in _DEFAULT_MCP_WAIT else "scene")
+
+    if kind == "scene":
+        args = {
+            "params": {
+                "model": payload.get("model") or "soul_cinematic",
+                "prompt": payload.get("prompt") or "",
+                "aspect_ratio": payload.get("aspect_ratio") or "16:9",
+                "count": 1,
+            },
+            "context": "Loop pipeline scene still via MCP HTTP",
+        }
+        quality = payload.get("quality") or payload.get("resolution")
+        if quality and str(quality) in {"1.5k", "2k"}:
+            args["params"]["quality"] = str(quality)
+        submitted = client.call_tool("generate_image", args, timeout=120.0)
+        text = _tool_result_text(submitted)
+        job_id = _first_uuid(text)
+        if not job_id:
+            raise McpUnavailable(f"generate_image ohne job_id: {text[:400]}")
+        done = client.wait_job(job_id, timeout_seconds=wait_s)
+        return {
+            "request_id": job_id,
+            "job_id": job_id,
+            "result_url": done.get("result_url"),
+            "transport": "mcp_http",
+            "model": args["params"]["model"],
+        }
+
+    if kind in ("loop", "seedance", "thumbnail"):
+        if kind == "thumbnail":
+            # Thumbnail still via image model
+            args = {
+                "params": {
+                    "model": payload.get("model") or "soul_cinematic",
+                    "prompt": payload.get("prompt") or "",
+                    "aspect_ratio": payload.get("aspect_ratio") or "16:9",
+                    "count": 1,
+                },
+                "context": "Loop pipeline thumbnail via MCP HTTP",
+            }
+            submitted = client.call_tool("generate_image", args, timeout=120.0)
+            text = _tool_result_text(submitted)
+            job_id = _first_uuid(text)
+            if not job_id:
+                raise McpUnavailable(f"generate_image ohne job_id: {text[:400]}")
+            done = client.wait_job(job_id, timeout_seconds=wait_s)
+            return {
+                "request_id": job_id,
+                "job_id": job_id,
+                "result_url": done.get("result_url"),
+                "transport": "mcp_http",
+            }
+
+        medias: list[dict[str, str]] = []
+        scene_path = payload.get("scene_path")
+        if scene_path:
+            media_id = _mcp_upload_local_image(client, Path(str(scene_path)))
+            medias.append({"value": media_id, "role": "start_image"})
+            medias.append({"value": media_id, "role": "end_image"})
+        args = {
+            "params": {
+                "model": payload.get("model") or "seedance_2_5",
+                "mode": payload.get("mode") or "omni_reference",
+                "prompt": payload.get("prompt") or "",
+                "aspect_ratio": payload.get("aspect_ratio") or "16:9",
+                "duration": int(payload.get("duration") or 5),
+                "draft": bool(payload.get("draft", True)),
+                "generate_audio": bool(payload.get("generate_audio", True)),
+            },
+            "context": "Loop pipeline Seedance draft via MCP HTTP",
+        }
+        if medias:
+            args["params"]["medias"] = medias
+        submitted = client.call_tool("generate_video", args, timeout=180.0)
+        text = _tool_result_text(submitted)
+        job_id = _first_uuid(text)
+        if not job_id:
+            raise McpUnavailable(f"generate_video ohne job_id: {text[:400]}")
+        done = client.wait_job(job_id, timeout_seconds=wait_s)
+        return {
+            "request_id": job_id,
+            "job_id": job_id,
+            "result_url": done.get("result_url"),
+            "transport": "mcp_http",
+            "model": args["params"]["model"],
+        }
+
+    raise McpUnavailable(f"Unbekannter MCP-Kind: {kind}")
+
+
+def _ensure_default_mcp_executor() -> None:
+    """Wire HTTP MCP client as default executor if nothing else is registered."""
+    global _MCP_EXECUTOR
+    if _MCP_EXECUTOR is None:
+        _MCP_EXECUTOR = _default_mcp_http_executor
+
+
+def _apply_executor_result(
+    result: dict[str, Any], out: Path
+) -> dict[str, Any]:
+    url = result.get("result_url")
+    local = result.get("local_path")
+    if local and Path(local).is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if Path(local).resolve() != out.resolve():
+            out.write_bytes(Path(local).read_bytes())
+    elif url:
+        download_url(str(url), out)
+    else:
+        raise HiggsfieldError(
+            f"MCP-Executor lieferte keine Media: {result}"
+        )
+    return result
+
+
+def _poll_mcp_inbox(
+    run_dir: Path, kind: str, out: Path, *, wait_s: float
+) -> dict[str, Any]:
     deadline = time.time() + wait_s
     while time.time() < deadline:
         claimed = _claim_mcp_inbox(run_dir, kind, out)
@@ -427,10 +811,76 @@ def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) ->
         time.sleep(2.0)
     raise McpUnavailable(
         f"MCP-Auftrag wartet auf Cursor/Higgsfield-MCP "
-        f"({req_path.name}, {wait_s:.0f}s Timeout). "
+        f"({kind}.request.json, {wait_s:.0f}s Timeout). "
         f"Kein Open-API-Fallback — Plan-Credits statt API-USD. "
         f"MCP_URL={MCP_URL}"
     )
+
+
+def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) -> dict[str, Any]:
+    """
+    MCP path (never Open-API USD):
+      1) claim existing inbox result
+      2) call registered executor (default: HTTP MCP client → MCP_URL)
+      3) on HTTP/auth failure: write inbox request + poll (agent bridge fallback)
+    HIGGSFIELD_ALLOW_HTTP only gates the separate Open API transport, not this path.
+    """
+    _ensure_default_mcp_executor()
+
+    claimed = _claim_mcp_inbox(run_dir, kind, out)
+    if claimed:
+        return claimed
+
+    # Always persist the request for observability / agent fallback
+    req_path = _write_mcp_request(run_dir, kind, payload)
+    wait_s = mcp_wait_seconds(kind)
+    http_errors: list[str] = []
+
+    if _MCP_EXECUTOR is not None:
+        try:
+            result = _MCP_EXECUTOR(kind, payload)
+            applied = _apply_executor_result(result, out)
+            # Mirror success into inbox for debugging / re-claim
+            inbox = _mcp_inbox_dir(run_dir)
+            (inbox / f"{kind}.result.json").write_text(
+                json.dumps(
+                    {
+                        "request_id": applied.get("request_id")
+                        or applied.get("job_id")
+                        or str(uuid.uuid4()),
+                        "result_url": applied.get("result_url"),
+                        "local_path": str(out),
+                        "transport": applied.get("transport") or "mcp_executor",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return applied
+        except McpUnavailable as exc:
+            http_errors.append(str(exc))
+            logger.warning(
+                "MCP-HTTP fehlgeschlagen (%s) — Inbox-Fallback: %s", kind, exc
+            )
+        except Exception as exc:  # noqa: BLE001
+            http_errors.append(f"{type(exc).__name__}: {exc}")
+            logger.warning(
+                "MCP-Executor Fehler (%s) — Inbox-Fallback: %s", kind, exc
+            )
+
+    # Fallback: agent / Cursor fills inbox while we poll
+    try:
+        return _poll_mcp_inbox(run_dir, kind, out, wait_s=wait_s)
+    except McpUnavailable as exc:
+        detail = f"{exc}"
+        if http_errors:
+            detail = (
+                "MCP-HTTP: "
+                + " | ".join(http_errors)
+                + f" — danach Inbox: {exc} (request={req_path.name})"
+            )
+        raise McpUnavailable(detail) from exc
 
 
 def generate_scene_still(
@@ -768,3 +1218,7 @@ def generate_assets(
         "http_allowed": http_allowed(),
         "jobs": [j.model_dump() for j in manifest.jobs[-3:]],
     }
+
+
+# Default: pipeline speaks MCP over HTTP (Plan credits). Open API remains opt-in.
+_ensure_default_mcp_executor()
