@@ -25,6 +25,16 @@ Env:
 
 Publish-Job pollbar über `GET /api/jobs/{id}`. Ergebnis enthält `youtube.url` / `video_id`.
 
+## 403 access_denied / „Überprüfung nicht abgeschlossen“
+
+Die OAuth-App (z. B. „kawai-labs-website“) steht oft auf **Testing**. Dann dürfen nur **Testnutzer** den Consent sehen.
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → APIs & Services → **OAuth consent screen**
+2. **Test users** → Add users → deine Google-Adresse → Save
+3. Erneut in Loop „Mit YouTube verbinden“ (ggf. Inkognito / anderer Account vermeiden)
+
+Production freischalten ist optional und kann eine Google-Verifizierung brauchen.
+
 ## Quota
 
 Siehe README-Abschnitt „YouTube OAuth Upload“. Kurz:

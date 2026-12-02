@@ -47,7 +47,9 @@ Recherche und Upload sind **zwei getrennte Zugänge**:
 2. OAuth-Client (Web application), Redirect URI z. B.  
    `http://127.0.0.1:4317/api/youtube/oauth/callback`  
 3. Werte in `.env` (siehe `.env.example`), API neu starten  
-4. In Schritt 7 „Auf YouTube veröffentlichen“ → Consent → erneuter Klick lädt hoch  
+4. In Schritt 7 „Mit YouTube verbinden“ → Consent → danach „Auf YouTube veröffentlichen“  
+
+**Wichtig (403 `access_denied`):** Steht der OAuth-Zustimmungsbildschirm auf **Testing**, dürfen nur eingetragene **Testnutzer** einloggen. In Google Cloud → OAuth consent screen → Test users die eigene Gmail-Adresse hinzufügen und speichern. Ohne das: „Überprüfung durch Google wurde nicht abgeschlossen“. Production-Veröffentlichung ist optional und oft prüfungspflichtig.
 
 Tokens liegen unter `cache/youtube_oauth/` (gitignore). Ohne Client-ID/Secret zeigt der Button den Setup-Text — es gibt keinen Dummy-Upload.
 
