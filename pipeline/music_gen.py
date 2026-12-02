@@ -199,8 +199,10 @@ def generate_loopable_music_wav(
     fade_in = 1.2
     fade_out_start = max(0.0, seconds - 1.2)
     # Kill motor-band rumble; keep soft piano body; gentle ceiling.
+    # 200 Hz highpass: C3 fundamental (~131) is attenuated on purpose —
+    # chord colour lives in 3rds/5ths/octaves above the rumble band.
     af = (
-        "highpass=f=150,"
+        "highpass=f=200:poles=2,"
         "lowpass=f=4500,"
         f"afade=t=in:st=0:d={fade_in},"
         f"afade=t=out:st={fade_out_start:.3f}:d=1.2,"
