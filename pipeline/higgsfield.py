@@ -1,14 +1,19 @@
-"""Official Open Higgsfield HTTP client (submit / poll / download / finalize).
+"""Higgsfield generation with MCP-first fallback to Open HTTP API.
 
-Auth: Authorization: Key <KEY_ID:KEY_SECRET>
-Env: HIGGSFIELD_API_KEY or HF_KEY (full credential), optional HF_API_KEY+HF_API_SECRET.
+Transports (default order: mcp → http):
+  - mcp: Ultra/plan credits via Cursor MCP executor or inbox bridge
+  - http: Open API Key wallet (HIGGSFIELD_API_KEY / HF_KEY = KEY_ID:KEY_SECRET)
+
+See docs/cost-mcp-vs-api.md — MCP and HTTP are separate wallets.
 """
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +24,7 @@ from .models import JobRecord, RunManifest, Theme
 from .provenance import record_asset, write_provenance_sidecar
 
 BASE_URL = "https://api.higgsfield.ai"
+MCP_URL = "https://mcp.higgsfield.ai/mcp"
 
 IMAGE_MODEL_ALIASES = {
     "soul_cinematic": "higgsfield-ai/soul/standard",
@@ -39,6 +45,103 @@ class HiggsfieldError(RuntimeError):
     pass
 
 
+class McpUnavailable(HiggsfieldError):
+    """MCP transport not usable in this process — caller should try HTTP."""
+
+
+# Optional injectable executor for Cursor agents:
+#   register_mcp_executor(fn) where fn(kind, payload) -> dict with
+#   request_id / job_id and result_url or local_path.
+_MCP_EXECUTOR: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
+
+
+def register_mcp_executor(
+    fn: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+) -> None:
+    """Register or clear the MCP-side generate callback (agent process only)."""
+    global _MCP_EXECUTOR
+    _MCP_EXECUTOR = fn
+
+
+def transport_order() -> list[str]:
+    """Default: prefer MCP (Ultra plan credits), then Open HTTP API."""
+    load_project_env()
+    raw = (os.environ.get("HIGGSFIELD_TRANSPORT_ORDER") or "mcp,http").strip()
+    order = [p.strip().lower() for p in raw.split(",") if p.strip()]
+    return order or ["mcp", "http"]
+
+
+def mcp_available() -> bool:
+    """True if an MCP executor is registered or an inbox result can be claimed."""
+    if _MCP_EXECUTOR is not None:
+        return True
+    # Bearer alone is not enough to speak MCP tool protocol from Python;
+    # still signal "configured for agent bridge".
+    return bool((os.environ.get("HIGGSFIELD_MCP_BEARER") or "").strip())
+
+
+def configured() -> bool:
+    """True if at least one transport can attempt generation."""
+    return mcp_available() or bool(api_key())
+
+
+def _with_transport_fallback(
+    *,
+    kind: str,
+    mcp_fn: Callable[[], Path],
+    http_fn: Callable[[], Path],
+) -> Path:
+    """Try transports in order; MCP failures fall through to HTTP."""
+    errors: list[str] = []
+    for transport in transport_order():
+        try:
+            if transport == "mcp":
+                path = mcp_fn()
+                _note_transport(kind, "mcp")
+                return path
+            if transport == "http":
+                if not api_key():
+                    raise HiggsfieldError("HTTP-Transport: kein API-Key")
+                path = http_fn()
+                _note_transport(kind, "http")
+                return path
+            errors.append(f"Unbekannter Transport: {transport}")
+        except McpUnavailable as exc:
+            errors.append(f"mcp: {exc}")
+            continue
+        except HiggsfieldError as exc:
+            # Credits / auth on one wallet → try the other
+            msg = str(exc)
+            if transport == "mcp":
+                errors.append(f"mcp: {msg}")
+                continue
+            if transport == "http" and "not_enough_credits" in msg.lower():
+                errors.append(f"http: {msg}")
+                continue
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if transport == "mcp":
+                errors.append(f"mcp: {type(exc).__name__}: {exc}")
+                continue
+            raise
+    raise HiggsfieldError(
+        f"Kein Transport erfolgreich für {kind}. Versuche: " + " | ".join(errors)
+    )
+
+
+_LAST_TRANSPORT: dict[str, str] = {}
+
+
+def _note_transport(kind: str, name: str) -> None:
+    _LAST_TRANSPORT[kind] = name
+
+
+def last_transport(kind: str | None = None) -> dict[str, str] | str | None:
+    if kind:
+        return _LAST_TRANSPORT.get(kind)
+    return dict(_LAST_TRANSPORT)
+
+
 def api_key() -> str | None:
     load_project_env()
     for name in ("HIGGSFIELD_API_KEY", "HF_KEY", "HF_CREDENTIALS"):
@@ -55,10 +158,6 @@ def api_key() -> str | None:
         if val:
             return val
     return None
-
-
-def configured() -> bool:
-    return bool(api_key())
 
 
 def _headers() -> dict[str, str]:
@@ -207,63 +306,174 @@ def resolve_video_model(theme: Theme) -> str:
     return VIDEO_MODEL_ALIASES.get(alias, alias)
 
 
+def _mcp_inbox_dir(run_dir: Path) -> Path:
+    d = run_dir / "meta" / "mcp_inbox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _claim_mcp_inbox(run_dir: Path, kind: str, out: Path) -> dict[str, Any] | None:
+    """
+    If an agent already dropped meta/mcp_inbox/<kind>.result.json (+ media), claim it.
+    Result JSON: {request_id, result_url?, local_path?}
+    """
+    inbox = _mcp_inbox_dir(run_dir)
+    result_path = inbox / f"{kind}.result.json"
+    if not result_path.exists():
+        return None
+    data = json.loads(result_path.read_text(encoding="utf-8"))
+    src = data.get("local_path")
+    url = data.get("result_url")
+    if src and Path(src).is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(Path(src).read_bytes())
+        return data
+    if url:
+        download_url(str(url), out)
+        return data
+    media = inbox / f"{kind}.bin"
+    if media.is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(media.read_bytes())
+        return data
+    return None
+
+
+def _write_mcp_request(run_dir: Path, kind: str, payload: dict[str, Any]) -> Path:
+    inbox = _mcp_inbox_dir(run_dir)
+    path = inbox / f"{kind}.request.json"
+    path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) -> dict[str, Any]:
+    """Run registered MCP executor or raise McpUnavailable for HTTP fallback."""
+    claimed = _claim_mcp_inbox(run_dir, kind, out)
+    if claimed:
+        return claimed
+
+    if _MCP_EXECUTOR is None:
+        _write_mcp_request(run_dir, kind, payload)
+        raise McpUnavailable(
+            f"Kein MCP-Executor registriert (Cursor CallDynamicTool). "
+            f"Request liegt unter meta/mcp_inbox/{kind}.request.json — "
+            f"HTTP-Fallback wird versucht. MCP_URL={MCP_URL}"
+        )
+
+    result = _MCP_EXECUTOR(kind, payload)
+    url = result.get("result_url")
+    local = result.get("local_path")
+    if local and Path(local).is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if Path(local).resolve() != out.resolve():
+            out.write_bytes(Path(local).read_bytes())
+    elif url:
+        download_url(str(url), out)
+    else:
+        raise HiggsfieldError(f"MCP-Executor lieferte keine Media für {kind}: {result}")
+    return result
+
+
 def generate_scene_still(
     manifest: RunManifest,
     theme: Theme,
     *,
     force: bool = False,
 ) -> Path:
-    """Generate or reuse raw/scene_still.png via Soul HTTP API."""
+    """Generate or reuse raw/scene_still.png — MCP first, then HTTP."""
     run_dir = Path(manifest.run_dir)
     out = run_dir / "raw" / "scene_still.png"
     if out.exists() and not force:
         return out
 
-    model = resolve_image_model(theme)
     prompt = theme.scene_prompt.strip()
-    payload = {
+    http_model = resolve_image_model(theme)
+    mcp_payload = {
+        "model": "soul_cinematic",
+        "prompt": prompt,
+        "aspect_ratio": "16:9",
+        "http_model": http_model,
+        "resolution": "1080p",
+        "save_as": str(out),
+    }
+    http_payload = {
         "prompt": prompt,
         "aspect_ratio": "16:9",
         "resolution": "1080p",
         "batch_size": 1,
         "enhance_prompt": True,
     }
-    submitted = submit(model, payload)
-    request_id = str(submitted.get("request_id") or "")
-    if not request_id:
-        raise HiggsfieldError(f"Kein request_id: {submitted}")
-    (run_dir / "meta" / "scene_request_id.txt").write_text(request_id + "\n", encoding="utf-8")
 
-    result = wait(request_id)
-    url = _image_url_from_status(result)
-    # Prefer png; URL may be jpeg — keep .png name for pipeline convention
-    download_url(url, out)
-    # If server returned jpeg bytes with png name, still ok for ffmpeg
-
-    manifest.jobs.append(
-        JobRecord(
-            job_id=request_id,
-            kind="scene",
-            model=model,
-            status="completed",
-            result_url=url,
-            local_path=str(out),
-            prompt=prompt,
+    def via_mcp() -> Path:
+        result = _invoke_mcp("scene", mcp_payload, run_dir, out)
+        request_id = str(result.get("request_id") or result.get("job_id") or "mcp-scene")
+        (run_dir / "meta" / "scene_request_id.txt").write_text(
+            request_id + "\n", encoding="utf-8"
         )
-    )
-    record_asset(
-        manifest,
-        path=out,
-        kind="scene",
-        source="higgsfield_http",
-        prompt=prompt,
-        model=model,
-        settings=payload,
-        inputs={},
-        request_id=request_id,
-    )
-    write_provenance_sidecar(manifest)
-    return out
+        manifest.jobs.append(
+            JobRecord(
+                job_id=request_id,
+                kind="scene",
+                model="soul_cinematic",
+                status="completed",
+                result_url=result.get("result_url"),
+                local_path=str(out),
+                prompt=prompt,
+            )
+        )
+        record_asset(
+            manifest,
+            path=out,
+            kind="scene",
+            source="higgsfield_mcp",
+            prompt=prompt,
+            model="soul_cinematic",
+            settings=mcp_payload,
+            inputs={},
+            request_id=request_id,
+        )
+        write_provenance_sidecar(manifest)
+        return out
+
+    def via_http() -> Path:
+        submitted = submit(http_model, http_payload)
+        request_id = str(submitted.get("request_id") or "")
+        if not request_id:
+            raise HiggsfieldError(f"Kein request_id: {submitted}")
+        (run_dir / "meta" / "scene_request_id.txt").write_text(
+            request_id + "\n", encoding="utf-8"
+        )
+        result = wait(request_id)
+        url = _image_url_from_status(result)
+        download_url(url, out)
+        manifest.jobs.append(
+            JobRecord(
+                job_id=request_id,
+                kind="scene",
+                model=http_model,
+                status="completed",
+                result_url=url,
+                local_path=str(out),
+                prompt=prompt,
+            )
+        )
+        record_asset(
+            manifest,
+            path=out,
+            kind="scene",
+            source="higgsfield_http",
+            prompt=prompt,
+            model=http_model,
+            settings=http_payload,
+            inputs={},
+            request_id=request_id,
+        )
+        write_provenance_sidecar(manifest)
+        return out
+
+    return _with_transport_fallback(kind="scene", mcp_fn=via_mcp, http_fn=via_http)
 
 
 def generate_seedance_draft(
@@ -273,7 +483,7 @@ def generate_seedance_draft(
     scene_path: Path | None = None,
     force: bool = False,
 ) -> Path:
-    """Generate Seedance draft (draft:true → 480p) → raw/loop.mp4."""
+    """Generate Seedance draft — MCP first, then HTTP (draft:true → 480p)."""
     run_dir = Path(manifest.run_dir)
     out = run_dir / "raw" / "loop.mp4"
     if out.exists() and not force:
@@ -283,55 +493,98 @@ def generate_seedance_draft(
     if not scene.exists():
         raise HiggsfieldError(f"Szene fehlt: {scene}")
 
-    public_url = upload_file(scene)
-    model = resolve_video_model(theme)
     prompt = theme.video_prompt.strip()
     duration = int(theme.video_duration_seconds or 5)
-    payload: dict[str, Any] = {
+    http_model = resolve_video_model(theme)
+    mcp_payload = {
+        "model": "seedance_2_5",
+        "mode": "omni_reference",
         "prompt": prompt,
-        "image_url": public_url,
-        "end_image_url": public_url,
         "duration": duration,
         "draft": True,
         "generate_audio": True,
-        "output_format": "mp4",
+        "scene_path": str(scene),
+        "save_as": str(out),
     }
-    submitted = submit(model, payload)
-    request_id = str(submitted.get("request_id") or "")
-    if not request_id:
-        raise HiggsfieldError(f"Kein request_id: {submitted}")
-    (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
-        request_id + "\n", encoding="utf-8"
-    )
 
-    result = wait(request_id, timeout_seconds=900.0)
-    url = _video_url_from_status(result)
-    download_url(url, out)
-
-    manifest.jobs.append(
-        JobRecord(
-            job_id=request_id,
-            kind="loop",
-            model=model,
-            status="completed",
-            result_url=url,
-            local_path=str(out),
-            prompt=prompt,
+    def via_mcp() -> Path:
+        result = _invoke_mcp("loop", mcp_payload, run_dir, out)
+        request_id = str(result.get("request_id") or result.get("job_id") or "mcp-loop")
+        (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
+            request_id + "\n", encoding="utf-8"
         )
-    )
-    record_asset(
-        manifest,
-        path=out,
-        kind="loop",
-        source="higgsfield_http",
-        prompt=prompt,
-        model=model,
-        settings=payload,
-        inputs={"image_url": public_url, "scene": str(scene)},
-        request_id=request_id,
-    )
-    write_provenance_sidecar(manifest)
-    return out
+        manifest.jobs.append(
+            JobRecord(
+                job_id=request_id,
+                kind="loop",
+                model="seedance_2_5",
+                status="completed",
+                result_url=result.get("result_url"),
+                local_path=str(out),
+                prompt=prompt,
+            )
+        )
+        record_asset(
+            manifest,
+            path=out,
+            kind="loop",
+            source="higgsfield_mcp",
+            prompt=prompt,
+            model="seedance_2_5",
+            settings=mcp_payload,
+            inputs={"scene": str(scene)},
+            request_id=request_id,
+        )
+        write_provenance_sidecar(manifest)
+        return out
+
+    def via_http() -> Path:
+        public_url = upload_file(scene)
+        payload: dict[str, Any] = {
+            "prompt": prompt,
+            "image_url": public_url,
+            "end_image_url": public_url,
+            "duration": duration,
+            "draft": True,
+            "generate_audio": True,
+            "output_format": "mp4",
+        }
+        submitted = submit(http_model, payload)
+        request_id = str(submitted.get("request_id") or "")
+        if not request_id:
+            raise HiggsfieldError(f"Kein request_id: {submitted}")
+        (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
+            request_id + "\n", encoding="utf-8"
+        )
+        result = wait(request_id, timeout_seconds=900.0)
+        url = _video_url_from_status(result)
+        download_url(url, out)
+        manifest.jobs.append(
+            JobRecord(
+                job_id=request_id,
+                kind="loop",
+                model=http_model,
+                status="completed",
+                result_url=url,
+                local_path=str(out),
+                prompt=prompt,
+            )
+        )
+        record_asset(
+            manifest,
+            path=out,
+            kind="loop",
+            source="higgsfield_http",
+            prompt=prompt,
+            model=http_model,
+            settings=payload,
+            inputs={"image_url": public_url, "scene": str(scene)},
+            request_id=request_id,
+        )
+        write_provenance_sidecar(manifest)
+        return out
+
+    return _with_transport_fallback(kind="loop", mcp_fn=via_mcp, http_fn=via_http)
 
 
 def finalize_seedance_draft(
@@ -405,11 +658,14 @@ def generate_assets(
     finalize: bool = False,
 ) -> dict[str, Any]:
     """
-    Unattended path: scene → Seedance draft → optional finalize.
+    Scene → Seedance draft → optional finalize.
+    Transport order: MCP (Ultra credits) then Open HTTP API.
     Reuses existing raw files unless force_* is set.
     """
     if not configured():
-        raise HiggsfieldError("Higgsfield API Key fehlt")
+        raise HiggsfieldError(
+            "Weder MCP-Executor noch HIGGSFIELD_API_KEY / HF_KEY verfügbar"
+        )
 
     scene = generate_scene_still(manifest, theme, force=force_scene)
     loop = generate_seedance_draft(
@@ -417,11 +673,14 @@ def generate_assets(
     )
     finalized = None
     if finalize:
+        # Finalize is Open-API-native; MCP finalize uses same draft_job flow when wired
         finalized = finalize_seedance_draft(manifest)
 
     return {
         "scene": str(scene),
         "loop": str(loop),
         "finalized": str(finalized) if finalized else None,
+        "transports": last_transport(),
+        "transport_order": transport_order(),
         "jobs": [j.model_dump() for j in manifest.jobs[-3:]],
     }

@@ -1,0 +1,9 @@
+{
+  "attempted_at": "2026-12-02T00:38:07.721889+00:00",
+  "transport": "mcp",
+  "model": "soul_cinematic",
+  "job_id": "428df155-4ce9-4d70-b101-ea243608ceba",
+  "submit_ok": true,
+  "balance_after_mcp_approx": 1608.87,
+  "note": "MCP billed ~0.12 credit from Ultra wallet; separate from Open API key wallet"
+}

@@ -68,5 +68,6 @@ runs/<topic>-<timestamp>/
 
 - `docs/models.md` — Modelle/Dienste (Higgsfield, OpenRouter, music_gen, FFmpeg)
 - `docs/pre-implementation.md` — sechs Korrekturen vor dem nächsten Bau (Loop bleibt eigenständig)
+- `docs/cost-mcp-vs-api.md` — MCP (Ultra-Credits) vs Open HTTP-API (USD)
 - `docs/chapters-14.md`
 - `docs/risks-and-gaps.md`
