@@ -18,7 +18,7 @@
 - Schritt 6: **Final-Loop 1080p zuerst** aus demselben freigegebenen Draft + genehmigter Mischung
   - Modus `higgsfield_same_draft` (Originalrezept: Higgsfield finalisiert denselben Draft) oder Default `local_ffmpeg_1080p` (lokale 1080p-Kodierung)
   - Final-Loop Seam-Check (≥2×), Freigabe, **erst dann** Langvideo
-- Schritt 7: Ausgabe — Thumbnail wählen; Titel/Beschreibung kopieren; Dateien **herunterladen**; optional **Auf YouTube veröffentlichen** (OAuth `youtube.upload` → `videos.insert`, Titel/Beschreibung vorbelegt). Ohne OAuth-Client: klarer Setup-Hinweis, kein stiller Ersatz
+- Schritt 7: Ausgabe — Thumbnail wählen; Titel/Beschreibung kopieren; Dateien **herunterladen**; optional **YouTube** (OAuth → Vorschau/Metadaten editieren → `videos.insert` + `thumbnails.set`). Standard nur 1080p Full/Final-Loop; Draft nur mit Opt-in. Ohne OAuth-Client: klarer Setup-Hinweis, kein stiller Ersatz
 - Beispieldaten sind in UI/Export sichtbar markiert; Export eines Sample-Runs nur nach bewusster Testlauf-Freigabe
 - Higgsfield HTTP-Worker (`pipeline/higgsfield.py`): `sleep-video generate` / `POST /api/runs/{id}/generate` — submit, poll, download, finalize; Rohdateien mit Provenance wiederverwenden
 - Seedance-Clip-Tonspur: eine Spur → nur `clip_gain_db` vs. Musik; getrennte Beds nur wenn `sfx_rain`/`sfx_fireplace` vorliegen
@@ -103,3 +103,4 @@ runs/<topic>-<timestamp>/
 - `docs/cost-mcp-vs-api.md` — MCP (Ultra-Credits) vs Open HTTP-API (USD)
 - `docs/chapters-14.md`
 - `docs/risks-and-gaps.md`
+- `docs/open-youtube-quality.md` — YouTube-Qualität: erledigt vs. kanalabhängige Offene

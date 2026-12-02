@@ -180,14 +180,11 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
     title = manifest.title or theme.title_de
     description = manifest.description or theme.description_de
     (out / "title.txt").write_text(title + "\n", encoding="utf-8")
+    # Clean copy for YouTube + downloads — no anti-upload disclaimer in description
     (out / "description.txt").write_text(
-        description
-        + "\n\n"
-        + "Tags: "
-        + ", ".join(theme.tags)
-        + "\n\n"
-        + "Hinweis: Loop veröffentlicht nichts. Dateien hier herunterladen und "
-        + "bei Bedarf selbst in YouTube Studio (o. Ä.) hochladen.\n",
+        description.strip()
+        + ("\n\nTags: " + ", ".join(theme.tags) if theme.tags else "")
+        + "\n",
         encoding="utf-8",
     )
     (out / "tags.txt").write_text("\n".join(theme.tags) + "\n", encoding="utf-8")

@@ -14,6 +14,8 @@ import {
   type RunPayload,
   type SceneOption,
   type ThumbOption,
+  type YouTubePrepare,
+  type YouTubePublishResult,
 } from "./api";
 
 const STAGES = [
@@ -73,12 +75,12 @@ export default function App() {
   const [ytPrivacy, setYtPrivacy] = useState<"private" | "unlisted" | "public">(
     "private",
   );
-  const [ytResult, setYtResult] = useState<{
-    url?: string;
-    studio_url?: string;
-    privacy_status?: string;
-    title?: string;
-  } | null>(null);
+  const [ytResult, setYtResult] = useState<YouTubePublishResult | null>(null);
+  const [ytPrepare, setYtPrepare] = useState<YouTubePrepare | null>(null);
+  const [ytTitle, setYtTitle] = useState("");
+  const [ytDescription, setYtDescription] = useState("");
+  const [ytTags, setYtTags] = useState("");
+  const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
 
   useEffect(() => {
     api
@@ -215,6 +217,19 @@ export default function App() {
       .catch(() => {
         /* optional */
       });
+    void api
+      .youtubePrepare(run.run_id, ytAllowLowQuality)
+      .then((prep) => {
+        if (cancelled) return;
+        setYtPrepare(prep);
+        if (prep.oauth) setYtOAuth(prep.oauth);
+        setYtTitle(prep.title || "");
+        setYtDescription(prep.description || "");
+        setYtTags((prep.tags || []).join(", "));
+      })
+      .catch(() => {
+        /* prepare optional until run has assets */
+      });
     if (run.wizard?.is_sample_run && !run.wizard?.allow_sample_export) {
       return () => {
         cancelled = true;
@@ -231,7 +246,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [step, run?.run_id, run?.wizard?.allow_sample_export, run?.wizard?.is_sample_run]);
+  }, [
+    step,
+    run?.run_id,
+    run?.wizard?.allow_sample_export,
+    run?.wizard?.is_sample_run,
+    ytAllowLowQuality,
+  ]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
@@ -307,14 +328,31 @@ export default function App() {
         );
         return;
       }
+      const tags = ytTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
       const res = await api.youtubePublish(run.run_id, {
         privacy_status: ytPrivacy,
-        title: output?.title?.trim() || undefined,
-        description: output?.description?.trim() || undefined,
+        title: ytTitle.trim() || output?.title?.trim() || undefined,
+        description:
+          ytDescription.trim() || output?.description?.trim() || undefined,
+        tags,
+        allow_low_quality: ytAllowLowQuality,
       });
       if (res.run) setRun(res.run);
-      if (res.youtube) setYtResult(res.youtube);
-      setLocalError(null);
+      if (res.youtube) {
+        setYtResult(res.youtube);
+        if (res.youtube.thumbnail_set === false && res.youtube.thumbnail_error) {
+          setLocalError(
+            `Upload ok, Thumbnail fehlgeschlagen: ${res.youtube.thumbnail_error}`,
+          );
+        } else {
+          setLocalError(null);
+        }
+      } else {
+        setLocalError(null);
+      }
     }, "Auf YouTube hochladen…");
 
   const milestones = useMemo(
@@ -1496,7 +1534,7 @@ export default function App() {
             {/* Always visible on step 7 — not gated on output load */}
             <div
               data-testid="youtube-publish-panel"
-              className="space-y-3 border border-mist/15 bg-panel/40 px-4 py-4"
+              className="space-y-4 border border-mist/15 bg-panel/40 px-4 py-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -1520,11 +1558,96 @@ export default function App() {
                         : "OAuth-Client fehlt"}
                 </span>
               </div>
-              <p className="text-sm text-ash">
-                Zuerst mit Google verbinden (Scope youtube.upload), dann
-                veröffentlichen. Titel und Beschreibung kommen aus dem Paket.
-                Download bleibt unabhängig davon.
-              </p>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Video-Vorschau
+                  </p>
+                  {ytPrepare?.video_url ? (
+                    <video
+                      key={ytPrepare.video_url}
+                      className="aspect-video w-full rounded border border-mist/15 bg-ink object-cover"
+                      controls
+                      preload="metadata"
+                      src={mediaUrl(ytPrepare.video_url)}
+                    />
+                  ) : (
+                    <div className="flex aspect-video items-center justify-center rounded border border-dashed border-mist/20 text-sm text-ash">
+                      Kein 1080p-Video — Final-Loop / Langvideo erzeugen
+                    </div>
+                  )}
+                  <p className="text-xs text-ash">
+                    {ytPrepare?.video
+                      ? `${ytPrepare.video.name ?? "—"} · ${
+                          ytPrepare.video.quality ?? "?"
+                        }${
+                          ytPrepare.video.height
+                            ? ` · ${ytPrepare.video.height}p`
+                            : ""
+                        }${
+                          ytPrepare.video.acceptable
+                            ? " · Upload-Qualität ok"
+                            : " · niedrige Qualität"
+                        }`
+                      : "Keine Upload-Datei gewählt"}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Thumbnail
+                  </p>
+                  {ytPrepare?.thumbnail_url ? (
+                    <img
+                      src={mediaUrl(ytPrepare.thumbnail_url)}
+                      alt="YouTube Thumbnail"
+                      className="aspect-video w-full rounded border border-mist/15 object-cover"
+                    />
+                  ) : (
+                    <div className="flex aspect-video items-center justify-center rounded border border-dashed border-mist/20 text-sm text-ash">
+                      Kein Thumbnail
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {(ytPrepare?.warnings?.length ?? 0) > 0 ? (
+                <ul className="space-y-1 rounded border border-ember/25 bg-ember/5 px-3 py-2 text-xs text-mist">
+                  {ytPrepare!.warnings.map((w) => (
+                    <li key={w.slice(0, 48)}>· {w}</li>
+                  ))}
+                </ul>
+              ) : null}
+
+              <div className="space-y-3">
+                <label className="block text-xs text-ash">
+                  Titel
+                  <input
+                    className="mt-1 w-full rounded border border-mist/20 bg-ink px-3 py-2 text-sm text-mist"
+                    value={ytTitle}
+                    maxLength={100}
+                    onChange={(e) => setYtTitle(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs text-ash">
+                  Beschreibung
+                  <textarea
+                    className="mt-1 min-h-28 w-full rounded border border-mist/20 bg-ink px-3 py-2 text-sm text-mist"
+                    value={ytDescription}
+                    onChange={(e) => setYtDescription(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs text-ash">
+                  Tags (Komma-getrennt)
+                  <input
+                    className="mt-1 w-full rounded border border-mist/20 bg-ink px-3 py-2 text-sm text-mist"
+                    value={ytTags}
+                    onChange={(e) => setYtTags(e.target.value)}
+                    placeholder="sleep, ambient, rain"
+                  />
+                </label>
+              </div>
+
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -1557,10 +1680,22 @@ export default function App() {
                     <option value="public">Öffentlich</option>
                   </select>
                 </label>
+                <label className="flex items-center gap-2 text-xs text-ash">
+                  <input
+                    type="checkbox"
+                    checked={ytAllowLowQuality}
+                    onChange={(e) => setYtAllowLowQuality(e.target.checked)}
+                  />
+                  Draft/Preview erlauben (niedrige Qualität)
+                </label>
                 <button
                   type="button"
                   data-testid="youtube-publish-btn"
-                  disabled={busy || !ytOAuth?.authorized}
+                  disabled={
+                    busy ||
+                    !ytOAuth?.authorized ||
+                    (!ytPrepare?.video?.acceptable && !ytAllowLowQuality)
+                  }
                   onClick={() => void publishToYouTube()}
                   className="rounded-md border border-ember/60 bg-ember/20 px-4 py-2 text-sm text-ember hover:bg-ember/30 disabled:opacity-40"
                 >
@@ -1592,6 +1727,7 @@ export default function App() {
                   {ytSetupOpen ? "Setup ausblenden" : "OAuth-Setup zeigen"}
                 </button>
               </div>
+
               {ytOAuth ? (
                 <p className="text-xs text-ash">
                   {ytOAuth.authorized
@@ -1612,33 +1748,50 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                 </pre>
               )}
               {ytResult?.url ? (
-                <p className="text-sm text-mist">
-                  Hochgeladen:{" "}
-                  <a
-                    className="text-ember underline"
-                    href={ytResult.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {ytResult.url}
-                  </a>
-                  {ytResult.studio_url ? (
-                    <>
-                      {" · "}
-                      <a
-                        className="text-ember underline"
-                        href={ytResult.studio_url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Studio
-                      </a>
-                    </>
-                  ) : null}
-                  {ytResult.privacy_status
-                    ? ` · ${ytResult.privacy_status}`
-                    : null}
-                </p>
+                <div className="space-y-1 rounded border border-mist/15 px-3 py-2 text-sm text-mist">
+                  <p>
+                    Hochgeladen:{" "}
+                    <a
+                      className="text-ember underline"
+                      href={ytResult.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {ytResult.url}
+                    </a>
+                    {ytResult.studio_url ? (
+                      <>
+                        {" · "}
+                        <a
+                          className="text-ember underline"
+                          href={ytResult.studio_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Studio
+                        </a>
+                      </>
+                    ) : null}
+                  </p>
+                  <p className="text-xs text-ash">
+                    {[
+                      ytResult.privacy_status,
+                      ytResult.quality || ytResult.source_quality,
+                      ytResult.file_name,
+                      ytResult.thumbnail_set === true
+                        ? "Thumbnail gesetzt"
+                        : ytResult.thumbnail_set === false
+                          ? `Thumbnail fehlgeschlagen${
+                              ytResult.thumbnail_error
+                                ? `: ${ytResult.thumbnail_error}`
+                                : ""
+                            }`
+                          : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
               ) : null}
             </div>
 

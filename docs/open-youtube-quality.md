@@ -1,21 +1,28 @@
-# Offen: YouTube-Upload-Qualität (Stand 2026-12-02, Europe/Berlin)
+# YouTube-Upload-Qualität — Stand & offene Punkte
 
-Nutzer-Feedback: Upload **technisch erfolgreich**, Ergebnis **inakzeptabel**. Morgen hier anknüpfen.
+Stand: 2026-12-02 (Europe/Berlin). Erste Mängel aus Nutzer-Feedback; App-Seite ist nachgezogen.
 
-## Mängel
+## Erledigt in der App
 
-1. **Fehlendes Titelbild / Thumbnail** — nach `videos.insert` kein brauchbares Custom-Thumbnail auf YouTube (prüfen: `thumbnails.set` mit `out/thumbnail.png` / gewählter Variante; Scope/Fehler/Quota).
-2. **Unvollständige Metadaten** — Titel, Beschreibung, Tags, Kategorie (und ggf. Sprache/Lizenz) vor Upload prüfen und vollständig aus dem Paket (`out/title.txt`, `out/description.txt`, Theme-Tags) setzen.
-3. **Schlechte Videoqualität** — Upload-Quelle prüfen: bevorzugt Langvideo/`full_*_1080p.mp4` bzw. `final_loop_1080p`, nicht Draft/Sample; Encoding/Bitrate/Auflösung im Publish-Pfad nachziehen.
+1. **Upload-Quelle** — `resolve_publish_video` bevorzugt Langvideo/`full_*.mp4` und `final_loop_1080p`; Draft/Preview nur mit `allow_low_quality` (UI-Checkbox). Prepare zeigt Qualität + Warnungen.
+2. **Metadaten** — Titel/Beschreibung/Tags editierbar in Schritt 7; Defaults aus `out/title.txt`, `out/description.txt`, Theme-Tags; Beschreibung ohne Loop-interne Download-Hinweise (`clean_youtube_description`); Kategorie `10`, Sprache `de`.
+3. **Thumbnail-Pfad** — `resolve_thumbnail` → JPEG 1280×720 via FFmpeg wenn möglich → `thumbnails.set`; UI zeigt Vorschau und nach Upload `thumbnail_set` / `thumbnail_error`.
+4. **Fehler** — Google 403 Testing / 5xx / Quota mit freundlichen Meldungen; Job-Polling verträgt kurze „Failed to fetch“-Blips (bis 8 Retries).
+5. **UI** — Panel immer in Schritt 7: OAuth-Status, Video-/Thumb-Vorschau, Metadaten-Felder, Sichtbarkeit, Publish-Ergebnis inkl. Studio-Link.
 
-## Kontext
+## Offen / abhängig von YouTube / Kanal
 
-- Flow: Schritt 7 → OAuth → `POST /api/runs/{id}/youtube/publish`
-- Code: `pipeline/youtube_upload.py` (`upload_video_file`, `resolve_publish_video`)
-- Thumbnail-Pfad wird bereits optional übergeben — Fehler vermutlich still (`thumbnail_set` / `thumbnail_error` auswerten und in UI zeigen)
+| Punkt | Warum offen | Was du tun kannst |
+|-------|-------------|-------------------|
+| Custom-Thumbnail sichtbar auf YouTube | Kanal muss für individuelle Vorschaubilder freigeschaltet sein (Telefonverifizierung in YouTube Studio). API-Fehler landet in `thumbnail_error`. | Studio → Einstellungen / Verifizierung prüfen; Upload erneut; Fehlertext in UI lesen |
+| Encoding/Bitrate „wie Streamer“ | Wir laden die erzeugte 1080p-Datei hoch; YouTube re-encodet. Schlechte Quelle = schlechter Look. | Final-Loop/Langvideo in Schritt 6 erzeugen; Draft nicht mit Checkbox erzwingen |
+| OAuth Testing 403 | Google erlaubt nur eingetragene Testnutzer | Cloud Console → OAuth consent → Test users |
+| Google Console HTTP 500 | Google-Seite, nicht Loop | Später erneut; Upload über die App bleibt unabhängig |
 
-## Akzeptanz morgen
+## Akzeptanz-Check
 
-- Custom-Thumbnail sichtbar auf YouTube
-- Titel/Beschreibung/Tags wie in Schritt 7
-- Hochgeladenes Video in akzeptabler 1080p-Qualität (nicht Draft/Sample)
+- [x] UI: Metadaten editieren, Vorschau, Status, klare Fehler
+- [x] Kein stiller Draft-Upload ohne Opt-in
+- [x] Thumbnail wird versucht und Fehler gemeldet
+- [ ] Custom-Thumb auf dem Kanal sichtbar — **Kanal-Voraussetzung**
+- [ ] Subjektive Bildqualität — hängt vom Render in Schritt 6 ab

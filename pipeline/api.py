@@ -193,6 +193,9 @@ class YouTubePublishBody(BaseModel):
     privacy_status: str = Field(default="private")
     title: str | None = None
     description: str | None = None
+    tags: list[str] | None = None
+    category_id: str = "10"
+    allow_low_quality: bool = False
 
 
 def _now() -> str:
@@ -1767,6 +1770,36 @@ def youtube_oauth_disconnect() -> dict[str, Any]:
     return {"ok": True, "status": oauth_status()}
 
 
+@app.get("/api/runs/{run_id}/youtube/prepare")
+def youtube_prepare(
+    run_id: str, allow_low_quality: bool = False
+) -> dict[str, Any]:
+    """Preview what would be uploaded: video quality, metadata, thumbnail, warnings."""
+    from .youtube_upload import prepare_publish_package
+
+    manifest = _load(run_id)
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    write_package_copy(manifest, theme)
+    run_dir = Path(manifest.run_dir)
+    pkg = prepare_publish_package(
+        run_dir,
+        title=manifest.title or "",
+        description=manifest.description or "",
+        tags=list(theme.tags or []),
+        allow_low_quality=allow_low_quality,
+    )
+    if pkg.get("thumbnail_rel"):
+        pkg["thumbnail_url"] = _media_url(run_id, pkg["thumbnail_rel"])
+    if pkg.get("video_rel"):
+        pkg["video_url"] = _media_url(run_id, pkg["video_rel"])
+    for c in pkg.get("candidates") or []:
+        rel = c.get("rel")
+        if rel:
+            c["url"] = _media_url(run_id, rel)
+    pkg["run_id"] = run_id
+    return pkg
+
+
 @app.post("/api/runs/{run_id}/youtube/publish")
 def youtube_publish(
     run_id: str, body: YouTubePublishBody | None = None
@@ -1774,12 +1807,15 @@ def youtube_publish(
     """
     Upload the run's video to YouTube (async job).
     Requires OAuth client + prior consent. Never silently skips.
+    Default: only 1080p full/final-loop (set allow_low_quality for draft).
     """
     from .youtube_upload import (
         SETUP_HELP,
+        clean_youtube_description,
         has_refresh_token,
         oauth_configured,
         resolve_publish_video,
+        resolve_thumbnail,
         upload_video_file,
     )
 
@@ -1793,39 +1829,47 @@ def youtube_publish(
     if not has_refresh_token():
         raise HTTPException(
             401,
-            "Google-Konto noch nicht verbunden — zuerst OAuth-Consent "
-            "(GET /api/youtube/oauth/start).",
+            "Google-Konto noch nicht verbunden — zuerst „Mit YouTube verbinden“.",
         )
 
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
     try:
-        video_path = resolve_publish_video(run_dir)
+        video_path, video_meta = resolve_publish_video(
+            run_dir, allow_low_quality=bool(body.allow_low_quality)
+        )
     except FileNotFoundError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    # Title / description from package copy (generated text)
-    out = run_dir / "out"
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     write_package_copy(manifest, theme)
+    out = run_dir / "out"
     title = (body.title or "").strip()
     description = (body.description or "").strip()
     if not title and (out / "title.txt").exists():
         title = (out / "title.txt").read_text(encoding="utf-8").strip()
     if not description and (out / "description.txt").exists():
-        description = (out / "description.txt").read_text(encoding="utf-8").strip()
+        description = (out / "description.txt").read_text(encoding="utf-8")
     if not title:
         title = manifest.title or manifest.topic or "Loop Video"
     if not description:
         description = manifest.description or ""
+    description = clean_youtube_description(description)
 
-    thumb = out / "thumbnail.png"
-    if not thumb.exists():
-        raw_thumb = run_dir / "raw" / "thumbnail.png"
-        thumb = raw_thumb if raw_thumb.exists() else None
+    if body.tags is not None:
+        tags = [t.strip() for t in body.tags if t and str(t).strip()][:15]
+    else:
+        tags = list(theme.tags or [])[:15]
+        if (out / "tags.txt").exists() and not tags:
+            tags = [
+                ln.strip()
+                for ln in (out / "tags.txt").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ][:15]
 
+    thumb = resolve_thumbnail(run_dir)
     privacy = body.privacy_status or "private"
-    tags = list(theme.tags or [])[:8]
+    category_id = body.category_id or "10"
 
     def work() -> dict[str, Any]:
         result = upload_video_file(
@@ -1834,9 +1878,11 @@ def youtube_publish(
             description=description,
             privacy_status=privacy,
             tags=tags,
-            thumbnail_path=thumb if isinstance(thumb, Path) else None,
+            category_id=category_id,
+            thumbnail_path=thumb,
+            run_dir=run_dir,
         )
-        # Persist publish result on wizard
+        result["source_quality"] = video_meta.get("quality")
         m = _load(run_id)
         _set_wizard(
             m,
@@ -1844,13 +1890,16 @@ def youtube_publish(
             youtube_video_id=result.get("video_id"),
             youtube_url=result.get("url"),
         )
-        m.notes.append(
-            f"YouTube upload: {result.get('url')} ({result.get('privacy_status')})"
+        note = (
+            f"YouTube upload: {result.get('url')} "
+            f"({result.get('privacy_status')}, {result.get('quality')})"
         )
+        if result.get("thumbnail_set") is False:
+            note += f" · Thumbnail fehlgeschlagen: {result.get('thumbnail_error')}"
+        m.notes.append(note)
         save_manifest(m)
         return {"run": _run_payload(m), "youtube": result}
 
-    # Custom spawn: result shape includes youtube + run
     job_id = str(uuid.uuid4())
     JOBS[job_id] = {
         "id": job_id,
@@ -1858,6 +1907,8 @@ def youtube_publish(
         "kind": "youtube_publish",
         "status": "queued",
         "created_at": _now(),
+        "video": video_meta.get("name"),
+        "quality": video_meta.get("quality"),
     }
 
     def runner() -> None:
@@ -1873,8 +1924,15 @@ def youtube_publish(
         JOBS[job_id]["finished_at"] = _now()
 
     threading.Thread(target=runner, daemon=True).start()
-    return {"job": JOBS[job_id], "run": _run_payload(manifest)}
-
+    return {
+        "job": JOBS[job_id],
+        "run": _run_payload(manifest),
+        "preview": {
+            "title": title,
+            "file": video_meta.get("name"),
+            "quality": video_meta.get("quality"),
+        },
+    }
 
 def _media_type_for(path: Path) -> str | None:
     ext = path.suffix.lower()

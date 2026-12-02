@@ -145,29 +145,46 @@ async function requestRunJob(
 
     const jobId = started.job.id;
     const runId = started.run?.run_id;
+    let transientFails = 0;
 
     for (;;) {
       await sleep(1500);
-      const job = await rawRequest<{
-        id: string;
-        status: string;
-        error?: string;
-        result?: { run?: RunPayload };
-        run_id?: string;
-      }>(`/api/jobs/${jobId}`);
+      try {
+        const job = await rawRequest<{
+          id: string;
+          status: string;
+          error?: string;
+          result?: { run?: RunPayload };
+          run_id?: string;
+        }>(`/api/jobs/${jobId}`);
+        transientFails = 0;
 
-      if (job.status === "completed") {
-        // Always refresh via GET so disk re-seed (URLs/options) is current
-        const id =
-          runId ?? job.run_id ?? job.result?.run?.run_id ?? undefined;
-        if (id) return await rawRequest<RunPayload>(`/api/runs/${id}`);
-        if (job.result?.run) return job.result.run;
-        throw new Error("Job fertig, aber kein Run in der Antwort");
+        if (job.status === "completed") {
+          // Always refresh via GET so disk re-seed (URLs/options) is current
+          const id =
+            runId ?? job.run_id ?? job.result?.run?.run_id ?? undefined;
+          if (id) return await rawRequest<RunPayload>(`/api/runs/${id}`);
+          if (job.result?.run) return job.result.run;
+          throw new Error("Job fertig, aber kein Run in der Antwort");
+        }
+        if (job.status === "failed") {
+          throw new Error(job.error || "Job fehlgeschlagen");
+        }
+        // still queued/running — keep polling under the same activity label
+      } catch (pollErr) {
+        const msg =
+          pollErr instanceof Error ? pollErr.message : String(pollErr);
+        // Tolerate short network blips while the job is still running
+        if (
+          msg.includes("Failed to fetch") ||
+          msg.includes("Keine Verbindung") ||
+          msg.includes("NetworkError")
+        ) {
+          transientFails += 1;
+          if (transientFails <= 8) continue;
+        }
+        throw pollErr;
       }
-      if (job.status === "failed") {
-        throw new Error(job.error || "Job fehlgeschlagen");
-      }
-      // still queued/running — keep polling under the same activity label
     }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
@@ -613,12 +630,23 @@ export const api = {
     request<{ ok: boolean }>("/api/youtube/oauth/disconnect", {
       method: "POST",
     }, "YouTube trennen…"),
+  youtubePrepare: (runId: string, allowLowQuality = false) =>
+    request<YouTubePrepare>(
+      `/api/runs/${runId}/youtube/prepare?allow_low_quality=${
+        allowLowQuality ? "true" : "false"
+      }`,
+      undefined,
+      "YouTube-Vorschau laden…",
+    ),
   youtubePublish: async (
     runId: string,
     body?: {
       privacy_status?: "private" | "unlisted" | "public";
       title?: string;
       description?: string;
+      tags?: string[];
+      category_id?: string;
+      allow_low_quality?: boolean;
     },
   ) => {
     beginActivity("Auf YouTube hochladen…");
@@ -626,38 +654,49 @@ export const api = {
       const started = await rawRequest<{
         job: { id: string; status: string };
         run: RunPayload;
+        preview?: { title?: string; file?: string; quality?: string };
       }>(`/api/runs/${runId}/youtube/publish`, {
         method: "POST",
         body: JSON.stringify(body ?? { privacy_status: "private" }),
       });
       const jobId = started.job.id;
+      let transientFails = 0;
       for (;;) {
         await sleep(2000);
-        const job = await rawRequest<{
-          id: string;
-          status: string;
-          error?: string;
-          result?: {
-            youtube?: {
-              video_id?: string;
-              url?: string;
-              studio_url?: string;
-              privacy_status?: string;
-              title?: string;
+        try {
+          const job = await rawRequest<{
+            id: string;
+            status: string;
+            error?: string;
+            result?: {
+              youtube?: YouTubePublishResult;
+              run?: RunPayload;
             };
-            run?: RunPayload;
-          };
-        }>(`/api/jobs/${jobId}`);
-        if (job.status === "completed") {
-          return {
-            youtube: job.result?.youtube ?? null,
-            run:
-              job.result?.run ??
-              (await rawRequest<RunPayload>(`/api/runs/${runId}`)),
-          };
-        }
-        if (job.status === "failed") {
-          throw new Error(job.error || "YouTube-Upload fehlgeschlagen");
+          }>(`/api/jobs/${jobId}`);
+          transientFails = 0;
+          if (job.status === "completed") {
+            return {
+              youtube: job.result?.youtube ?? null,
+              run:
+                job.result?.run ??
+                (await rawRequest<RunPayload>(`/api/runs/${runId}`)),
+            };
+          }
+          if (job.status === "failed") {
+            throw new Error(job.error || "YouTube-Upload fehlgeschlagen");
+          }
+        } catch (pollErr) {
+          const msg =
+            pollErr instanceof Error ? pollErr.message : String(pollErr);
+          // Job may still be running — tolerate short network blips
+          if (
+            msg.includes("Failed to fetch") ||
+            msg.includes("Keine Verbindung")
+          ) {
+            transientFails += 1;
+            if (transientFails <= 8) continue;
+          }
+          throw pollErr;
         }
       }
     } catch (e) {
@@ -669,6 +708,59 @@ export const api = {
       endActivity();
     }
   },
+};
+
+export type YouTubePublishResult = {
+  video_id?: string;
+  url?: string;
+  studio_url?: string;
+  privacy_status?: string;
+  title?: string;
+  description?: string;
+  tags?: string[];
+  thumbnail_set?: boolean | null;
+  thumbnail_error?: string | null;
+  quality?: string;
+  file_name?: string;
+  source_quality?: string;
+};
+
+export type YouTubePrepare = {
+  run_id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  category_id: string;
+  privacy_status_default: string;
+  video: {
+    name?: string;
+    rel?: string;
+    quality?: string;
+    acceptable?: boolean;
+    bytes?: number;
+    width?: number | null;
+    height?: number | null;
+    duration_seconds?: number | null;
+  } | null;
+  video_rel?: string | null;
+  video_url?: string | null;
+  thumbnail_rel?: string | null;
+  thumbnail_url?: string | null;
+  candidates?: {
+    name: string;
+    rel: string;
+    quality: string;
+    acceptable: boolean;
+    bytes: number;
+    url?: string;
+  }[];
+  warnings: string[];
+  oauth: {
+    configured: boolean;
+    authorized: boolean;
+    redirect_uri: string;
+    setup_help?: string | null;
+  };
 };
 
 export function mediaUrl(path: string | null | undefined): string | undefined {
