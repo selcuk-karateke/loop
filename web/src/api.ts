@@ -437,6 +437,7 @@ export type RunPayload = {
       proxy?: boolean;
       absolute_volume?: boolean;
       disclaimer?: string;
+      competition_disclaimer?: string;
       formula?: string;
       notes?: string[];
       series?: {
@@ -451,6 +452,26 @@ export type RunPayload = {
         avg_age_days?: number | null;
         available?: boolean;
         source_topic?: string | null;
+        competition_0_100?: number | null;
+        competition_label?: string | null;
+        competition_gini?: number | null;
+        competition_channel_count?: number | null;
+        competition_video_count?: number | null;
+        competition_large_share?: number | null;
+      }[];
+    };
+    competition_score?: {
+      ok?: boolean;
+      proxy?: boolean;
+      disclaimer?: string;
+      notes?: string[];
+      series?: {
+        keyword: string;
+        role?: string;
+        label?: string;
+        competition_0_100?: number | null;
+        competition_label?: string | null;
+        available?: boolean;
       }[];
     };
   };

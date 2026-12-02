@@ -389,6 +389,7 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
             "cache_origin",
             "trends_proxy",
             "volume_rank",
+            "competition_score",
         }
     }
     topic_s = (topic or "").strip()
@@ -1041,6 +1042,85 @@ VOLUME_RANK_DISCLAIMER = (
     "Score = (Summe Aufrufe ÷ Anzahl Treffer) × mittleres Videoalter in Tagen "
     "— hohe Aufrufe, wenige Treffer, ältere Videos → höher; dann 0–100 relativ."
 )
+COMPETITION_DISCLAIMER = (
+    "Konkurrenz-Score aus Cache-Daten, kein Live-API-Wert. "
+    "Gini der Aufrufe, Kanal-/Videoanzahl und Anteil Treffer mit ≥100k Aufrufen "
+    "(Proxy für große Kanäle — Abo-Zahlen liegen im Cache nicht vor). "
+    "Hohe Konzentration auf wenige starke Treffer = hohe Konkurrenz."
+)
+# Views threshold as stand-in for „Kanal >100k Abos“ without channels.list.
+_LARGE_CHANNEL_VIEWS_PROXY = 100_000
+
+
+def _gini_coefficient(values: list[float]) -> float:
+    """Gini 0–1 for non-negative values (0 = equal, 1 = max concentration)."""
+    cleaned = [float(v) for v in values if v is not None and float(v) >= 0]
+    n = len(cleaned)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return 0.0
+    ordered = sorted(cleaned)
+    total = sum(ordered)
+    if total <= 0:
+        return 0.0
+    weighted = sum((i + 1) * x for i, x in enumerate(ordered))
+    return max(0.0, min(1.0, (2.0 * weighted) / (n * total) - (n + 1) / n))
+
+
+def _competition_label(score_0_100: int) -> str:
+    if score_0_100 >= 70:
+        return "hoch"
+    if score_0_100 >= 40:
+        return "mittel"
+    return "niedrig"
+
+
+def _score_items_competition(items: list[Any]) -> dict[str, Any] | None:
+    """
+    Competition 0–100 from cached search rows only (no subscriber API).
+    High view-Gini + many ≥100k-view hits + few unique channels → high score.
+    """
+    if not items:
+        return None
+    views_list: list[int] = []
+    channels: list[str] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        ch = str(raw.get("channel") or "").strip()
+        if ch:
+            channels.append(ch.casefold())
+        try:
+            views = int(raw["views"]) if raw.get("views") is not None else None
+        except (TypeError, ValueError, KeyError):
+            views = None
+        if views is not None and views >= 0:
+            views_list.append(views)
+    n_videos = len(items)
+    if n_videos == 0 or not views_list:
+        return None
+    n_channels = len(set(channels)) if channels else 1
+    gini = _gini_coefficient([float(v) for v in views_list])
+    large_hits = sum(1 for v in views_list if v >= _LARGE_CHANNEL_VIEWS_PROXY)
+    large_share = large_hits / float(n_videos)
+    channel_conc = 1.0 - (float(n_channels) / float(n_videos))
+    video_pressure = min(1.0, float(n_videos) / 8.0)
+    raw = 100.0 * (
+        0.40 * gini
+        + 0.35 * large_share
+        + 0.15 * max(0.0, channel_conc)
+        + 0.10 * video_pressure
+    )
+    score_0_100 = max(0, min(100, int(round(raw))))
+    return {
+        "competition_0_100": score_0_100,
+        "competition_label": _competition_label(score_0_100),
+        "competition_gini": round(gini, 4),
+        "competition_channel_count": int(n_channels),
+        "competition_video_count": int(n_videos),
+        "competition_large_share": round(large_share, 4),
+    }
 
 
 def _score_items_volume_rank(items: list[Any]) -> dict[str, Any] | None:
@@ -1189,7 +1269,9 @@ def compute_volume_ranking_from_cache(
                 }
             )
             continue
-        metrics = _score_items_volume_rank(list(bundle["items"]))
+        item_rows = list(bundle["items"])
+        metrics = _score_items_volume_rank(item_rows)
+        competition = _score_items_competition(item_rows)
         if metrics is None:
             scored.append(
                 {
@@ -1201,6 +1283,7 @@ def compute_volume_ranking_from_cache(
                     "avg_age_days": None,
                     "source_topic": bundle.get("topic"),
                     "available": False,
+                    **(competition or {}),
                 }
             )
             continue
@@ -1208,6 +1291,7 @@ def compute_volume_ranking_from_cache(
             {
                 **spec,
                 **metrics,
+                **(competition or {}),
                 "source_topic": bundle.get("topic"),
                 "source_query": bundle.get("query"),
                 "cache_fetched_at": bundle.get("cached_at"),
@@ -1225,6 +1309,7 @@ def compute_volume_ranking_from_cache(
         }
         if current_s.casefold() not in already:
             metrics = _score_items_volume_rank(list(current_items))
+            competition = _score_items_competition(list(current_items))
             if metrics is not None:
                 scored.append(
                     {
@@ -1234,6 +1319,7 @@ def compute_volume_ranking_from_cache(
                         "label": current_s,
                         "snapshot": None,
                         **metrics,
+                        **(competition or {}),
                         "source_topic": current_s,
                         "source_query": current_s,
                         "cache_fetched_at": None,
@@ -1272,6 +1358,32 @@ def compute_volume_ranking_from_cache(
                         source_query=str(row.get("source_query") or ""),
                         cache_fetched_at=cache_fetched,
                         expires_at=expires_at,
+                        competition_0_100=(
+                            int(row["competition_0_100"])
+                            if row.get("competition_0_100") is not None
+                            else None
+                        ),
+                        competition_label=row.get("competition_label"),
+                        competition_gini=(
+                            float(row["competition_gini"])
+                            if row.get("competition_gini") is not None
+                            else None
+                        ),
+                        competition_channel_count=(
+                            int(row["competition_channel_count"])
+                            if row.get("competition_channel_count") is not None
+                            else None
+                        ),
+                        competition_video_count=(
+                            int(row["competition_video_count"])
+                            if row.get("competition_video_count") is not None
+                            else None
+                        ),
+                        competition_large_share=(
+                            float(row["competition_large_share"])
+                            if row.get("competition_large_share") is not None
+                            else None
+                        ),
                     )
             except Exception:  # noqa: BLE001
                 pass
@@ -1283,16 +1395,35 @@ def compute_volume_ranking_from_cache(
             "Kein frischer YouTube-Suchcache für die Ranking-Keywords — "
             "Ranking übersprungen (kein API-Aufruf)."
         )
+    competition_series = [
+        {
+            "keyword": r.get("keyword"),
+            "role": r.get("role"),
+            "label": r.get("label"),
+            "competition_0_100": r.get("competition_0_100"),
+            "competition_label": r.get("competition_label"),
+            "competition_gini": r.get("competition_gini"),
+            "competition_channel_count": r.get("competition_channel_count"),
+            "competition_video_count": r.get("competition_video_count"),
+            "competition_large_share": r.get("competition_large_share"),
+            "available": bool(
+                r.get("available") and r.get("competition_0_100") is not None
+            ),
+        }
+        for r in series
+    ]
     return {
         "ok": available_n > 0,
         "proxy": True,
         "absolute_volume": False,
         "disclaimer": VOLUME_RANK_DISCLAIMER,
         "formula": "(sum_views / n_results) * avg_age_days → 0–100 relativ",
+        "competition_disclaimer": COMPETITION_DISCLAIMER,
         "computed_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
         "notes": notes,
         "series": series,
+        "competition_series": competition_series,
     }
 
 
@@ -1313,10 +1444,20 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
                 isinstance(it, dict) and it.get("views") is not None for it in use_items
             ):
                 use_items = None
-        out["volume_rank"] = compute_volume_ranking_from_cache(
+        volume_rank = compute_volume_ranking_from_cache(
             current_topic=str(out.get("query") or ""),
             current_items=use_items,
         )
+        out["volume_rank"] = volume_rank
+        out["competition_score"] = {
+            "ok": any(r.get("available") for r in (volume_rank.get("competition_series") or [])),
+            "proxy": True,
+            "disclaimer": COMPETITION_DISCLAIMER,
+            "series": volume_rank.get("competition_series") or [],
+            "notes": [
+                "Nur Cache-Daten — kein channels.list / kein zusätzlicher API-Aufruf."
+            ],
+        }
     except Exception as exc:  # noqa: BLE001
         out["volume_rank"] = {
             "ok": False,
@@ -1325,6 +1466,14 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
             "disclaimer": VOLUME_RANK_DISCLAIMER,
             "error_message": str(exc),
             "notes": [str(exc)],
+            "series": [],
+            "competition_series": [],
+        }
+        out["competition_score"] = {
+            "ok": False,
+            "proxy": True,
+            "disclaimer": COMPETITION_DISCLAIMER,
+            "error_message": str(exc),
             "series": [],
         }
     return out

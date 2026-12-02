@@ -1070,7 +1070,9 @@ export default function App() {
               </button>
               <StatusHint busy={busy} label={statusLabel} />
             </div>
-            {run.research.trends_proxy || run.research.volume_rank ? (
+            {run.research.trends_proxy ||
+            run.research.volume_rank ||
+            run.research.competition_score ? (
               <div className="space-y-3 rounded-md border border-mist/15 bg-panel/60 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-ember">
                   Relativer Proxy, keine absoluten Volumen
@@ -1096,19 +1098,29 @@ export default function App() {
                       : ""}
                   </p>
                 ) : null}
+                {run.research.competition_score ||
+                run.research.volume_rank?.competition_disclaimer ? (
+                  <p className="text-sm text-ash">
+                    {run.research.competition_score?.disclaimer
+                      ?? run.research.volume_rank?.competition_disclaimer
+                      ?? "Konkurrenz-Score aus Cache-Daten."}{" "}
+                    Labels: niedrig (&lt;40), mittel (40–69), hoch (≥70).
+                  </p>
+                ) : null}
                 {run.research.trends_proxy?.error_message ? (
                   <p className="text-sm text-ember">
                     {run.research.trends_proxy.error_message}
                   </p>
                 ) : null}
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[36rem] text-left text-sm text-mist">
+                  <table className="w-full min-w-[42rem] text-left text-sm text-mist">
                     <thead className="text-xs uppercase tracking-wide text-ash">
                       <tr>
                         <th className="py-2 pr-3 font-medium">Keyword</th>
                         <th className="py-2 pr-3 font-medium">Snapshot</th>
                         <th className="py-2 pr-3 font-medium">Trend 0–100</th>
                         <th className="py-2 pr-3 font-medium">Cache-Ranking</th>
+                        <th className="py-2 pr-3 font-medium">Konkurrenz</th>
                         <th className="py-2 font-medium">Datum</th>
                       </tr>
                     </thead>
@@ -1128,6 +1140,8 @@ export default function App() {
                           const role =
                             ("role" in row ? row.role : undefined) ??
                             rank?.role;
+                          const compScore = rank?.competition_0_100;
+                          const compLabel = rank?.competition_label;
                           return (
                             <tr
                               key={row.keyword}
@@ -1165,6 +1179,26 @@ export default function App() {
                                         ({rank.result_count} Videos)
                                       </span>
                                     ) : null}
+                                  </span>
+                                ) : (
+                                  <span className="text-ash">kein Cache</span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3">
+                                {compScore != null && compLabel ? (
+                                  <span
+                                    className="tabular-nums"
+                                    title="Konkurrenz aus Cache: Gini der Aufrufe, Kanäle, ≥100k-Views-Proxy"
+                                  >
+                                    {compScore}{" "}
+                                    <span className="text-xs text-ash">
+                                      ({compLabel === "hoch"
+                                        ? "Konkurrenz: hoch"
+                                        : compLabel === "mittel"
+                                          ? "Konkurrenz: mittel"
+                                          : "Konkurrenz: niedrig"}
+                                      )
+                                    </span>
                                   </span>
                                 ) : (
                                   <span className="text-ash">kein Cache</span>

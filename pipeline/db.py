@@ -369,8 +369,14 @@ def upsert_youtube_volume_rank(
     source_query: str,
     cache_fetched_at: datetime | None,
     expires_at: datetime,
+    competition_0_100: int | None = None,
+    competition_label: str | None = None,
+    competition_gini: float | None = None,
+    competition_channel_count: int | None = None,
+    competition_video_count: int | None = None,
+    competition_large_share: float | None = None,
 ) -> None:
-    """Insert or refresh one cache-derived volume rank row."""
+    """Insert or refresh one cache-derived volume + competition rank row."""
 
     def _inner() -> None:
         with connect() as conn:
@@ -380,11 +386,17 @@ def upsert_youtube_volume_rank(
                     INSERT INTO youtube_volume_rank (
                       keyword, score_raw, score_0_100, views_sum, result_count,
                       avg_age_days, source_topic, source_query, cache_fetched_at,
-                      computed_at, expires_at
+                      computed_at, expires_at,
+                      competition_0_100, competition_label, competition_gini,
+                      competition_channel_count, competition_video_count,
+                      competition_large_share
                     ) VALUES (
                       %s, %s, %s, %s, %s,
                       %s, %s, %s, %s,
-                      NOW(), %s
+                      NOW(), %s,
+                      %s, %s, %s,
+                      %s, %s,
+                      %s
                     )
                     ON CONFLICT (keyword) DO UPDATE SET
                       score_raw = EXCLUDED.score_raw,
@@ -396,7 +408,13 @@ def upsert_youtube_volume_rank(
                       source_query = EXCLUDED.source_query,
                       cache_fetched_at = EXCLUDED.cache_fetched_at,
                       computed_at = NOW(),
-                      expires_at = EXCLUDED.expires_at
+                      expires_at = EXCLUDED.expires_at,
+                      competition_0_100 = EXCLUDED.competition_0_100,
+                      competition_label = EXCLUDED.competition_label,
+                      competition_gini = EXCLUDED.competition_gini,
+                      competition_channel_count = EXCLUDED.competition_channel_count,
+                      competition_video_count = EXCLUDED.competition_video_count,
+                      competition_large_share = EXCLUDED.competition_large_share
                     """,
                     (
                         keyword,
@@ -409,6 +427,12 @@ def upsert_youtube_volume_rank(
                         source_query,
                         cache_fetched_at,
                         expires_at,
+                        competition_0_100,
+                        competition_label,
+                        competition_gini,
+                        competition_channel_count,
+                        competition_video_count,
+                        competition_large_share,
                     ),
                 )
 
@@ -426,7 +450,10 @@ def list_youtube_volume_ranks(keywords: list[str] | None = None) -> list[dict[st
                         """
                         SELECT keyword, score_raw, score_0_100, views_sum, result_count,
                                avg_age_days, source_topic, source_query,
-                               cache_fetched_at, computed_at, expires_at
+                               cache_fetched_at, computed_at, expires_at,
+                               competition_0_100, competition_label, competition_gini,
+                               competition_channel_count, competition_video_count,
+                               competition_large_share
                         FROM youtube_volume_rank
                         WHERE expires_at > NOW() AND keyword = ANY(%s)
                         ORDER BY score_0_100 DESC, keyword
@@ -438,7 +465,10 @@ def list_youtube_volume_ranks(keywords: list[str] | None = None) -> list[dict[st
                         """
                         SELECT keyword, score_raw, score_0_100, views_sum, result_count,
                                avg_age_days, source_topic, source_query,
-                               cache_fetched_at, computed_at, expires_at
+                               cache_fetched_at, computed_at, expires_at,
+                               competition_0_100, competition_label, competition_gini,
+                               competition_channel_count, competition_video_count,
+                               competition_large_share
                         FROM youtube_volume_rank
                         WHERE expires_at > NOW()
                         ORDER BY score_0_100 DESC, keyword
@@ -457,6 +487,12 @@ def list_youtube_volume_ranks(keywords: list[str] | None = None) -> list[dict[st
             "cache_fetched_at",
             "computed_at",
             "expires_at",
+            "competition_0_100",
+            "competition_label",
+            "competition_gini",
+            "competition_channel_count",
+            "competition_video_count",
+            "competition_large_share",
         ]
         return [dict(zip(cols, row)) for row in rows]
 
