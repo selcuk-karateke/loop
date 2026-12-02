@@ -106,10 +106,22 @@ def synthesize_theme(topic: str | None = None, *, theme_id: str | None = None) -
         video_resolution_preview="480p",
         video_resolution_full="1080p",
         sfx=[],
-        music={"enabled": True, "gain_db": -12.0, "seconds": 180},
-        mix={"target_lufs": -16.0, "true_peak_db": -1.5, "music_vs_ambience_ratio": 0.5},
+        # Piano/music = feste zweite Ebene unter Ambient (leiser als Clip)
+        music={
+            "enabled": True,
+            "gain_db": -18.0,
+            "seconds": 180,
+            "role": "piano_under_ambient",
+            "layer": 2,
+        },
+        mix={
+            "target_lufs": -16.0,
+            "true_peak_db": -1.5,
+            "music_vs_ambience_ratio": 0.35,
+            "music_under_ambient_db": 6.0,
+        },
         preview={"loops": 3, "show_transitions": 2, "draft_seconds": 30},
-        full={"default_minutes": 180},
+        full={"default_minutes": 180, "minutes_min": 90, "minutes_max": 180},
     )
 
 
@@ -175,16 +187,37 @@ def find_latest_run(topic: str | None = None) -> Path | None:
 
 
 def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
+    from .upload_defaults import format_youtube_description, format_youtube_title
+
     out = Path(manifest.run_dir) / "out"
     out.mkdir(parents=True, exist_ok=True)
-    title = manifest.title or theme.title_de
-    description = manifest.description or theme.description_de
+    wizard = (manifest.research or {}).get("wizard") or {}
+    look = str(wizard.get("look") or "").strip()
+    # Prefer Guru title formula unless the user already set a custom title
+    # that already contains the midroll marker.
+    raw_title = (manifest.title or theme.title_de or "").strip()
+    if "ohne midroll" in raw_title.casefold():
+        title = raw_title
+    else:
+        title = format_youtube_title(
+            topic=manifest.topic or theme.title_de,
+            scene_hint=look or theme.title_de,
+            purpose="Zum Schlafen",
+        )
+        manifest.title = title
+    description = format_youtube_description(
+        topic=manifest.topic or theme.title_de,
+        base_description=manifest.description or theme.description_de,
+    )
     (out / "title.txt").write_text(title + "\n", encoding="utf-8")
-    # Clean copy for YouTube + downloads — no anti-upload disclaimer in description
     (out / "description.txt").write_text(
         description.strip()
         + ("\n\nTags: " + ", ".join(theme.tags) if theme.tags else "")
         + "\n",
         encoding="utf-8",
     )
-    (out / "tags.txt").write_text("\n".join(theme.tags) + "\n", encoding="utf-8")
+    tags = list(theme.tags or [])
+    for extra in ("ohne midroll", "sleep", "ambient", "loop"):
+        if extra not in {t.casefold() for t in tags}:
+            tags.append(extra)
+    (out / "tags.txt").write_text("\n".join(tags) + "\n", encoding="utf-8")

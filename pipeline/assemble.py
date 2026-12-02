@@ -252,13 +252,17 @@ def collect_mix_sources(
     music_cfg = theme.music or {}
     music_enabled = bool(music_cfg.get("enabled", True))
     if music_enabled and "music" in assets:
-        gain = (
-            music_gain_db
-            if music_gain_db is not None
-            else float(music_cfg.get("gain_db", -12.0))
+        # Fixed second layer under ambient: quieter than clip/stems by default.
+        default_music = float(music_cfg.get("gain_db", -18.0))
+        gain = music_gain_db if music_gain_db is not None else default_music
+        # Never let music sit above ambient clip default (-3) — keep under.
+        ambient_floor = max(
+            (g for _p, g in sources),
+            default=-3.0,
         )
-        # Music stays clearly audible under ambience (not drowned at -18 dB).
-        sources.append((assets["music"], gain))
+        if gain > ambient_floor - 6.0:
+            gain = ambient_floor - 6.0
+        sources.append((assets["music"], float(gain)))
     if not sources:
         raise FileNotFoundError("No audio sources (sfx/music) found")
     return sources
@@ -417,6 +421,9 @@ def build_draft_30s(
     qc["loop_transitions"] = seam_repeats - 1
     qc["draft_repeats"] = repeats
     qc["draft_unit_seconds"] = unit_dur
+    # Hard gate marker for 1080p: draft seam must exist + QC must pass
+    qc["required_before_1080p"] = True
+    qc["ok_for_1080p"] = bool(qc.get("passed")) and (seam_repeats - 1) >= 1
     (run_dir / "meta" / "qc_draft.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )

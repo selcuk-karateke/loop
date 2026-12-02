@@ -72,6 +72,14 @@ from .provenance import (
 )
 from . import niches as niches_mod
 from .research import research_topic
+from .upload_defaults import (
+    FULL_MINUTES_DEFAULT as _UPLOAD_MINUTES_DEFAULT,
+    FULL_MINUTES_MAX,
+    FULL_MINUTES_MIN,
+    clamp_full_minutes,
+    format_youtube_title,
+    upload_decisions_defaults,
+)
 
 # Local Vite UI by default — override with LOOP_CORS_ORIGINS=comma,separated
 _CORS_DEFAULT = (
@@ -92,10 +100,45 @@ app.add_middleware(
     allow_headers=["Content-Type", "Accept"],
 )
 
-FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
+FULL_MINUTES_DEFAULT = clamp_full_minutes(
+    int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", str(_UPLOAD_MINUTES_DEFAULT)))
+)
 JOBS: dict[str, dict[str, Any]] = {}
 _JOBS_LOCK = threading.Lock()
 _JOBS_MAX = 64
+
+
+def _require_draft_qc_for_1080p(manifest: RunManifest) -> dict[str, Any]:
+    """
+    Draft-Loop-QC must exist and pass before 1080p final-loop.
+    Reads meta/qc_draft.json (written by build_draft_30s).
+    """
+    run_dir = Path(manifest.run_dir)
+    qc_path = run_dir / "meta" / "qc_draft.json"
+    wizard = _wizard(manifest)
+    if wizard.get("draft_approved") is not True and wizard.get("preview_approved") is not True:
+        raise HTTPException(
+            400,
+            "30s-Draft zuerst freigeben (Draft-QC) — erst dann 1080p.",
+        )
+    if not qc_path.is_file():
+        raise HTTPException(
+            400,
+            "Draft-QC fehlt (meta/qc_draft.json). 30s-Draft erneut rendern und freigeben.",
+        )
+    try:
+        qc = json.loads(qc_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, f"Draft-QC unlesbar: {exc}") from exc
+    ok = bool(qc.get("ok_for_1080p", qc.get("passed")))
+    if not ok:
+        raise HTTPException(
+            400,
+            "Draft-QC nicht bestanden — 1080p gesperrt. "
+            f"Video={qc.get('has_video')} Audio={qc.get('has_audio')} "
+            f"Silence={qc.get('silence_events')} Freeze={qc.get('freeze_events')}.",
+        )
+    return qc
 
 
 def _redact_error(text: str) -> str:
@@ -183,7 +226,10 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
 class StartBody(BaseModel):
     topic: str = ""
     look: str = ""
-    minutes: int = Field(default=FULL_MINUTES_DEFAULT, ge=1, le=600)
+    # Guru: Langvideo 90–180 min
+    minutes: int = Field(
+        default=FULL_MINUTES_DEFAULT, ge=FULL_MINUTES_MIN, le=FULL_MINUTES_MAX
+    )
     theme_id: str | None = None
     reuse_assets_from: str | None = None
     # Default: no auto-research on run start (topic already chosen in UI)
@@ -212,7 +258,8 @@ class ApproveBody(BaseModel):
 
 
 class MusicGainBody(BaseModel):
-    music_gain_db: float = Field(default=-12.0, ge=-40.0, le=0.0)
+    # Default: piano/music under ambient (−18)
+    music_gain_db: float = Field(default=-18.0, ge=-40.0, le=0.0)
 
 
 class ClipGainBody(BaseModel):
@@ -338,6 +385,8 @@ def health() -> dict[str, Any]:
         "ffmpeg": ffmpeg_ok,
         "error": ffmpeg_error,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
+        "full_minutes_min": FULL_MINUTES_MIN,
+        "full_minutes_max": FULL_MINUTES_MAX,
         "examples": [],
         "examples_source": "openrouter",
         "openrouter_configured": bool(openrouter_api_key()),
@@ -594,9 +643,23 @@ def create_run(body: StartBody) -> dict[str, Any]:
         prompt_slots={},
         test_mode=False,
     )
+    # Thumb: Text optional 2–4 Wörter, Wärme hoch
     manifest.decisions["thumbnail_no_text"] = False
-    manifest.decisions.setdefault("notes", {})["thumbnail_no_text"] = (
-        "Creator: kurzer Text (2–4 Wörter) im Thumbnail"
+    manifest.decisions["thumbnail_text_optional"] = True
+    manifest.decisions["thumbnail_warmth"] = "high"
+    manifest.decisions.setdefault("notes", {})["thumbnail"] = (
+        "Text optional (2–4 Wörter); Wärme hoch"
+    )
+    manifest.decisions["upload"] = upload_decisions_defaults()
+    manifest.decisions["music_layer"] = {
+        "role": "piano_under_ambient",
+        "layer": 2,
+        "default_gain_db": -18.0,
+    }
+    body.minutes = clamp_full_minutes(body.minutes)
+    manifest.duration_minutes = body.minutes
+    manifest.title = format_youtube_title(
+        topic=topic, scene_hint=body.look, purpose="Zum Schlafen"
     )
     niche_summary = {
         "ok": niche_check.get("ok"),
@@ -768,7 +831,7 @@ def _seed_options(
 
     music_path = raw / "music_bed.wav"
     music_preview = raw / "music_preview.mp3"
-    music_gain = float((theme.music or {}).get("gain_db", -12.0))
+    music_gain = float((theme.music or {}).get("gain_db", -18.0))
     if music_path.exists():
         # Prefer compact MP3 for the browser player (full WAV is ~35 MB)
         play_rel = (
@@ -780,7 +843,7 @@ def _seed_options(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": "Hintergrundmusik (3 Min, loopfähig)",
+                "label": "Piano-/Music-Layer (unter Ambient)",
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": "raw/music_bed.wav",
@@ -789,7 +852,7 @@ def _seed_options(
                 "full_url": _media_url(manifest.run_id, "raw/music_bed.wav"),
                 "sample": False,
                 "enabled_default": True,
-                "note": "Kurzvorschau im Player — volle 3-Min-WAV wird in den Draft gemischt.",
+                "note": "Zweite Ebene unter Ambient — Kurzvorschau; volle WAV im Draft.",
                 "duration_seconds": 180,
             }
         )
@@ -798,14 +861,14 @@ def _seed_options(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": "Hintergrundmusik (3 Min, loopfähig)",
+                "label": "Piano-/Music-Layer (unter Ambient)",
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": None,
                 "url": None,
                 "sample": True,
                 "enabled_default": True,
-                "note": "Noch nicht erzeugt — „Audio laden“ erzeugt die WAV lokal.",
+                "note": "Noch nicht erzeugt — „Audio laden“ legt die zweite Ebene an.",
             }
         )
 
@@ -1344,12 +1407,12 @@ def _generate_audio_sync(run_id: str) -> dict[str, Any]:
 
     # Refresh audio option list without wiping real scene options
     _seed_options(manifest, theme, audio_only=True)
-    music_gain = float((theme.music or {}).get("gain_db", -12.0))
+    music_gain = float((theme.music or {}).get("gain_db", -18.0))
     audio_source = "clip" if clip_extracted else "separate"
     note = (
-        "audio: clip soundtrack extracted from video draft + 3min music_bed.wav"
+        "audio: Ambient-Clip + Piano-/Music-Layer darunter (3min music_bed.wav)"
         if clip_extracted
-        else "audio: separate ambience + 3min music_bed.wav (procedural loopable pad)"
+        else "audio: Ambient-Stems + Piano-/Music-Layer darunter (3min music_bed.wav)"
     )
     _invalidate_downstream(manifest, from_audio=True)
     _set_wizard(
@@ -1447,7 +1510,7 @@ def _approve_audio_draft_sync(
         music_gain = float(
             saved_gain
             if saved_gain is not None
-            else (theme.music or {}).get("gain_db", -12)
+            else (theme.music or {}).get("gain_db", -18)
         )
         result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
         manifest = load_manifest(Path(manifest.run_dir))
@@ -1573,6 +1636,22 @@ def approve_preview(run_id: str, body: ApproveBody) -> dict[str, Any]:
     draft = run_dir / "preview" / "draft_30s.mp4"
     if not draft.exists():
         raise HTTPException(400, "Kein Draft zum Freigeben — zuerst rendern")
+    qc_path = run_dir / "meta" / "qc_draft.json"
+    if not qc_path.is_file():
+        raise HTTPException(
+            400,
+            "Draft-QC fehlt — Draft erneut rendern, bevor freigeben.",
+        )
+    try:
+        qc = json.loads(qc_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, f"Draft-QC unlesbar: {exc}") from exc
+    if not bool(qc.get("ok_for_1080p", qc.get("passed"))):
+        raise HTTPException(
+            400,
+            "Draft-QC nicht bestanden — Freigabe für 1080p verweigert.",
+        )
+    manifest.qc = {**(manifest.qc or {}), **qc, "approved_for_1080p": True}
     bind_approval(
         manifest,
         stage="draft",
@@ -1599,11 +1678,14 @@ def make_final_loop(run_id: str) -> dict[str, Any]:
     wizard = _wizard(manifest)
     if wizard.get("preview_approved") is not True:
         raise HTTPException(400, "30s-Draft zuerst freigeben")
+    _require_draft_qc_for_1080p(manifest)
     return _spawn_run_job("final_loop", run_id, lambda: _make_final_loop_sync(run_id))
 
 
 def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
+    # Re-check inside job (approval/QC could change between POST and worker)
+    _require_draft_qc_for_1080p(manifest)
     wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     # Prefer Higgsfield same-draft finalize when noted; else local 1080p encode

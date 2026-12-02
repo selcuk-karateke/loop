@@ -23,7 +23,7 @@ Feste Creator-Regeln (verbindlich, nicht abschwächen):
 6) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
 7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
 8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-9) Thumbnail: kurzer Text (2–4 Wörter) im Bild, wie im Creator-Video.
+9) Thumbnail: Wärme hoch; Text optional (wenn Text: 2–4 Wörter, gut lesbar).
 """
 
 # Hard markers — if missing after LLM/UI edit, append HARD_RULE_APPENDIX.
@@ -84,14 +84,16 @@ SEEDANCE_TEMPLATE = (
 THUMBNAIL_TEMPLATE = (
     "Verwende das ausgewählte Szenenbild als Referenz. "
     "Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. "
+    "Wärme hoch: warmes Licht, goldene/amber Töne, geborgene Atmosphäre "
+    "(kein kaltes Studio-Licht im Vordergrund). "
     "Fensterregel sichtbar: warm innen / kalt außen. "
     "Hebe das eine Ankerobjekt ({motiv}) mit Licht und Kontrast hervor, "
     "damit es auch klein erkennbar ist. "
     "Ausgabe in 16:9. "
-    "Kurzer Thumbnail-Text (2–4 Wörter) gut lesbar im Bild, "
-    "passend zum Thema „{thema}“ — wie im Creator-Schlafvideo-Workflow. "
+    "Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, "
+    "passend zum Thema „{thema}“; sonst textfrei mit starker Wärme. "
     "Keine Personen, keine Menschen. "
-    "Keine langen Sätze, keine Logos außer dem kurzen Titeltext."
+    "Keine langen Sätze, keine Logos."
 )
 
 PROMPT_FILES = {

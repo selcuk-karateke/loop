@@ -512,6 +512,8 @@ def prepare_publish_package(
         "tags": tags[:15],
         "category_id": "10",
         "privacy_status_default": "private",
+        "midroll": "off",
+        "title_formula": "versprechen | ohne Midroll | szene | zweck",
         "video": video_meta,
         "video_rel": video_meta.get("rel") if video_meta else None,
         "candidates": candidates,
@@ -543,6 +545,14 @@ def upload_video_file(
     access = _refresh_access_token()
     title = (title or "Loop Video").strip()[:100]
     description = clean_youtube_description(description or "")
+    # Ensure „ohne Midroll“ intent is visible even if caller skipped package copy
+    if "ohne midroll" not in description.casefold():
+        description = (
+            description.rstrip()
+            + "\n\nOhne Midroll — durchgehende Atmosphäre zum Entspannen.\n"
+        )
+    if "ohne midroll" not in title.casefold() and len(title) < 85:
+        title = f"{title.rstrip()} | Ohne Midroll"[:100]
     body = {
         "snippet": {
             "title": title,
@@ -554,6 +564,8 @@ def upload_video_file(
         "status": {
             "privacyStatus": privacy_status,
             "selfDeclaredMadeForKids": False,
+            "embeddable": True,
+            "license": "youtube",
         },
     }
     if tags:

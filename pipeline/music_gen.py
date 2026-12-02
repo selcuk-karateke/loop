@@ -9,32 +9,33 @@ from .ffmpeg_ops import require_ffmpeg, run
 DEFAULT_SECONDS = 180.0
 PREVIEW_SECONDS = 45.0
 # Bump when the generator formula changes so existing beds get rebuilt.
-MUSIC_BED_VERSION = "3"
+# v4 = soft piano-like second layer under ambient (not a lead instrument).
+MUSIC_BED_VERSION = "4"
 
 
 def _pad_expression(*, topic: str, gain: float) -> str:
     """
-    Soft ambient pad with audible midrange (not only ~110 Hz bass).
+    Soft piano-ish pad under ambient (second mix layer).
 
-    Older versions were almost pure sub/bass sine stacks — silent on laptop
-    speakers. v3 keeps a warm root but adds fifth/octave/melody energy in the
-    220–880 Hz band that consumer speakers can reproduce.
+    Midrange partials evoke a distant piano bed; kept quieter and slower than
+    the Seedance ambience stem so rain/fireplace stay foreground.
     """
     salt = sum(ord(c) for c in (topic or "loop")) % 11
-    f0 = 146.8 + salt  # ~D3-ish root, still warm but less sub-only
+    # Soft piano register (~A2–E4-ish), warm not bright
+    f0 = 110.0 + salt * 0.7
     f_fifth = f0 * 1.5
     f_oct = f0 * 2.0
-    f_mel = f0 * 3.0  # ~air / melody sparkle
-    f_hi = f0 * 4.0
-    # Slow amplitude motion so it feels alive, not a static test tone
-    trem = "sin(2*PI*0.07*t)"
+    f_tenth = f0 * 2.5  # soft piano colour
+    f_mel = f0 * 3.0
+    # Very slow “pedal” motion — under ambient, never flashy
+    pedal = "sin(2*PI*0.045*t)"
     expr = (
-        f"{gain * 0.42:.4f}*sin(2*PI*{f0:.2f}*t)"
-        f"+{gain * 0.34:.4f}*sin(2*PI*{f_fifth:.2f}*t)"
-        f"+{gain * 0.28:.4f}*sin(2*PI*{f_oct:.2f}*t)"
-        f"+{gain * 0.18:.4f}*sin(2*PI*{f_mel:.2f}*t)*{trem}"
-        f"+{gain * 0.10:.4f}*sin(2*PI*{f_hi:.2f}*t)*sin(2*PI*0.11*t)"
-        f"+{gain * 0.08:.4f}*sin(2*PI*{f0 * 0.5:.2f}*t)*sin(2*PI*0.04*t)"
+        f"{gain * 0.38:.4f}*sin(2*PI*{f0:.2f}*t)"
+        f"+{gain * 0.30:.4f}*sin(2*PI*{f_fifth:.2f}*t)*{pedal}"
+        f"+{gain * 0.22:.4f}*sin(2*PI*{f_oct:.2f}*t)"
+        f"+{gain * 0.16:.4f}*sin(2*PI*{f_tenth:.2f}*t)*sin(2*PI*0.06*t)"
+        f"+{gain * 0.10:.4f}*sin(2*PI*{f_mel:.2f}*t)*sin(2*PI*0.09*t)"
+        f"+{gain * 0.06:.4f}*sin(2*PI*{f0 * 0.5:.2f}*t)*sin(2*PI*0.03*t)"
     )
     return expr
 

@@ -895,17 +895,21 @@ export default function App() {
             </label>
             <label className="block max-w-xs space-y-2">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Ziellänge (Minuten, Full-Render)
+                Ziellänge (Minuten, Full-Render · 90–180)
               </span>
               <input
                 type="number"
-                min={1}
-                max={600}
+                min={90}
+                max={180}
                 className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={minutes ?? ""}
                 onChange={(e) => {
                   const n = Number(e.target.value);
-                  setMinutes(Number.isFinite(n) && n > 0 ? n : null);
+                  if (!Number.isFinite(n)) {
+                    setMinutes(null);
+                    return;
+                  }
+                  setMinutes(Math.min(180, Math.max(90, n)));
                 }}
               />
             </label>
@@ -1057,7 +1061,7 @@ export default function App() {
                 [
                   ["scene", "Szenenbild · soul_cinematic"],
                   ["seedance", "Animation · Seedance"],
-                  ["thumbnail", "Thumbnail · ohne Text"],
+                  ["thumbnail", "Thumbnail · Text optional, Wärme hoch"],
                 ] as const
               ).map(([key, label]) => {
                 const value =
