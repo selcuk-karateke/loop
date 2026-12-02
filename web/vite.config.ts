@@ -12,6 +12,9 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
+        // Higgsfield / OpenRouter / FFmpeg can run for many minutes
+        timeout: 0,
+        proxyTimeout: 0,
       },
     },
   },
@@ -23,6 +26,8 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
+        timeout: 0,
+        proxyTimeout: 0,
       },
     },
   },

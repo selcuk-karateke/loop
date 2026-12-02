@@ -109,12 +109,19 @@ async function request<T>(
     }
     return (await res.json()) as T;
   } catch (e) {
-    if (e instanceof Error && !activity.lastError) {
-      setActivityError(e.message);
-    } else if (!(e instanceof Error)) {
-      setActivityError(String(e));
+    const raw = e instanceof Error ? e.message : String(e);
+    const friendly =
+      raw === "Failed to fetch" || raw === "NetworkError when attempting to fetch resource."
+        ? "Keine Verbindung zur API (Failed to fetch). Backend auf :8787 prüfen oder Seite neu laden — lange Generierungen bitte nicht abbrechen."
+        : raw;
+    if (!activity.lastError) {
+      setActivityError(friendly);
     }
-    throw e;
+    if (e instanceof Error) {
+      e.message = friendly;
+      throw e;
+    }
+    throw new Error(friendly);
   } finally {
     endActivity();
   }
