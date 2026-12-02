@@ -4,6 +4,10 @@ Stand: 2026-12-02 (Europe/Berlin) · Status: **draft** · Keine Implementierung 
 Orientierung: Manager `lib/integration-types.ts` (`CanonicalProduct` u. a.), Plan `docs/shop-manager-content-integration-plan.md`  
 Host langfristig: `DachPRO/manager` (Entity-Scope). Content-Publish ist **getrennt** von Commerce-Capabilities.
 
+## Ziel
+
+Quellenneutrales Datenmodell für Content-Medien und Publish-Pakete: ein `CanonicalMediaAsset` pro Video, Bild, Caption oder Thumb; ein `CanonicalPublishPackage` pro Zielplattform und Publish-Versuch. Felder, Status und Beispiele sind verbindlich für spätere Typen in Manager (`lib/integration-types.ts`) und für Adapter hinter `docs/specs/publish-interface.md`. Diese Spec implementiert nichts — sie legt nur die kanonischen Formen fest.
+
 ---
 
 ## Konventionen (wie Integration Layer)
@@ -318,7 +322,7 @@ interface PublishPayloadShopifyMedia {
 | Validierung fehlgeschlagen | `failed` oder bleibt `draft` | `VALIDATION_*` | Kein Adapter-Call |
 | Transient (Netz/5xx/Quota kurz) | `publishing` → Retry → ggf. `failed` | `retryable: true` | Job-Runner |
 | Permanent (403 Testing, Scope) | `failed` | `retryable: false` | UI + Consent |
-| Video ok, Thumb fehlgeschlagen | `published` | optional Warning / `error` nur Thumb | `platformRefs.thumbnailSet: false` + `warnings[]` |
+| Video ok, Thumb fehlgeschlagen | `published` | **immer** `error: null` | `platformRefs.thumbnailSet: false` + Eintrag in `warnings[]` (kein `PublishError`, auch kein `YT_THUMBNAIL_FAILED`) |
 | Doppel-Retry gleicher Key | `published` (Idempotent) | null | Bestehende `platformRefs` zurück |
 
 ### 2.3 Beispiel: YouTube-Package

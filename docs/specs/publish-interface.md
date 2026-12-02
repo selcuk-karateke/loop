@@ -36,11 +36,11 @@ YouTube   (IG / Spotify / …)
 | `target` | `PublishTarget` | ja | z. B. `"youtube"` |
 | `status` | `PublishPackageStatus` | ja | Erwartet `published` oder `failed` (oder `publishing` bei async-Ack) |
 | `platformRefs` | `PlatformPublishRefs \| null` | nein | Bei Erfolg |
-| `error` | `PublishError \| null` | nein | Bei Misserfolg oder Teilfehler |
+| `error` | `PublishError \| null` | nein | Nur bei Misserfolg des Hauptmediums; Thumb-Probleme nie hier |
 | `warnings` | `string[]` | ja | Default `[]` |
 | `durationMs` | `number \| null` | nein | Adapter-Laufzeit |
 
-**Teil-Erfolg YouTube:** `ok: true`, `status: "published"`, `platformRefs.thumbnailSet: false`, Warning + optional `error` mit Code `YT_THUMBNAIL_FAILED` nur wenn Thumb explizit verlangt war — Package bleibt published.
+**Teil-Erfolg YouTube (Thumb):** `ok: true`, `status: "published"`, `platformRefs.thumbnailSet: false`, `error: null`, plus menschenlesbarer Eintrag in `warnings[]` (z. B. Kanal nicht für Custom-Thumbs freigeschaltet). **Kein** `PublishError` und kein Fehlercode für fehlgeschlagenes Thumbnail — Thumb ist immer Warning-only.
 
 ### 2.2 `ValidationResult`
 
@@ -75,8 +75,9 @@ Stabil, UPPER_SNAKE. Adapter dürfen Prefix nutzen (`YT_`, `IG_`, …).
 | `INTERNAL` | true | Unerwarteter Adapter-Fehler |
 | `YT_UPLOAD_INIT_FAILED` | false/true | Resumable Session fehlt/fehlschlägt |
 | `YT_UPLOAD_PUT_FAILED` | true | Video-PUT fehlgeschlagen |
-| `YT_THUMBNAIL_FAILED` | false | `thumbnails.set` fehlgeschlagen (Kanal/Policy) |
 | `YT_INVALID_PRIVACY` | false | Ungültiger `privacyStatus` |
+
+Hinweis: Fehlgeschlagenes `thumbnails.set` ist **kein** Katalog-Code — nur `warnings[]` + `thumbnailSet: false` (siehe Teil-Erfolg oben).
 
 `PublishError`-Shape: siehe Asset-Spec (`code`, `message`, `retryable`, `httpStatus`, `details`).
 
@@ -90,13 +91,23 @@ TypeScript-Soll (Manager später z. B. `lib/publish/types.ts`):
 interface PublishAdapter {
   readonly target: PublishTarget;
 
-  /** Sync-Prüfung ohne Netzwerk (Assets + Payload). */
+  /**
+   * Sync-Prüfung **ohne Netzwerk**: Assets vorhanden/`ready`, Payload-Form,
+   * Qualitäts-Policy, Target-Match. Keine Token-Calls, keine Upstream-HTTP.
+   */
   validate(pkg: CanonicalPublishPackage): Promise<ValidationResult>;
+
+  /**
+   * Netzwerk-Schritt **vor** Upload: OAuth/Credentials laden, Token refresh,
+   * Scope prüfen, optional leichtes Upstream-Ping. Liefert `AUTH_*` / `NETWORK`.
+   */
+  preflight(pkg: CanonicalPublishPackage): Promise<ValidationResult>;
 
   /**
    * Veröffentlicht das Package.
    * Darf lange laufen — Aufrufer ist Job-Runner, nicht der Browser-Request.
    * Muss Idempotenz über pkg.idempotencyKey respektieren.
+   * Erwartet: `validate` und `preflight` bereits ok (oder ruft sie selbst auf).
    */
   publish(pkg: CanonicalPublishPackage): Promise<PublishResult>;
 
@@ -120,11 +131,12 @@ interface PublishAdapter {
 interface PublishPort {
   getAdapter(target: PublishTarget): PublishAdapter;
   validate(pkg: CanonicalPublishPackage): Promise<ValidationResult>;
+  preflight(pkg: CanonicalPublishPackage): Promise<ValidationResult>;
   publish(pkg: CanonicalPublishPackage): Promise<PublishResult>;
 }
 ```
 
-`PublishPort.publish` delegiert an `getAdapter(pkg.target).publish(pkg)` nach `validate`.
+`PublishPort.publish` ruft nacheinander `validate` → `preflight` → `getAdapter(pkg.target).publish(pkg)` (oder delegiert nur `publish`, wenn der Adapter intern validiert/preflightet).
 
 ---
 
@@ -132,7 +144,8 @@ interface PublishPort {
 
 | Methode | Eingabe | Erfolg | Fehler |
 |---------|---------|--------|--------|
-| `validate` | Package | `ok: true`, Package darf auf `validated` | `errors[]` mit `VALIDATION_*` / `AUTH_*` (lokal prüfbar) |
+| `validate` | Package | `ok: true` — lokal ok; Package darf auf `validated` | nur `VALIDATION_*` (kein Netzwerk, keine `AUTH_*`) |
+| `preflight` | Package (typisch nach `validate`) | `ok: true` — Auth/Token/Scope ok | `AUTH_*`, `NETWORK`, ggf. `QUOTA_EXCEEDED` |
 | `publish` | Package (`validated` oder `queued`) | `PublishResult.ok`, `platformRefs` | `PublishResult.ok: false`, `error` gesetzt |
 | `getStatus` | entity + externalId | Gespiegelter Status | `UPSTREAM_*` / `AUTH_*` |
 | `unpublish` | entity + externalId | Plattform-spezifisch | `UPSTREAM_4XX` wenn ununterstützt |
@@ -147,22 +160,31 @@ interface PublishPort {
 
 ### 5.1 Voraussetzungen
 
+**`validate` (ohne Netzwerk)**
+
+| Check | Fehlercode |
+|-------|------------|
+| Primary-Asset `kind=video`, `status=ready`, Datei lokal lesbar | `VALIDATION_*` |
+| Qualität akzeptabel oder `payload.allowLowQuality` | `VALIDATION_QUALITY` |
+| Titel non-empty ≤100; Payload-Form | `VALIDATION_PAYLOAD` |
+| `package.target === "youtube"` | `VALIDATION_TARGET_MISMATCH` |
+
+**`preflight` (Netzwerk / Credential-Store)**
+
 | Check | Fehlercode |
 |-------|------------|
 | OAuth-Client konfiguriert | `AUTH_NOT_CONFIGURED` |
 | Refresh-Token vorhanden | `AUTH_NOT_AUTHORIZED` |
 | Scope enthält `youtube.upload` | `AUTH_SCOPE_MISSING` |
-| Primary-Asset `kind=video`, `status=ready`, Datei lesbar | `VALIDATION_*` |
-| Qualität akzeptabel oder `payload.allowLowQuality` | `VALIDATION_QUALITY` |
-| Titel non-empty ≤100 | `VALIDATION_PAYLOAD` |
+| Access-Token refresh / leichtes Upstream-Ping | `AUTH_EXPIRED`, `AUTH_DENIED`, `NETWORK`, … |
 
 ### 5.2 Ablauf `publish`
 
-1. `validate`  
-2. Idempotency-Lookup  
-3. Access-Token refresh  
+1. `validate` (lokal)  
+2. `preflight` (Auth/Token)  
+3. Idempotency-Lookup  
 4. Resumable `videos.insert` (snippet + status)  
-5. Optional `thumbnails.set` (JPEG bevorzugt)  
+5. Optional `thumbnails.set` (JPEG bevorzugt) — Fehler nur als `warnings[]`, nie als `error`  
 6. `PublishResult` bauen; Package → `published` / `failed`
 
 Mapping Loop-heute → Spec: `pipeline/youtube_upload.py` (`upload_video_file`, `friendly_google_error`) wird später hinter diesen Adapter gezogen — **kein** Direktaufruf aus Manager-UI.
@@ -220,7 +242,7 @@ Fehler Testing 403:
 | 403 quota / rateLimitExceeded | `QUOTA_EXCEEDED` | true |
 | 4xx sonst | `UPSTREAM_4XX` oder `YT_*` | false |
 | 5xx | `UPSTREAM_5XX` | true |
-| Thumb 403 (Custom thumbs) | `YT_THUMBNAIL_FAILED` | false |
+| Thumb 403 (Custom thumbs) | — kein Error-Code | n/a — nur `warnings[]` + `thumbnailSet: false` |
 
 ---
 
@@ -256,8 +278,8 @@ Oder eigener Code später: `ADAPTER_NOT_IMPLEMENTED` (dann Katalog erweitern).
 
 | Schritt | Aktion |
 |---------|--------|
-| 1 | Package `validated` → `queued`, `jobId` setzen |
-| 2 | Worker: `port.publish(pkg)` |
+| 1 | Package `validate` → bei ok `validated` → `queued`, `jobId` setzen |
+| 2 | Worker: `preflight` dann `port.publish(pkg)` (oder `publish` inkl. beidem) |
 | 3 | Bei `retryable` Fehler: Backoff, Status `publishing`/`queued` |
 | 4 | Bei Erfolg/Fail: Package + Event `publish.succeeded` / `publish.failed` |
 | 5 | Prozessfluss liest echte Job-/Package-Zustände |
