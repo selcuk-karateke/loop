@@ -9,10 +9,10 @@ Das Originaltranskript lag dem Chat als Upload vor und ist hier nicht erneut abg
 | 2 | Nische & Thema wählen | `--topic` / Theme in `themes/*.yaml` |
 | 3 | Szenenkonzept & Prompt | `scene_prompt` + `meta/generation_plan.json` |
 | 4 | Standbild generieren | Higgsfield `generate_image` (z. B. `soul_cinematic`) → `raw/scene_still.png` |
-| 5 | Kurzen Video-Loop erzeugen | Higgsfield `generate_video` (`seedance_2_5`, `omni_reference` + `start_image`) → `raw/loop.mp4` |
+| 5 | Kurzen Video-Loop erzeugen | Plan: Seedance `bytedance/seedance-2.5/image-to-video`, Start**=**Ende-Bild, `draft:true` (480p), `generate_audio` → `raw/loop.mp4` + `request_id`. **Backend führt Higgsfield noch nicht selbst aus.** |
 | 6 | Umgebungsgeräusche | Seedance-Tonspur aus dem Video-Draft → `raw/sfx_clip.wav` (kein Epidemic Sound) |
-| 7 | Optionale Musik | Theme-Flag `music.enabled` (Standard aus) |
-| 8 | Thumbnail | Scene-Still oder separates Image → `out/thumbnail.png` |
+| 7 | Optionale Musik | `pipeline.music_gen` (lavfi-Pad); Naht erst nach Seam-Check behaupten |
+| 8 | Thumbnail | Szene-Still / Varianten / FFmpeg-Extract → `out/thumbnail.png` (nicht OpenRouter) |
 | 9 | FFmpeg-Compositing | `pipeline/ffmpeg_ops.py` (Mix, xfade-Loop, Loudnorm) |
 | 10 | QC (Sprünge, Klicks, Lautheit) | `qc_preview` → `meta/qc_preview.json` |
 | 11 | Kurze Vorschau (≥2 Übergänge) | `sleep-video preview` → `preview/preview.mp4` |

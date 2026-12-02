@@ -25,10 +25,16 @@ thumbnail_prompt: >
   YouTube thumbnail still of cozy cabin rainy night fireplace interior,
   warm inviting glow, large readable mood, photorealistic, 16:9, no text overlay
 image_model: soul_cinematic
+# HTTP mapping (Open Higgsfield): bytedance/seedance-2.5/image-to-video
 video_model: seedance_2_5
 video_duration_seconds: 5
+# Legacy/local preview label. For higgsfield_same_draft use draft:true → 480p + request_id.
 video_resolution_preview: 720p
+video_resolution_draft: 480p
 video_resolution_full: 1080p
+video_end_image_same_as_start: true
+video_generate_audio: true
+video_draft: true
 sfx:
   - query: "fireplace crackling fire wood cozy"
     role: fireplace
