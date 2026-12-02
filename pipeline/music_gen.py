@@ -16,8 +16,8 @@ from .ffmpeg_ops import require_ffmpeg, run
 
 DEFAULT_SECONDS = 180.0
 PREVIEW_SECONDS = 45.0
-# v6 = mid-register piano chord, no LFO/sub rumble, highpass.
-MUSIC_BED_VERSION = "6"
+# v7 = mid-register piano chord, no LFO/sub, highpass@200 (anti-rumble).
+MUSIC_BED_VERSION = "7"
 
 # Piano-friendly roots (C3–A4). Never below C3 — low sines read as motor.
 _ROOTS_HZ = (
