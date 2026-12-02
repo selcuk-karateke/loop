@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   api,
@@ -29,6 +35,46 @@ const STAGES = [
   { id: 6, title: "Final + Full" },
   { id: 7, title: "Ausgabe" },
 ] as const;
+
+/** Map mix gain_db (−∞…0) to HTMLMediaElement.volume (0…1). */
+function dbToLinearVolume(db: number): number {
+  if (!Number.isFinite(db)) return 1;
+  if (db <= -60) return 0;
+  return Math.min(1, Math.max(0, Math.pow(10, db / 20)));
+}
+
+/** <audio> whose volume tracks a live gain_db (preview only; mix still uses API). */
+function LiveGainAudio({
+  src,
+  gainDb,
+  className = "mt-3 w-full",
+}: {
+  src: string;
+  gainDb: number;
+  className?: string;
+}) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.volume = dbToLinearVolume(gainDb);
+  }, [gainDb, src]);
+  return (
+    <audio
+      ref={ref}
+      className={className}
+      controls
+      preload="metadata"
+      src={src}
+      onLoadedMetadata={(e) => {
+        e.currentTarget.volume = dbToLinearVolume(gainDb);
+      }}
+      onPlay={(e) => {
+        e.currentTarget.volume = dbToLinearVolume(gainDb);
+      }}
+    />
+  );
+}
 
 export default function App() {
   const activity = useSyncExternalStore(subscribeActivity, getActivity, getActivity);
@@ -1213,6 +1259,17 @@ export default function App() {
                 const playUrl =
                   mediaUrl(opt.preview_url || opt.url) ||
                   (opt.kind === "music" ? mediaUrl(run.urls.music) : undefined);
+                const liveGainDb =
+                  opt.kind === "music"
+                    ? (musicGainDb ??
+                      (typeof opt.gain_db === "number" ? opt.gain_db : -18))
+                    : opt.kind === "clip"
+                      ? typeof run.wizard.clip_gain_db === "number"
+                        ? run.wizard.clip_gain_db
+                        : -3
+                      : typeof opt.gain_db === "number"
+                        ? opt.gain_db
+                        : 0;
                 return (
                 <li key={opt.id} className="rounded-md border border-mist/10 bg-panel p-4">
                   <p className="font-medium text-mist">
@@ -1223,12 +1280,7 @@ export default function App() {
                     ) : null}
                   </p>
                   {playUrl ? (
-                    <audio
-                      className="mt-3 w-full"
-                      controls
-                      preload="metadata"
-                      src={playUrl}
-                    />
+                    <LiveGainAudio src={playUrl} gainDb={liveGainDb} />
                   ) : (
                     <p className="mt-2 text-sm text-ash">{opt.note ?? "Keine Datei"}</p>
                   )}
@@ -1293,7 +1345,12 @@ export default function App() {
                             wizard: { ...run.wizard, clip_gain_db: v },
                           });
                         }}
-                        onMouseUp={(e) => {
+                        onPointerUp={(e) => {
+                          if (!run) return;
+                          const v = Number((e.target as HTMLInputElement).value);
+                          void api.setClipGain(run.run_id, v).then(setRun);
+                        }}
+                        onKeyUp={(e) => {
                           if (!run) return;
                           const v = Number((e.target as HTMLInputElement).value);
                           void api.setClipGain(run.run_id, v).then(setRun);
@@ -1310,14 +1367,13 @@ export default function App() {
               })}
             </ul>
             {!audioOptions.some((o) => o.kind === "music" && (o.url || o.preview_url)) &&
-            run.urls.music ? (
+            run.urls.music &&
+            mediaUrl(run.urls.music) ? (
               <div className="rounded-md border border-mist/10 bg-panel p-4">
                 <p className="font-medium text-mist">Hintergrundmusik</p>
-                <audio
-                  className="mt-3 w-full"
-                  controls
-                  preload="metadata"
-                  src={mediaUrl(run.urls.music)}
+                <LiveGainAudio
+                  src={mediaUrl(run.urls.music)!}
+                  gainDb={musicGainDb ?? -18}
                 />
               </div>
             ) : null}
