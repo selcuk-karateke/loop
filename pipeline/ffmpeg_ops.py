@@ -364,29 +364,78 @@ def has_audio_stream(path: Path) -> bool:
     return any(s.get("codec_type") == "audio" for s in info.get("streams", []))
 
 
-def extract_audio(path: Path, out_path: Path) -> Path:
+def extract_audio(path: Path, out_path: Path, *, soften: bool = False) -> Path:
     """Extract audio track from a video/audio file to WAV."""
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if not has_audio_stream(path):
         raise FFmpegError(f"No audio stream in {path}")
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(path),
+        "-vn",
+    ]
+    if soften:
+        # Sleep ambience: kill thud/chop spikes, keep soft rain/crackle body
+        cmd += ["-af", _SLEEP_AMBIENCE_AF]
+    cmd += [
+        "-c:a",
+        "pcm_s16le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        str(out_path),
+    ]
+    run(cmd)
+    return out_path
+
+
+# Soft continuous bed — Seedance often emits wood-chop / impact spikes instead
+# of gentle crackle; this chain tames transients without inventing new beds.
+_SLEEP_AMBIENCE_AF = (
+    "highpass=f=90,"
+    "lowpass=f=5500,"
+    "acompressor=threshold=-22dB:ratio=8:attack=3:release=80:makeup=2,"
+    "alimiter=limit=0.65:level=disabled,"
+    "afade=t=in:st=0:d=0.15"
+)
+
+
+def soften_sleep_ambience(path: Path, out_path: Path | None = None) -> Path:
+    """
+    Re-filter an existing ambience WAV so abrupt 'chopping' hits become soft.
+    In-place when out_path is None (via temp file).
+    """
+    ffmpeg, _ = require_ffmpeg()
+    src = Path(path)
+    if not src.is_file():
+        raise FFmpegError(f"Audio fehlt: {src}")
+    dest = Path(out_path) if out_path else src.with_suffix(".soft.wav")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     run(
         [
             ffmpeg,
             "-y",
             "-i",
-            str(path),
-            "-vn",
+            str(src),
+            "-af",
+            _SLEEP_AMBIENCE_AF,
             "-c:a",
             "pcm_s16le",
             "-ar",
             "48000",
             "-ac",
             "2",
-            str(out_path),
+            str(dest),
         ]
     )
-    return out_path
+    if out_path is None:
+        dest.replace(src)
+        return src
+    return dest
 
 
 def concat_play_twice(clip: Path, out_path: Path) -> Path:

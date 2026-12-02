@@ -381,7 +381,9 @@ def generate_prompt_slots(
         "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche. "
         "Regeln: 16:9; Fensterregel warm innen / kalt außen; ein Ankerobjekt; "
         "keine Personen; Bewegung durchgehend sichtbar (kein Standbild); "
-        "deutsche Schreibweise bei Affirmationstext (z.B. „Glaube an dich selbst“)."
+        "deutsche Schreibweise bei Affirmationstext (z.B. „Glaube an dich selbst“); "
+        "geraeusche = nur weiches Ambient (Regenprasseln, sanftes Kamin-Knistern), "
+        "niemals Holzhacken/Schläge/Impulsgeräusche."
     )
     user = (
         f"Gegebenes Thema (darf leer sein → erfinde eines): {topic!r}\n"

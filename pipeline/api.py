@@ -837,7 +837,7 @@ def _seed_options(
             {
                 "id": "sfx-clip",
                 "role": "clip",
-                "label": "Umgebungston aus Video-Clip (eine Spur)",
+                "label": "Umgebungston aus Video-Clip (weich gefiltert)",
                 "kind": "clip",
                 "gain_db": clip_gain,
                 "file": "raw/sfx_clip.wav",
@@ -845,8 +845,8 @@ def _seed_options(
                 "sample": False,
                 "is_sample": False,
                 "note": (
-                    "Regen und Kamin sitzen in einer gemeinsamen Tonspur — "
-                    "nur Gesamtlautstärke gegenüber der Musik regelbar."
+                    "Seedance-Tonspur, weich gefiltert (weniger Schläge/Holzhacken) — "
+                    "Regen/Kamin in einer Spur; nur Gesamtlautstärke vs. Musik."
                 ),
             }
         )
@@ -1402,6 +1402,9 @@ def _extract_clip_audio_if_present(run_dir: Path) -> bool:
     """
     If the Seedance/video draft already carries ambience, extract it before
     audio approval so step 4 can preview the real soundtrack.
+
+    Always softens transients — Seedance often emits wood-chop spikes instead
+    of gentle rain/fire crackle.
     """
     loop = run_dir / "raw" / "loop.mp4"
     if not loop.exists():
@@ -1409,7 +1412,8 @@ def _extract_clip_audio_if_present(run_dir: Path) -> bool:
     if not ffmpeg_ops.has_audio_stream(loop):
         return False
     out = run_dir / "raw" / "sfx_clip.wav"
-    ffmpeg_ops.extract_audio(loop, out)
+    ffmpeg_ops.extract_audio(loop, out, soften=True)
+    (run_dir / "raw" / "sfx_clip.softened").write_text("v1\n", encoding="utf-8")
     return True
 
 

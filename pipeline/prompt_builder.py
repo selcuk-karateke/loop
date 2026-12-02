@@ -24,6 +24,9 @@ Feste Creator-Regeln (verbindlich, nicht abschwächen):
 7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
 8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
 9) Thumbnail: Wärme hoch; Text optional (wenn Text: 2–4 Wörter, gut lesbar).
+10) Umgebungston: nur weiches, durchgehendes Ambient (Regenprasseln, sanftes Kamin-
+    knistern). Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
+    Türknallen, metallische Hits — gleichmäßiger Pegel ohne abrupte Transienten.
 """
 
 # Hard markers — if missing after LLM/UI edit, append HARD_RULE_APPENDIX.
@@ -46,7 +49,17 @@ HARD_RULE_CHECKS: list[tuple[str, tuple[str, ...]]] = [
 
 HARD_RULE_APPENDIX = (
     " [HARD RULES — nicht entfernen: 16:9; Fensterregel warm innen / kalt außen; "
-    "genau ein Ankerobjekt; keine Personen/Menschen; starkes Still — ruhige, klare Komposition.]"
+    "genau ein Ankerobjekt; keine Personen/Menschen; starkes Still — ruhige, klare Komposition; "
+    "Ton nur weiches Ambient (Regen/Knistern), kein Holzhacken/keine Schläge.]"
+)
+
+SOFT_AMBIENCE_AUDIO_RULE = (
+    "Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche — "
+    "sanftes Regenprasseln und/oder leises, gleichmäßiges Kamin-Knistern, "
+    "wie White-Noise-ähnlich und schlaftauglich. "
+    "Verboten: Holzhacken, Axt-/Schlaggeräusche, knackende Hartholz-Impuls-Hits, "
+    "Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. "
+    "Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten."
 )
 
 SCENE_TEMPLATE = (
@@ -76,9 +89,9 @@ SEEDANCE_TEMPLATE = (
     "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer. "
     "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
     "Draft-Vorschau: 480p mit draft:true; Finalisierung später auf 1080p. "
-    "Ton: Seedance erzeugt nur die Umgebungsgeräusche ({geraeusche}) — "
-    "gleichmäßiger Pegel, keine abrupten Geräusche, keine Stimmen. "
-    "Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt."
+    + SOFT_AMBIENCE_AUDIO_RULE
+    + " Gewünschte Atmosphäre: {geraeusche}. "
+    + "Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt."
 )
 
 THUMBNAIL_TEMPLATE = (
