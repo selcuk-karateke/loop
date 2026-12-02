@@ -487,9 +487,66 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
             <p className="text-ash">
-              Bildoptionen erzeugen und eine Variante festlegen. Sample-Assets werden genutzt,
-              bis eine Higgsfield-API angebunden ist.
+              Prompts prüfen und bei Bedarf anpassen, bevor Higgsfield läuft. Danach
+              Bildoptionen wählen. Start-/Endbild, Dauer und Ton stecken in den
+              Generierungsparametern — nicht im Prompt-Text.
             </p>
+            <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
+              <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                Prompts für diesen Run
+                {run.wizard.prompt_source ? (
+                  <span className="ml-2 normal-case tracking-normal text-mist/70">
+                    ({run.wizard.prompt_source}
+                    {run.wizard.prompts_edited ? ", bearbeitet" : ""})
+                  </span>
+                ) : null}
+              </p>
+              {(
+                [
+                  ["scene", "Szenenbild · soul_cinematic"],
+                  ["seedance", "Animation · Seedance"],
+                  ["thumbnail", "Thumbnail · ohne Text"],
+                ] as const
+              ).map(([key, label]) => {
+                const value =
+                  (run.prompts && run.prompts[key]) ||
+                  (run.wizard.prompts && run.wizard.prompts[key]) ||
+                  "";
+                return (
+                  <label key={key} className="block space-y-2">
+                    <span className="text-sm text-mist">{label}</span>
+                    <textarea
+                      className="min-h-[5.5rem] w-full rounded-md border border-mist/20 bg-ink/40 px-3 py-2 text-sm text-mist"
+                      value={value}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setRun({
+                          ...run,
+                          prompts: { ...(run.prompts || {}), [key]: next },
+                          wizard: {
+                            ...run.wizard,
+                            prompts: { ...(run.wizard.prompts || {}), [key]: next },
+                          },
+                        });
+                      }}
+                      onBlur={() => {
+                        if (!run) return;
+                        const body = {
+                          scene:
+                            run.prompts?.scene ?? run.wizard.prompts?.scene,
+                          seedance:
+                            run.prompts?.seedance ?? run.wizard.prompts?.seedance,
+                          thumbnail:
+                            run.prompts?.thumbnail ??
+                            run.wizard.prompts?.thumbnail,
+                        };
+                        void api.updatePrompts(run.run_id, body).then(setRun);
+                      }}
+                    />
+                  </label>
+                );
+              })}
+            </div>
             <button
               type="button"
               disabled={busy}

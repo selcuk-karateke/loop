@@ -68,6 +68,9 @@ def asset_gaps(assets: dict[str, Path]) -> list[str]:
 
 def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) -> Path:
     """Write prompts + model hints for the agent/MCP (no local API required)."""
+    from .prompt_builder import prompts_for_generation
+
+    prompts = prompts_for_generation(run_dir, theme)
     plan = {
         "topic": theme.title,
         "duration_minutes": duration_minutes,
@@ -76,7 +79,8 @@ def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) ->
                 "id": "scene",
                 "tool": "generate_image",
                 "model": theme.image_model,
-                "prompt": theme.scene_prompt.strip(),
+                "prompt": prompts["scene"],
+                "prompt_file": "meta/scene_prompt.txt",
                 "save_as": "raw/scene_still.png",
             },
             {
@@ -89,7 +93,8 @@ def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) ->
                 "start_image": "raw/scene_still.png",
                 "end_image": "raw/scene_still.png",
                 "medias_role": "start_image",
-                "prompt": theme.video_prompt.strip(),
+                "prompt": prompts["seedance"],
+                "prompt_file": "meta/seedance_prompt.txt",
                 "duration": theme.video_duration_seconds,
                 # HTTP draft workflow: draft:true forces 480p preview (not a normal 720p gen)
                 "draft": True,
@@ -122,9 +127,11 @@ def write_generation_plan(run_dir: Path, theme: Theme, duration_minutes: int) ->
             },
             {
                 "id": "thumbnail",
-                "tool": "copy/variants from scene_still (or ffmpeg extract_thumbnail) — not OpenRouter",
-                "prompt": theme.thumbnail_prompt.strip(),
+                "tool": "Higgsfield image from scene reference (or local copy/ffmpeg until generate)",
+                "prompt": prompts["thumbnail"],
+                "prompt_file": "meta/thumbnail_prompt.txt",
                 "save_as": "raw/thumbnail.png",
+                "note": "Loop-Entscheidung: ohne Text; Parameter Start/Ende/Dauer/Ton separat",
             },
             {
                 "id": "package_copy",

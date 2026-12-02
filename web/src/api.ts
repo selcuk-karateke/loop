@@ -110,7 +110,19 @@ export type RunPayload = {
     music_gain_db?: number;
     clip_gain_db?: number;
     full_job_id?: string | null;
+    prompts?: {
+      scene?: string;
+      seedance?: string;
+      thumbnail?: string;
+    };
+    prompt_source?: string;
+    prompts_edited?: boolean;
   };
+  prompts?: {
+    scene?: string;
+    seedance?: string;
+    thumbnail?: string;
+  } | null;
   status?: {
     stage?: string;
     scene_selected?: string | null;
@@ -207,6 +219,20 @@ export const api = {
     request<RunPayload>(`/api/runs/${runId}/scenes/select`, {
       method: "POST",
       body: JSON.stringify({ option_id }),
+    }),
+  getPrompts: (runId: string) =>
+    request<{
+      prompts: { scene?: string; seedance?: string; thumbnail?: string };
+      source?: string;
+      edited?: boolean;
+    }>(`/api/runs/${runId}/prompts`),
+  updatePrompts: (
+    runId: string,
+    body: { scene?: string; seedance?: string; thumbnail?: string },
+  ) =>
+    request<RunPayload>(`/api/runs/${runId}/prompts`, {
+      method: "PUT",
+      body: JSON.stringify(body),
     }),
   generateAudio: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}/audio/generate`, { method: "POST" }),

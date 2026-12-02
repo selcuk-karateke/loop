@@ -48,6 +48,11 @@ from .manifest import (
     write_package_copy,
 )
 from .models import RunManifest, Stage
+from .prompt_builder import (
+    apply_prompt_overrides,
+    build_and_write,
+    read_prompt_files,
+)
 from .provenance import (
     bind_approval,
     clear_bindings_from,
@@ -99,6 +104,12 @@ class GenerateBody(BaseModel):
     force_scene: bool = False
     force_loop: bool = False
     finalize: bool = False
+
+
+class PromptsUpdateBody(BaseModel):
+    scene: str | None = None
+    seedance: str | None = None
+    thumbnail: str | None = None
 
 
 class LookUpdate(BaseModel):
@@ -245,17 +256,19 @@ def create_run(body: StartBody) -> dict[str, Any]:
         raise HTTPException(400, "Thema fehlt")
     theme = load_theme(theme_id=body.theme_id, topic=body.topic)
     if body.look.strip():
-        theme.scene_prompt = (
-            f"{theme.scene_prompt.strip()} Look direction: {body.look.strip()}"
-        )
-        theme.video_prompt = (
-            f"{theme.video_prompt.strip()} Look direction: {body.look.strip()}"
-        )
         theme.description_de = (
             f"{theme.description_de.strip()}\nLook: {body.look.strip()}"
         )
 
     run_dir = new_run_dir(body.topic)
+    built = build_and_write(
+        run_dir, topic=body.topic, look=body.look, theme=theme
+    )
+    # Keep theme object aligned with built prompts for plan/seed helpers
+    theme.scene_prompt = built["prompts"]["scene"]
+    theme.video_prompt = built["prompts"]["seedance"]
+    theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+
     manifest = RunManifest(
         run_id=run_dir.name,
         topic=body.topic,
@@ -283,6 +296,9 @@ def create_run(body: StartBody) -> dict[str, Any]:
         is_sample_run=True,
         allow_sample_export=False,
         full_job_id=None,
+        prompts=built["prompts"],
+        prompt_source=built.get("source"),
+        prompt_slots=built.get("slots") or {},
     )
     write_generation_plan(run_dir, theme, body.minutes)
 
@@ -599,6 +615,9 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "approvals": [a.model_dump() for a in manifest.approvals],
         "decisions": manifest.decisions,
         "higgsfield_http": hf_configured(),
+        "prompts": wizard.get("prompts")
+        or read_prompt_files(run_dir)
+        or None,
         "status": {
             "stage": manifest.stage.value,
             "scene_selected": wizard.get("scene_selected"),
@@ -704,12 +723,81 @@ def generate_scenes(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     look = _wizard(manifest).get("look") or ""
-    if look:
-        theme.scene_prompt = f"{theme.scene_prompt.strip()} Look direction: {look}"
+    # Rebuild prompts from topic/look unless user already edited them
+    existing = read_prompt_files(Path(manifest.run_dir))
+    wizard = _wizard(manifest)
+    if not wizard.get("prompts_edited") or not existing.get("scene"):
+        built = build_and_write(
+            Path(manifest.run_dir),
+            topic=manifest.topic,
+            look=look,
+            theme=theme,
+        )
+        theme.scene_prompt = built["prompts"]["scene"]
+        theme.video_prompt = built["prompts"]["seedance"]
+        theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+        _set_wizard(
+            manifest,
+            prompts=built["prompts"],
+            prompt_source=built.get("source"),
+            prompt_slots=built.get("slots") or {},
+        )
+    else:
+        theme.scene_prompt = existing.get("scene") or theme.scene_prompt
+        theme.video_prompt = existing.get("seedance") or theme.video_prompt
+        theme.thumbnail_prompt = existing.get("thumbnail") or theme.thumbnail_prompt
+        _set_wizard(manifest, prompts=existing)
+    write_generation_plan(Path(manifest.run_dir), theme, manifest.duration_minutes)
     _seed_options(manifest, theme)
     _set_wizard(manifest, step=3)
     manifest.stage = Stage.assets
     manifest.notes.append("scene options prepared (sample/local until Higgsfield API key is bound)")
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.get("/api/runs/{run_id}/prompts")
+def get_prompts(run_id: str) -> dict[str, Any]:
+    manifest = _load(run_id)
+    prompts = read_prompt_files(Path(manifest.run_dir))
+    wizard = _wizard(manifest)
+    return {
+        "run_id": run_id,
+        "prompts": prompts or wizard.get("prompts") or {},
+        "source": wizard.get("prompt_source"),
+        "slots": wizard.get("prompt_slots") or {},
+        "edited": bool(wizard.get("prompts_edited")),
+    }
+
+
+@app.put("/api/runs/{run_id}/prompts")
+def update_prompts(run_id: str, body: PromptsUpdateBody) -> dict[str, Any]:
+    """Edit scene/seedance/thumbnail prompts before Higgsfield submit."""
+    manifest = _load(run_id)
+    overrides = {
+        k: v
+        for k, v in {
+            "scene": body.scene,
+            "seedance": body.seedance,
+            "thumbnail": body.thumbnail,
+        }.items()
+        if v is not None
+    }
+    if not overrides:
+        raise HTTPException(400, "Keine Prompt-Änderungen")
+    current = apply_prompt_overrides(Path(manifest.run_dir), overrides)
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    theme.scene_prompt = current.get("scene") or theme.scene_prompt
+    theme.video_prompt = current.get("seedance") or theme.video_prompt
+    theme.thumbnail_prompt = current.get("thumbnail") or theme.thumbnail_prompt
+    write_generation_plan(Path(manifest.run_dir), theme, manifest.duration_minutes)
+    _invalidate_downstream(manifest, from_scene=True)
+    _set_wizard(
+        manifest,
+        prompts=current,
+        prompts_edited=True,
+        step=max(int(_wizard(manifest).get("step") or 3), 3),
+    )
     save_manifest(manifest)
     return _run_payload(manifest)
 

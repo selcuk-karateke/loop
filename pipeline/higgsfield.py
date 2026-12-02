@@ -388,7 +388,9 @@ def generate_scene_still(
     if out.exists() and not force:
         return out
 
-    prompt = theme.scene_prompt.strip()
+    from .prompt_builder import prompts_for_generation
+
+    prompt = prompts_for_generation(run_dir, theme)["scene"]
     http_model = resolve_image_model(theme)
     mcp_payload = {
         "model": "soul_cinematic",
@@ -493,7 +495,9 @@ def generate_seedance_draft(
     if not scene.exists():
         raise HiggsfieldError(f"Szene fehlt: {scene}")
 
-    prompt = theme.video_prompt.strip()
+    from .prompt_builder import prompts_for_generation
+
+    prompt = prompts_for_generation(run_dir, theme)["seedance"]
     duration = int(theme.video_duration_seconds or 5)
     http_model = resolve_video_model(theme)
     mcp_payload = {

@@ -136,8 +136,20 @@ def start(
     else:
         manifest.notes.append("research skipped")
 
+    from .prompt_builder import build_and_write
+
+    built = build_and_write(
+        run_dir, topic=topic, look=None, theme=theme_obj
+    )
+    theme_obj.scene_prompt = built["prompts"]["scene"]
+    theme_obj.video_prompt = built["prompts"]["seedance"]
+    theme_obj.thumbnail_prompt = built["prompts"]["thumbnail"]
     plan_path = write_generation_plan(run_dir, theme_obj, minutes)
     console.print(Panel(f"Asset-Plan → {plan_path}", title="2/4 Assets"))
+    console.print(
+        f"  Prompts → meta/scene_prompt.txt, seedance_prompt.txt, thumbnail_prompt.txt "
+        f"({built.get('source')})"
+    )
 
     if reuse_assets_from:
         src = Path(reuse_assets_from) / "raw"
