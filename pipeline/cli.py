@@ -77,6 +77,53 @@ def doctor() -> None:
         console.print(f"[red]Postgres:[/red] {pg.get('error')}")
 
 
+@app.command("higgsfield-oauth-status")
+def higgsfield_oauth_status_cmd() -> None:
+    """Zeigt Higgsfield-MCP-OAuth-Status (Plan-Credits Bearer)."""
+    from .higgsfield_mcp_oauth import oauth_status
+
+    status = oauth_status()
+    console.print(status)
+
+
+@app.command("higgsfield-oauth-start")
+def higgsfield_oauth_start_cmd(
+    open_browser: bool = typer.Option(
+        True, "--open/--no-open", help="Auth-URL im Browser öffnen"
+    ),
+) -> None:
+    """Startet MCP-OAuth (PKCE). API muss für den Callback laufen (:8787)."""
+    from .higgsfield_mcp_oauth import build_auth_url
+
+    result = build_auth_url()
+    if not result.get("ok"):
+        console.print(f"[red]{result.get('error')}[/red]")
+        if result.get("setup_help"):
+            console.print(result["setup_help"])
+        raise typer.Exit(1)
+    url = result["auth_url"]
+    console.print(Panel(url, title="Higgsfield MCP Auth-URL", border_style="cyan"))
+    console.print(
+        "Nach dem Login landet der Callback auf "
+        f"{result.get('redirect_uri')} und speichert HIGGSFIELD_MCP_BEARER."
+    )
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+
+
+@app.command("higgsfield-oauth-refresh")
+def higgsfield_oauth_refresh_cmd() -> None:
+    """Erneuert den MCP Access-Token via Refresh-Token."""
+    from .higgsfield_mcp_oauth import refresh_access_token
+
+    result = refresh_access_token()
+    console.print(result)
+    if not result.get("ok"):
+        raise typer.Exit(1)
+
+
 @app.command("db-migrate")
 def db_migrate(
     limit: Optional[int] = typer.Option(

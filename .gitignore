@@ -33,3 +33,4 @@ cache/youtube/*.json
 cache/google_trends/*.json
 # YouTube OAuth refresh tokens (never commit)
 cache/youtube_oauth/
+cache/higgsfield_mcp_oauth/

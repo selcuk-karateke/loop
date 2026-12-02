@@ -104,8 +104,20 @@ def transport_order(*, prefer_http: bool = False) -> list[str]:
 
 
 def mcp_bearer() -> str | None:
-    """Optional OAuth bearer for direct MCP HTTP (Plan-Credits wallet)."""
+    """OAuth bearer for direct MCP HTTP (Plan-Credits wallet).
+
+    Prefer a live token from ``higgsfield_mcp_oauth`` (refresh when near expiry),
+    then fall back to ``HIGGSFIELD_MCP_BEARER`` in the environment / ``.env``.
+    """
     load_project_env()
+    try:
+        from .higgsfield_mcp_oauth import get_access_token
+
+        oauth_token = get_access_token(refresh_if_needed=True)
+        if oauth_token:
+            return oauth_token
+    except Exception:  # noqa: BLE001 — never block MCP path on oauth module issues
+        pass
     val = (os.environ.get("HIGGSFIELD_MCP_BEARER") or "").strip()
     return val or None
 

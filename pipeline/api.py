@@ -2166,6 +2166,81 @@ def youtube_oauth_disconnect() -> dict[str, Any]:
     return {"ok": True, "status": oauth_status()}
 
 
+# ── Higgsfield MCP OAuth (Plan-Credits bearer for direct MCP HTTP) ───────────
+
+
+@app.get("/api/higgsfield/oauth/status")
+def higgsfield_oauth_status() -> dict[str, Any]:
+    from .higgsfield_mcp_oauth import oauth_status
+
+    return oauth_status()
+
+
+@app.post("/api/higgsfield/oauth/start")
+@app.get("/api/higgsfield/oauth/start")
+def higgsfield_oauth_start() -> dict[str, Any]:
+    """Start MCP OAuth (dynamic client registration + PKCE). Open auth_url in browser."""
+    from .higgsfield_mcp_oauth import build_auth_url
+
+    return build_auth_url()
+
+
+@app.get("/api/higgsfield/oauth/callback")
+def higgsfield_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    from .higgsfield_mcp_oauth import exchange_code
+
+    if error:
+        body = (
+            "<h1>Higgsfield-MCP-Autorisierung abgebrochen</h1>"
+            f"<p>{error}</p>"
+            "<p>Fenster schließen und erneut POST /api/higgsfield/oauth/start.</p>"
+        )
+        return HTMLResponse(body, status_code=400)
+    if not code:
+        return HTMLResponse("<h1>Kein code</h1>", status_code=400)
+    result = exchange_code(code, state)
+    if not result.get("ok"):
+        msg = result.get("error") or "Unbekannter Fehler"
+        return HTMLResponse(
+            f"<h1>Autorisierung fehlgeschlagen</h1><pre>{msg}</pre>",
+            status_code=400,
+        )
+    html = """<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Higgsfield MCP verbunden</title></head>
+<body style="font-family:system-ui;background:#111;color:#eee;padding:2rem">
+  <h1>Higgsfield MCP verbunden</h1>
+  <p>Access-Token liegt als <code>HIGGSFIELD_MCP_BEARER</code> in der Env
+  und unter <code>cache/higgsfield_mcp_oauth/tokens.json</code>.</p>
+  <p>Dieses Fenster schließen — die Pipeline nutzt den Token in
+  <code>_invoke_mcp</code> automatisch.</p>
+  <script>
+    try { if (window.opener) window.opener.postMessage({type:'loop-higgsfield-mcp-oauth', ok:true}, '*'); } catch (e) {}
+    setTimeout(function(){ window.location.href = 'http://127.0.0.1:4317/?higgsfield_oauth=ok'; }, 800);
+  </script>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+@app.post("/api/higgsfield/oauth/refresh")
+def higgsfield_oauth_refresh() -> dict[str, Any]:
+    from .higgsfield_mcp_oauth import oauth_status, refresh_access_token
+
+    result = refresh_access_token()
+    return {**result, "status": oauth_status()}
+
+
+@app.post("/api/higgsfield/oauth/disconnect")
+def higgsfield_oauth_disconnect() -> dict[str, Any]:
+    from .higgsfield_mcp_oauth import clear_tokens, oauth_status
+
+    clear_tokens()
+    return {"ok": True, "status": oauth_status()}
+
+
 @app.get("/api/runs/{run_id}/youtube/prepare")
 def youtube_prepare(
     run_id: str, allow_low_quality: bool = False
