@@ -458,7 +458,17 @@ export type RunPayload = {
         competition_channel_count?: number | null;
         competition_video_count?: number | null;
         competition_large_share?: number | null;
+        recommended?: boolean;
       }[];
+      recommendation?: {
+        keyword?: string;
+        label?: string;
+        niche_id?: string | null;
+        score_0_100?: number;
+        competition_0_100?: number;
+        rule?: string;
+        text?: string;
+      } | null;
     };
     competition_score?: {
       ok?: boolean;
@@ -474,6 +484,16 @@ export type RunPayload = {
         available?: boolean;
       }[];
     };
+    niche_recommendation?: {
+      keyword?: string;
+      label?: string;
+      niche_id?: string | null;
+      score_0_100?: number;
+      competition_0_100?: number;
+      competition_label?: string | null;
+      rule?: string;
+      text?: string;
+    } | null;
   };
   niche?: {
     ok?: boolean;

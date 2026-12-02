@@ -390,6 +390,7 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
             "trends_proxy",
             "volume_rank",
             "competition_score",
+            "niche_recommendation",
         }
     }
     topic_s = (topic or "").strip()
@@ -1412,6 +1413,21 @@ def compute_volume_ranking_from_cache(
         }
         for r in series
     ]
+    recommendation = _pick_niche_recommendation(series)
+    if recommendation:
+        for i, row in enumerate(series):
+            if row.get("keyword") == recommendation.get("keyword"):
+                series[i] = {**row, "recommended": True}
+                break
+        for i, row in enumerate(competition_series):
+            if row.get("keyword") == recommendation.get("keyword"):
+                competition_series[i] = {**row, "recommended": True}
+                break
+        notes.append(
+            f"Empfehlung: {recommendation.get('label')} "
+            f"(Volumen {recommendation.get('score_0_100')}, "
+            f"Konkurrenz {recommendation.get('competition_0_100')})."
+        )
     return {
         "ok": available_n > 0,
         "proxy": True,
@@ -1424,6 +1440,47 @@ def compute_volume_ranking_from_cache(
         "notes": notes,
         "series": series,
         "competition_series": competition_series,
+        "recommendation": recommendation,
+    }
+
+
+def _pick_niche_recommendation(series: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """
+    Top niche when volume_rank > 50 and competition < 40.
+    Among winners only; highest volume, then lowest competition.
+    """
+    candidates: list[dict[str, Any]] = []
+    for row in series:
+        if row.get("role") != "winner":
+            continue
+        if not row.get("available"):
+            continue
+        vol = row.get("score_0_100")
+        comp = row.get("competition_0_100")
+        if vol is None or comp is None:
+            continue
+        try:
+            vol_i = int(vol)
+            comp_i = int(comp)
+        except (TypeError, ValueError):
+            continue
+        if vol_i > 50 and comp_i < 40:
+            candidates.append(row)
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda r: (-int(r["score_0_100"]), int(r["competition_0_100"]))
+    )
+    top = candidates[0]
+    return {
+        "keyword": top.get("keyword"),
+        "label": top.get("label") or top.get("keyword"),
+        "niche_id": top.get("niche_id"),
+        "score_0_100": int(top["score_0_100"]),
+        "competition_0_100": int(top["competition_0_100"]),
+        "competition_label": top.get("competition_label"),
+        "rule": "volume_rank > 50 und competition < 40",
+        "text": f"Empfehlung: {top.get('label') or top.get('keyword')}",
     }
 
 
@@ -1458,6 +1515,7 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
                 "Nur Cache-Daten — kein channels.list / kein zusätzlicher API-Aufruf."
             ],
         }
+        out["niche_recommendation"] = volume_rank.get("recommendation")
     except Exception as exc:  # noqa: BLE001
         out["volume_rank"] = {
             "ok": False,
@@ -1468,6 +1526,7 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
             "notes": [str(exc)],
             "series": [],
             "competition_series": [],
+            "recommendation": None,
         }
         out["competition_score"] = {
             "ok": False,
@@ -1476,6 +1535,7 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
             "error_message": str(exc),
             "series": [],
         }
+        out["niche_recommendation"] = None
     return out
 
 

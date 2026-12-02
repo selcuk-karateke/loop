@@ -1107,6 +1107,29 @@ export default function App() {
                     Labels: niedrig (&lt;40), mittel (40–69), hoch (≥70).
                   </p>
                 ) : null}
+                {run.research.niche_recommendation?.label ||
+                run.research.volume_rank?.recommendation?.label ? (
+                  <p
+                    className="rounded-md border border-ember/40 bg-ember/10 px-3 py-2 text-sm text-mist"
+                    role="status"
+                  >
+                    Empfehlung:{" "}
+                    <span className="font-medium">
+                      {run.research.niche_recommendation?.label
+                        ?? run.research.volume_rank?.recommendation?.label}
+                    </span>
+                    <span className="ml-2 text-xs text-ash">
+                      Volumen &gt; 50, Konkurrenz &lt; 40
+                      {run.research.niche_recommendation?.score_0_100 != null
+                        ? ` · Vol ${run.research.niche_recommendation.score_0_100}`
+                        : ""}
+                      {run.research.niche_recommendation?.competition_0_100 !=
+                      null
+                        ? ` · Konkurrenz ${run.research.niche_recommendation.competition_0_100}`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
                 {run.research.trends_proxy?.error_message ? (
                   <p className="text-sm text-ember">
                     {run.research.trends_proxy.error_message}
@@ -1156,6 +1179,11 @@ export default function App() {
                                       ? "aktuell"
                                       : "Nische"}
                                 </span>
+                                {rank?.recommended ? (
+                                  <span className="ml-2 text-[10px] uppercase tracking-wide text-ember">
+                                    Empfehlung
+                                  </span>
+                                ) : null}
                               </td>
                               <td className="py-2 pr-3 text-ash">
                                 {("snapshot" in row && row.snapshot) ||
