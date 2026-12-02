@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   api,
+  clearActivityError,
+  getActivity,
   mediaUrl,
+  PIPELINE_MILESTONES,
+  pipelineProgress,
+  subscribeActivity,
   type AccessStatus,
   type AudioOption,
   type Example,
@@ -21,6 +26,7 @@ const STAGES = [
 ] as const;
 
 export default function App() {
+  const activity = useSyncExternalStore(subscribeActivity, getActivity, getActivity);
   const [step, setStep] = useState(1);
   const [examples, setExamples] = useState<Example[]>([]);
   const [lookOptions, setLookOptions] = useState<string[]>([]);
@@ -29,10 +35,17 @@ export default function App() {
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState(180);
   const [run, setRun] = useState<RunPayload | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<string | null>(null);
+  const [jobBusy, setJobBusy] = useState(false);
+
+  const busy = activity.busy || jobBusy;
+  const error = localError || activity.lastError;
+  const statusLabel =
+    jobBusy && jobStatus
+      ? `Langvideo… (${jobStatus})`
+      : activity.label;
   const [output, setOutput] = useState<{
     title: string;
     description: string;
@@ -56,11 +69,10 @@ export default function App() {
         if (h.full_minutes_default) setMinutes(h.full_minutes_default);
         if (h.access) setAccess(h.access);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setLocalError(e.message));
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
-    // Fresh LLM examples on app start (falls back without OpenRouter)
     api
       .generateExamples({ topic: "", per_category: 3 })
       .then((res) => {
@@ -71,7 +83,6 @@ export default function App() {
       .catch(() => {
         /* keep health fallback examples */
       });
-    // Load latest run that already has music/draft so steps 4–5 work immediately
     api
       .preferredRun()
       .then((latest) => {
@@ -96,9 +107,10 @@ export default function App() {
       return;
     }
     try {
+      clearActivityError();
+      setLocalError(null);
       const res = await api.generateLooks({ topic: t, count: 5 });
       const looks = res.looks ?? [];
-      // Keep the seed look first if the LLM list omits it
       const merged =
         seedLook && seedLook.trim() && !looks.some((l) => l === seedLook.trim())
           ? [seedLook.trim(), ...looks]
@@ -106,15 +118,16 @@ export default function App() {
       setLookOptions(merged);
       setLooksSource(res.source ?? null);
       if (!look.trim() && merged[0]) setLook(merged[0]);
-      if (res.error) setError(res.error);
+      if (res.error) setLocalError(res.error);
     } catch (e) {
       setLookOptions(seedLook?.trim() ? [seedLook.trim()] : []);
       setLooksSource("error");
-      setError(e instanceof Error ? e.message : String(e));
+      setLocalError(e instanceof Error ? e.message : String(e));
     }
   };
 
   const goToStep = (id: number) => {
+    if (busy) return;
     setStep(id);
     if (!run) {
       void api
@@ -125,13 +138,16 @@ export default function App() {
             ?.music_gain_db;
           if (typeof gain === "number") setMusicGainDb(gain);
         })
-        .catch(() => setError("Kein vorhandener Run — zuerst Schritt 1 starten."));
+        .catch(() =>
+          setLocalError("Kein vorhandener Run — zuerst Schritt 1 starten."),
+        );
     }
   };
 
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
+    setJobBusy(true);
     const tick = async () => {
       try {
         const job = await api.job(jobId);
@@ -143,19 +159,20 @@ export default function App() {
           const out = await api.output(fresh.run_id);
           setOutput(out);
           setStep(7);
-          setBusy(false);
+          setJobBusy(false);
+          setJobId(null);
           return;
         }
         if (job.status === "failed") {
-          setError(job.error ?? "Full-Render fehlgeschlagen");
-          setBusy(false);
+          setLocalError(job.error ?? "Full-Render fehlgeschlagen");
+          setJobBusy(false);
           return;
         }
         window.setTimeout(tick, 2000);
       } catch (e) {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
-          setBusy(false);
+          setLocalError(e instanceof Error ? e.message : String(e));
+          setJobBusy(false);
         }
       }
     };
@@ -164,6 +181,11 @@ export default function App() {
       cancelled = true;
     };
   }, [jobId, run]);
+
+  const milestones = useMemo(
+    () => pipelineProgress(run, step),
+    [run, step],
+  );
 
   const sceneOptions: SceneOption[] = run?.wizard?.scene_options ?? [];
   const audioOptions: AudioOption[] = run?.wizard?.audio_options ?? [];
@@ -181,15 +203,18 @@ export default function App() {
   }, [run, step]);
 
   async function wrap(fn: () => Promise<void>) {
-    setBusy(true);
-    setError(null);
+    clearActivityError();
+    setLocalError(null);
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+      setLocalError(e instanceof Error ? e.message : String(e));
     }
+  }
+
+  function dismissError() {
+    setLocalError(null);
+    clearActivityError();
   }
 
   const startRun = () =>
@@ -242,10 +267,9 @@ export default function App() {
       const updated = await api.approveAudio(run.run_id, approved, musicGainDb);
       setRun(updated);
       if (!approved) {
-        setError("Audio abgelehnt — Schritt bleibt offen.");
+        setLocalError("Audio abgelehnt — Schritt bleibt offen.");
         return;
       }
-      // Draft is auto-built on approve; jump to step 5 when ready
       if (updated.urls.draft || updated.urls.preview) setStep(5);
     });
 
@@ -262,7 +286,7 @@ export default function App() {
       const updated = await api.approvePreview(run.run_id, approved);
       setRun(updated);
       if (!approved) {
-        setError("Draft abgelehnt — Schritt bleibt offen.");
+        setLocalError("Draft abgelehnt — Schritt bleibt offen.");
         return;
       }
       setStep(6);
@@ -280,19 +304,18 @@ export default function App() {
       if (!run) return;
       const updated = await api.approveFinalLoop(run.run_id, approved);
       setRun(updated);
-      if (!approved) setError("Final-Loop abgelehnt — Schritt bleibt offen.");
+      if (!approved)
+        setLocalError("Final-Loop abgelehnt — Schritt bleibt offen.");
     });
 
   const startFull = () =>
     wrap(async () => {
       if (!run) return;
-      setBusy(true);
       const res = await api.full(run.run_id);
       setRun(res.run);
       setJobId(res.job.id);
       setJobStatus(res.job.status);
-      // busy cleared when job completes
-      setBusy(true);
+      setJobBusy(true);
     });
 
   const pickThumb = (id: string) =>
@@ -305,6 +328,47 @@ export default function App() {
   return (
     <div className="min-h-screen bg-ink text-mist">
       <AccessBar access={access} />
+      {busy ? <div className="progress-bar" aria-hidden><i /></div> : null}
+      <div
+        className="border-b border-mist/10 bg-panel/40 px-5 py-2 md:px-10"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
+          <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
+            Pipeline
+          </p>
+          <ol className="flex flex-1 flex-wrap gap-1.5">
+            {PIPELINE_MILESTONES.map((m) => {
+              const isDone = milestones.done.has(m.id);
+              const isCurrent = milestones.current === m.id;
+              return (
+                <li
+                  key={m.id}
+                  className={`rounded px-2 py-1 text-[11px] ${
+                    isCurrent
+                      ? "bg-ember/20 text-ember"
+                      : isDone
+                        ? "text-mist"
+                        : "text-ash/70"
+                  }`}
+                >
+                  {isDone && !isCurrent ? "✓ " : isCurrent && busy ? "… " : ""}
+                  {m.label}
+                </li>
+              );
+            })}
+          </ol>
+          {busy && statusLabel ? (
+            <div className="flex items-center gap-2 text-xs text-mist">
+              <span className="spinner" aria-hidden />
+              <span>{statusLabel}</span>
+            </div>
+          ) : (
+            <span className="text-xs text-ash">Bereit</span>
+          )}
+        </div>
+      </div>
       <header className="border-b border-mist/10 px-5 py-5 md:px-10">
         <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
           <div>
@@ -330,8 +394,9 @@ export default function App() {
             <li key={s.id}>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => goToStep(s.id)}
-                className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition ${
+                className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
                   step === s.id
                     ? "bg-ember text-ink"
                     : "bg-panel text-ash hover:text-mist"
@@ -346,11 +411,23 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl px-5 py-10 md:px-10">
         {error ? (
-          <p className="mb-6 rounded-md border border-red-500/40 bg-red-950/40 px-4 py-3 text-sm text-red-100">
-            {error}
-          </p>
+          <div
+            className="mb-6 flex items-start justify-between gap-3 rounded-md border border-red-500/50 bg-red-950/50 px-4 py-3 text-sm text-red-100"
+            role="alert"
+          >
+            <div>
+              <p className="font-medium text-red-50">Fehler</p>
+              <p className="mt-1 whitespace-pre-wrap">{error}</p>
+            </div>
+            <button
+              type="button"
+              className="shrink-0 text-xs text-red-200 underline"
+              onClick={dismissError}
+            >
+              Schließen
+            </button>
+          </div>
         ) : null}
-
         {step === 1 && (
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
@@ -371,13 +448,18 @@ export default function App() {
                     setExamples(res.examples ?? []);
                     setExamplesSource(res.source ?? "fallback");
                     setExamplesModel(res.model ?? null);
-                    if (res.error) setError(res.error);
+                    if (res.error) setLocalError(res.error);
                   })
                 }
-                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                {busy ? "Generiert…" : "Beispiele per KI neu"}
+                Beispiele per KI neu
               </button>
+              <StatusHint
+                busy={busy}
+                match="Beispiele"
+                label={statusLabel}
+              />
               <p className="text-xs text-ash">
                 Quelle:{" "}
                 <span className="text-mist">
@@ -392,7 +474,8 @@ export default function App() {
                 <button
                   key={ex.id}
                   type="button"
-                  className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50"
+                  disabled={busy}
+                  className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
                   onClick={() =>
                     wrap(async () => {
                       setTopic(ex.topic);
@@ -465,14 +548,17 @@ export default function App() {
                 onChange={(e) => setMinutes(Number(e.target.value) || 180)}
               />
             </label>
-            <button
-              type="button"
-              disabled={busy || !topic.trim()}
-              onClick={startRun}
-              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
-            >
-              {busy ? "Startet…" : "Run starten"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy || !topic.trim()}
+                onClick={startRun}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+              >
+                Run starten
+              </button>
+              <StatusHint busy={busy} match="Run starten" label={statusLabel} />
+            </div>
           </section>
         )}
 
@@ -497,14 +583,21 @@ export default function App() {
                 {run.research.error_message}
               </p>
             ) : null}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={doResearch}
-              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
-            >
-              Recherche aktualisieren
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={doResearch}
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+              >
+                Recherche aktualisieren
+              </button>
+              <StatusHint
+                busy={busy}
+                match="Recherche"
+                label={statusLabel}
+              />
+            </div>
             <ul className="space-y-3">
               {(run.research.items ?? []).length === 0 ? (
                 <li className="text-ash">
@@ -621,20 +714,21 @@ export default function App() {
                 );
               })}
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={genScenes}
-              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
-            >
-              {busy
-                ? testMode
-                  ? "Sample…"
-                  : "Higgsfield…"
-                : testMode
-                  ? "Test-Optionen (Sample)"
-                  : "Optionen generieren"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={genScenes}
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+              >
+                {testMode ? "Test-Optionen (Sample)" : "Optionen generieren"}
+              </button>
+              <StatusHint
+                busy={busy}
+                match={testMode ? "Test-Optionen" : "Bild"}
+                label={statusLabel}
+              />
+            </div>
             <div className="grid gap-4 sm:grid-cols-3">
               {sceneOptions.map((opt) => {
                 const selected = run.wizard.scene_selected === opt.id;
@@ -642,8 +736,9 @@ export default function App() {
                   <button
                     key={opt.id}
                     type="button"
+                    disabled={busy}
                     onClick={() => pickScene(opt.id)}
-                    className={`overflow-hidden rounded-md border text-left transition ${
+                    className={`overflow-hidden rounded-md border text-left transition disabled:opacity-40 ${
                       selected ? "border-ember" : "border-mist/15 hover:border-mist/40"
                     }`}
                   >
@@ -691,14 +786,21 @@ export default function App() {
                 </span>
               </p>
             ) : null}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={genAudio}
-              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50"
-            >
-              Audio laden
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={genAudio}
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+              >
+                Audio laden
+              </button>
+              <StatusHint
+                busy={busy}
+                match="Seedance"
+                label={statusLabel}
+              />
+            </div>
             <ul className="space-y-5">
               {audioOptions.map((opt) => (
                 <li key={opt.id} className="rounded-md border border-mist/10 bg-panel p-4">
@@ -775,12 +877,12 @@ export default function App() {
                 </li>
               ))}
             </ul>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => decideAudio(true)}
-                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink"
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-40"
               >
                 Ja — Audio passt (Draft starten)
               </button>
@@ -788,10 +890,15 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={() => decideAudio(false)}
-                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm disabled:opacity-40"
               >
                 Nein — Schritt bleibt offen
               </button>
+              <StatusHint
+                busy={busy}
+                match="Audio"
+                label={statusLabel}
+              />
             </div>
             <Nav busy={busy} onBack={() => setStep(3)} hideNext />
           </section>
@@ -816,14 +923,17 @@ export default function App() {
                 Generatoren: Bild/Video → Higgsfield · Musik → music_gen · Schnitt → FFmpeg
               </p>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={makePreview}
-              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
-            >
-              {busy ? "Rendert Draft…" : "30s-Draft erneut rendern"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={makePreview}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+              >
+                30s-Draft erneut rendern
+              </button>
+              <StatusHint busy={busy} match="Draft" label={statusLabel} />
+            </div>
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <div className="space-y-2">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -859,10 +969,13 @@ export default function App() {
                 <Stat label="Silence" value={String(run.qc.silence_events ?? "—")} />
               </dl>
             ) : null}
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || !(run.urls.draft_seam || run.urls.draft || run.urls.preview)}
+                disabled={
+                  busy ||
+                  !(run.urls.draft_seam || run.urls.draft || run.urls.preview)
+                }
                 onClick={() => decidePreview(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
@@ -872,10 +985,11 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={() => decidePreview(false)}
-                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm disabled:opacity-40"
               >
                 Nein — Schritt bleibt offen
               </button>
+              <StatusHint busy={busy} match="freigeben" label={statusLabel} />
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />
           </section>
@@ -892,14 +1006,17 @@ export default function App() {
               ). Genehmigte Tonmischung bleibt erhalten. Erst danach das Langvideo
               ({run.duration_minutes} Min).
             </p>
-            <button
-              type="button"
-              disabled={busy || run.wizard.preview_approved !== true}
-              onClick={makeFinalLoop}
-              className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
-            >
-              {busy ? "Rendert Final-Loop…" : "Final-Loop 1080p rendern"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy || run.wizard.preview_approved !== true}
+                onClick={makeFinalLoop}
+                className="rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
+              >
+                Final-Loop 1080p rendern
+              </button>
+              <StatusHint busy={busy} match="Final-Loop" label={statusLabel} />
+            </div>
             {(run.urls.final_loop_seam || run.urls.final_loop) ? (
               <div className="space-y-2">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -912,7 +1029,7 @@ export default function App() {
                 />
               </div>
             ) : null}
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={busy || !run.urls.final_loop}
@@ -925,19 +1042,26 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={() => decideFinalLoop(false)}
-                className="rounded-md border border-mist/25 px-5 py-3 text-sm"
+                className="rounded-md border border-mist/25 px-5 py-3 text-sm disabled:opacity-40"
               >
                 Nein — Schritt bleibt offen
               </button>
             </div>
-            <button
-              type="button"
-              disabled={busy || run.wizard.loop_final_approved !== true}
-              onClick={startFull}
-              className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
-            >
-              {busy ? `Langvideo… (${jobStatus ?? "start"})` : "Langvideo starten"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy || run.wizard.loop_final_approved !== true}
+                onClick={startFull}
+                className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+              >
+                Langvideo starten
+              </button>
+              <StatusHint
+                busy={busy}
+                match="Langvideo"
+                label={statusLabel}
+              />
+            </div>
             {jobStatus ? (
               <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
             ) : null}
@@ -1066,6 +1190,23 @@ export default function App() {
         )}
       </main>
     </div>
+  );
+}
+
+function StatusHint({
+  busy,
+  label,
+}: {
+  busy: boolean;
+  match?: string;
+  label: string | null | undefined;
+}) {
+  if (!busy || !label) return null;
+  return (
+    <span className="inline-flex items-center gap-2 text-xs text-mist">
+      <span className="spinner" aria-hidden />
+      {label}
+    </span>
   );
 }
 

@@ -1,21 +1,123 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    ...init,
-  });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = await res.json();
-      detail = body.detail ?? JSON.stringify(body);
-    } catch {
-      /* ignore */
+/** Central request activity — UI subscribes via subscribeActivity. */
+export type ActivityState = {
+  pending: number;
+  busy: boolean;
+  label: string | null;
+  lastError: string | null;
+  /** ISO time of last error */
+  lastErrorAt: string | null;
+};
+
+type Listener = () => void;
+
+let activity: ActivityState = {
+  pending: 0,
+  busy: false,
+  label: null,
+  lastError: null,
+  lastErrorAt: null,
+};
+
+const listeners = new Set<Listener>();
+const labelStack: string[] = [];
+
+function emit() {
+  activity = {
+    ...activity,
+    busy: activity.pending > 0,
+    label: labelStack.length ? labelStack[labelStack.length - 1]! : null,
+  };
+  listeners.forEach((l) => l());
+}
+
+function beginActivity(label: string) {
+  activity.pending += 1;
+  labelStack.push(label);
+  emit();
+}
+
+function endActivity() {
+  activity.pending = Math.max(0, activity.pending - 1);
+  labelStack.pop();
+  emit();
+}
+
+export function getActivity(): ActivityState {
+  return activity;
+}
+
+export function subscribeActivity(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function clearActivityError() {
+  activity = { ...activity, lastError: null, lastErrorAt: null };
+  emit();
+}
+
+export function setActivityError(message: string) {
+  activity = {
+    ...activity,
+    lastError: message,
+    lastErrorAt: new Date().toISOString(),
+  };
+  emit();
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  label?: string,
+): Promise<T> {
+  const statusLabel = label ?? `${init?.method ?? "GET"} ${path}`;
+  beginActivity(statusLabel);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      ...init,
+    });
+    if (!res.ok) {
+      let detail: unknown = res.statusText;
+      try {
+        const body = await res.json();
+        detail = body.detail ?? body;
+      } catch {
+        /* ignore */
+      }
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : Array.isArray(detail)
+            ? detail
+                .map((d) =>
+                  typeof d === "object" && d && "msg" in d
+                    ? String((d as { msg: unknown }).msg)
+                    : JSON.stringify(d),
+                )
+                .join("; ")
+            : JSON.stringify(detail);
+      const err = new Error(
+        res.status >= 500
+          ? `Serverfehler ${res.status}: ${msg}`
+          : msg || `HTTP ${res.status}`,
+      );
+      setActivityError(err.message);
+      throw err;
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    return (await res.json()) as T;
+  } catch (e) {
+    if (e instanceof Error && !activity.lastError) {
+      setActivityError(e.message);
+    } else if (!(e instanceof Error)) {
+      setActivityError(String(e));
+    }
+    throw e;
+  } finally {
+    endActivity();
   }
-  return res.json() as Promise<T>;
 }
 
 export type Example = {
@@ -110,6 +212,7 @@ export type RunPayload = {
     music_gain_db?: number;
     clip_gain_db?: number;
     full_job_id?: string | null;
+    test_mode?: boolean;
     prompts?: {
       scene?: string;
       seedance?: string;
@@ -149,6 +252,7 @@ export type RunPayload = {
     source?: string;
     source_label?: string;
     is_sample?: boolean;
+    skipped?: boolean;
     error_code?: string | null;
     error_reason?: string | null;
     error_message?: string | null;
@@ -178,9 +282,14 @@ export const api = {
       access?: AccessStatus;
       openrouter_configured?: boolean;
       openrouter_default_model?: string;
-    }>("/api/health"),
-  access: () => request<AccessStatus>("/api/access"),
-  generateExamples: (body?: { topic?: string; model?: string; per_category?: number }) =>
+    }>("/api/health", undefined, "Zugänge prüfen…"),
+  access: () =>
+    request<AccessStatus>("/api/access", undefined, "Zugänge laden…"),
+  generateExamples: (body?: {
+    topic?: string;
+    model?: string;
+    per_category?: number;
+  }) =>
     request<{
       examples: Example[];
       source: string;
@@ -190,10 +299,11 @@ export const api = {
       note?: string;
       openrouter_configured?: boolean;
       openrouter_default_model?: string;
-    }>("/api/examples/generate", {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
+    }>(
+      "/api/examples/generate",
+      { method: "POST", body: JSON.stringify(body ?? {}) },
+      "Beispiele per KI generieren…",
+    ),
   generateLooks: (body: { topic: string; count?: number; model?: string }) =>
     request<{
       topic: string;
@@ -203,15 +313,21 @@ export const api = {
       ok?: boolean;
       error?: string | null;
       note?: string;
-    }>("/api/examples/looks", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  listRuns: () =>
-    request<{ runs: { run_id: string; topic: string; stage: string; updated_at: string }[] }>(
-      "/api/runs",
+    }>(
+      "/api/examples/looks",
+      { method: "POST", body: JSON.stringify(body) },
+      "Look-Varianten laden…",
     ),
-  preferredRun: () => request<RunPayload>("/api/runs/latest/preferred"),
+  listRuns: () =>
+    request<{
+      runs: { run_id: string; topic: string; stage: string; updated_at: string }[];
+    }>("/api/runs", undefined, "Runs laden…"),
+  preferredRun: () =>
+    request<RunPayload>(
+      "/api/runs/latest/preferred",
+      undefined,
+      "Letzten Run laden…",
+    ),
   createRun: (body: {
     topic: string;
     look: string;
@@ -219,96 +335,142 @@ export const api = {
     reuse_assets_from?: string;
     skip_research?: boolean;
   }) =>
-    request<RunPayload>("/api/runs", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  getRun: (runId: string) => request<RunPayload>(`/api/runs/${runId}`),
+    request<RunPayload>(
+      "/api/runs",
+      { method: "POST", body: JSON.stringify(body) },
+      "Run starten…",
+    ),
+  getRun: (runId: string) =>
+    request<RunPayload>(`/api/runs/${runId}`, undefined, "Run laden…"),
   research: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/research`, { method: "POST" }),
-  generateScenes: (runId: string, body?: { test_mode?: boolean; force?: boolean }) =>
-    request<RunPayload>(`/api/runs/${runId}/scenes/generate`, {
-      method: "POST",
-      body: JSON.stringify(body ?? { test_mode: false, force: true }),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/research`,
+      { method: "POST" },
+      "YouTube-Recherche…",
+    ),
+  generateScenes: (
+    runId: string,
+    body?: { test_mode?: boolean; force?: boolean },
+  ) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/scenes/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? { test_mode: false, force: true }),
+      },
+      body?.test_mode
+        ? "Test-Optionen (Sample)…"
+        : "Generiere Bild (Higgsfield soul)…",
+    ),
   selectScene: (runId: string, option_id: string) =>
-    request<RunPayload>(`/api/runs/${runId}/scenes/select`, {
-      method: "POST",
-      body: JSON.stringify({ option_id }),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/scenes/select`,
+      { method: "POST", body: JSON.stringify({ option_id }) },
+      "Szene speichern…",
+    ),
   getPrompts: (runId: string) =>
     request<{
       prompts: { scene?: string; seedance?: string; thumbnail?: string };
       source?: string;
       edited?: boolean;
-    }>(`/api/runs/${runId}/prompts`),
+    }>(`/api/runs/${runId}/prompts`, undefined, "Prompts laden…"),
   updatePrompts: (
     runId: string,
     body: { scene?: string; seedance?: string; thumbnail?: string },
   ) =>
-    request<RunPayload>(`/api/runs/${runId}/prompts`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/prompts`,
+      { method: "PUT", body: JSON.stringify(body) },
+      "Prompts speichern…",
+    ),
   generateAudio: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/audio/generate`, { method: "POST" }),
+    request<RunPayload>(
+      `/api/runs/${runId}/audio/generate`,
+      { method: "POST" },
+      "Warte auf Seedance / Audio laden…",
+    ),
   approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
-    request<RunPayload>(`/api/runs/${runId}/audio/approve`, {
-      method: "POST",
-      body: JSON.stringify({ approved, music_gain_db }),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/audio/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ approved, music_gain_db }),
+      },
+      approved ? "Audio freigeben & Draft bauen…" : "Audio ablehnen…",
+    ),
   setMusicGain: (runId: string, music_gain_db: number) =>
-    request<RunPayload>(`/api/runs/${runId}/audio/gain`, {
-      method: "POST",
-      body: JSON.stringify({ music_gain_db }),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/audio/gain`,
+      { method: "POST", body: JSON.stringify({ music_gain_db }) },
+      "Musik-Lautstärke speichern…",
+    ),
   setClipGain: (runId: string, clip_gain_db: number) =>
-    request<RunPayload>(`/api/runs/${runId}/audio/clip-gain`, {
-      method: "POST",
-      body: JSON.stringify({ clip_gain_db }),
-    }),
+    request<RunPayload>(
+      `/api/runs/${runId}/audio/clip-gain`,
+      { method: "POST", body: JSON.stringify({ clip_gain_db }) },
+      "Clip-Lautstärke speichern…",
+    ),
   generateHiggsfield: (
     runId: string,
     body?: { force_scene?: boolean; force_loop?: boolean; finalize?: boolean },
   ) =>
-    request<{ result: unknown; run: RunPayload }>(`/api/runs/${runId}/generate`, {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
-    }),
-  draft: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/draft`, { method: "POST" }),
-  preview: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/preview`, { method: "POST" }),
-  approvePreview: (runId: string, approved: boolean) =>
-    request<RunPayload>(`/api/runs/${runId}/preview/approve`, {
-      method: "POST",
-      body: JSON.stringify({ approved }),
-    }),
-  finalLoop: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}/final-loop`, { method: "POST" }),
-  approveFinalLoop: (runId: string, approved: boolean) =>
-    request<RunPayload>(`/api/runs/${runId}/final-loop/approve`, {
-      method: "POST",
-      body: JSON.stringify({ approved }),
-    }),
-  selectThumbnail: (runId: string, option_id: string) =>
-    request<RunPayload>(`/api/runs/${runId}/thumbnails/select`, {
-      method: "POST",
-      body: JSON.stringify({ option_id }),
-    }),
-  allowSampleExport: (runId: string, approved: boolean) =>
-    request<RunPayload>(`/api/runs/${runId}/export/allow-sample`, {
-      method: "POST",
-      body: JSON.stringify({ approved }),
-    }),
-  full: (runId: string) =>
-    request<{ job: { id: string; status: string; minutes: number }; run: RunPayload }>(
-      `/api/runs/${runId}/full`,
-      { method: "POST" },
+    request<{ result: unknown; run: RunPayload }>(
+      `/api/runs/${runId}/generate`,
+      { method: "POST", body: JSON.stringify(body ?? {}) },
+      "Higgsfield erzeugen (Bild + Seedance)…",
     ),
+  draft: (runId: string) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/draft`,
+      { method: "POST" },
+      "30s-Draft rendern…",
+    ),
+  preview: (runId: string) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/preview`,
+      { method: "POST" },
+      "Vorschau rendern…",
+    ),
+  approvePreview: (runId: string, approved: boolean) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/preview/approve`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+      approved ? "Draft freigeben…" : "Draft ablehnen…",
+    ),
+  finalLoop: (runId: string) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/final-loop`,
+      { method: "POST" },
+      "Final-Loop 1080p rendern…",
+    ),
+  approveFinalLoop: (runId: string, approved: boolean) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/final-loop/approve`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+      approved ? "Final-Loop freigeben…" : "Final-Loop ablehnen…",
+    ),
+  selectThumbnail: (runId: string, option_id: string) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/thumbnails/select`,
+      { method: "POST", body: JSON.stringify({ option_id }) },
+      "Thumbnail wählen…",
+    ),
+  allowSampleExport: (runId: string, approved: boolean) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/export/allow-sample`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+      "Testlauf-Export freigeben…",
+    ),
+  full: (runId: string) =>
+    request<{
+      job: { id: string; status: string; minutes: number };
+      run: RunPayload;
+    }>(`/api/runs/${runId}/full`, { method: "POST" }, "Langvideo starten…"),
   job: (jobId: string) =>
     request<{ id: string; status: string; error?: string; result?: unknown }>(
       `/api/jobs/${jobId}`,
+      undefined,
+      "Render-Status…",
     ),
   output: (runId: string, allowSample = false) =>
     request<{
@@ -322,6 +484,8 @@ export const api = {
       thumbnail_selected?: string | null;
     }>(
       `/api/runs/${runId}/output${allowSample ? "?allow_sample=true" : ""}`,
+      undefined,
+      "Ausgabe laden…",
     ),
 };
 
@@ -329,4 +493,46 @@ export function mediaUrl(path: string | null | undefined): string | undefined {
   if (!path) return undefined;
   if (path.startsWith("http")) return path;
   return `${API_BASE}${path}`;
+}
+
+/** Pipeline milestones for the global progress strip. */
+export const PIPELINE_MILESTONES = [
+  { id: "topic", label: "Thema" },
+  { id: "research", label: "Recherche" },
+  { id: "scene", label: "Szene" },
+  { id: "audio", label: "Audio" },
+  { id: "preview", label: "Vorschau" },
+  { id: "render", label: "Render" },
+] as const;
+
+export type PipelineMilestoneId = (typeof PIPELINE_MILESTONES)[number]["id"];
+
+export function pipelineProgress(
+  run: RunPayload | null,
+  uiStep: number,
+): { current: PipelineMilestoneId; done: Set<PipelineMilestoneId> } {
+  const done = new Set<PipelineMilestoneId>();
+  if (!run) {
+    return { current: uiStep >= 2 ? "research" : "topic", done };
+  }
+  done.add("topic");
+  const w = run.wizard ?? {};
+  const researchOk =
+    Boolean(run.research?.ok) &&
+    !run.research?.skipped &&
+    (run.research?.items?.length ?? 0) > 0;
+  if (researchOk || run.research?.skipped) done.add("research");
+  if (w.scene_selected) done.add("scene");
+  if (w.audio_approved) done.add("audio");
+  if (w.preview_approved || w.draft_approved) done.add("preview");
+  if (w.loop_final_approved || run.urls?.full) done.add("render");
+
+  let current: PipelineMilestoneId = "topic";
+  if (uiStep <= 1) current = "topic";
+  else if (uiStep === 2) current = "research";
+  else if (uiStep === 3) current = "scene";
+  else if (uiStep === 4) current = "audio";
+  else if (uiStep === 5) current = "preview";
+  else current = "render";
+  return { current, done };
 }
