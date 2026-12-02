@@ -124,6 +124,53 @@ Offene Prüfpunkte der Analyse: Zero `npm ci`/Build mit User-PAT; Loop Doctor+YT
 
 ---
 
+## Gegenprüfung Manager (2026-12-02)
+
+Durchgeführt von [Manager Gegenprüfung Content](bc-1184c366-1e91-5af6-9cbb-9969cbdec72b) — nur Analyse, keine Code-Änderungen.
+
+### Bewertung pro Bereich
+
+| Bereich | Urteil | Kurz |
+|---------|--------|------|
+| Ware (Inventur/Lager) | **passt** | Unberührt; höchstens später Deep-Link |
+| Einkauf (Reorder/PO) | **passt** | Unberührt |
+| Katalog / Import | **anpassen** | Media-Refs → später CanonicalMediaAsset |
+| Verkauf (Aktionen/Vertrieb) | **passt** / Shop in Zahlen **anpassen** | Mess-Muster wiederverwenden |
+| Einstellungen | **anpassen** | Content-Modul-Settings, Publish-Scopes opt-in, Cron-Einträge |
+| Produktpflege + Funnel | **anpassen** | Publish-Muster nutzen; nicht zum Social-Publisher umbauen |
+| Funnels (PDP) | **anpassen** | Namensabgrenzung zu Loop/Zero-Content |
+| Integrationen / Canonical | **anpassen** | Types um Media/Publish erweitern |
+| Channels | **anpassen** | Verkaufskanäle ≠ Content-Publish-Stack |
+| Prozessfluss Shop-Überwachung | **anpassen** | Content-Zweig aus echten Jobs |
+| Modulstruktur / Tracker / Voice | **passt** (Rahmen) | Specs + Registry; Worker ggf. Satellite |
+
+### Querschnitt Plan-Bausteine
+
+| Baustein | IST | Lücke |
+|----------|-----|-------|
+| CanonicalMediaAsset | Nur Shopify/Funnel/Supplier-Media | Kanonisches Modell + API |
+| PublishPackage / `publish()` | Funnel→Shopify-Metafeld | Multi-Target Social-Publish |
+| Job-Runner | Viele `app/api/cron/*` | Generischer Content-Job/Retry |
+| Prozessfluss Content | Order-Triage + Inventur/Lager | Content-Graph |
+| Messung | Shop in Zahlen (Follower read-only) | Post-/Video-Performance; Publish-Scopes fehlen |
+
+OAuth IST: YouTube/IG/TikTok vorwiegend **read**; Publish-Scopes opt-in später. Credentials: `EntityCredential` + Encryption — nicht duplizieren.
+
+### Empfohlene Umsetzungsreihenfolge
+
+1. Modul-Specs Loop + Zero (`module-spec` / `module-standard-v1`) — Abgrenzung Funnel/Channels  
+2. Integration Layer: `CanonicalMediaAsset` + `PublishPackage` (+ Events)  
+3. Persistenz Media/Package/Job-Status an Entity-Muster  
+4. Job-Infra am bestehenden Cron-Muster (kein zweites Secret-System)  
+5. Messung read zuerst (Shop-Metrics-Pattern erweitern)  
+6. Publish-Scopes opt-in + UI-Consent  
+7. Erster `publish(package)`-Adapter (ein Target, dry-run)  
+8. Prozessfluss Content-Schritt aus echten Job-Runs  
+9. Schlanke UI (Einstellungen + Modul-Tab; Produktpflege nur verlinken)  
+10. Ware/Einkauf/Vertrieb/Aktionen erst anfassen, wenn Publish+Messung stabil  
+
+---
+
 ## Kurz: Beziehung der Docs
 
 | Doc | Rolle |
