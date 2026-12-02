@@ -74,6 +74,16 @@ function friendlyNetworkError(raw: string): string {
     : raw;
 }
 
+function isTransientNetworkError(msg: string): boolean {
+  return (
+    msg.includes("Failed to fetch") ||
+    msg.includes("Keine Verbindung") ||
+    msg.includes("NetworkError") ||
+    msg.includes("network error") ||
+    msg.includes("Load failed")
+  );
+}
+
 async function parseError(res: Response): Promise<Error> {
   let detail: unknown = res.statusText;
   try {
@@ -180,13 +190,9 @@ async function requestRunJob(
         const msg =
           pollErr instanceof Error ? pollErr.message : String(pollErr);
         // Tolerate short network blips while the job is still running
-        if (
-          msg.includes("Failed to fetch") ||
-          msg.includes("Keine Verbindung") ||
-          msg.includes("NetworkError")
-        ) {
+        if (isTransientNetworkError(msg)) {
           transientFails += 1;
-          if (transientFails <= 8) continue;
+          if (transientFails <= 20) continue;
         }
         throw pollErr;
       }
@@ -593,7 +599,7 @@ export const api = {
     runId: string,
     body?: { force_scene?: boolean; force_loop?: boolean; finalize?: boolean },
   ) =>
-    request<{ result: unknown; run: RunPayload }>(
+    requestRunJob(
       `/api/runs/${runId}/generate`,
       { method: "POST", body: JSON.stringify(body ?? {}) },
       "Higgsfield erzeugen (Bild + Seedance)…",
@@ -746,12 +752,9 @@ export const api = {
           const msg =
             pollErr instanceof Error ? pollErr.message : String(pollErr);
           // Job may still be running — tolerate short network blips
-          if (
-            msg.includes("Failed to fetch") ||
-            msg.includes("Keine Verbindung")
-          ) {
+          if (isTransientNetworkError(msg)) {
             transientFails += 1;
-            if (transientFails <= 8) continue;
+            if (transientFails <= 20) continue;
           }
           throw pollErr;
         }

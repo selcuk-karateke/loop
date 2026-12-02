@@ -205,11 +205,13 @@ export default function App() {
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
+    let transientFails = 0;
     setJobBusy(true);
     const tick = async () => {
       try {
         const job = await api.job(jobId);
         if (cancelled) return;
+        transientFails = 0;
         setJobStatus(job.status);
         if (job.status === "completed") {
           const fresh = await api.getRun(run!.run_id);
@@ -228,10 +230,20 @@ export default function App() {
         }
         window.setTimeout(tick, 2000);
       } catch (e) {
-        if (!cancelled) {
-          setLocalError(e instanceof Error ? e.message : String(e));
-          setJobBusy(false);
+        if (cancelled) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        const blip =
+          msg.includes("Failed to fetch") ||
+          msg.includes("Keine Verbindung") ||
+          msg.includes("NetworkError") ||
+          msg.includes("Load failed");
+        if (blip && transientFails < 20) {
+          transientFails += 1;
+          window.setTimeout(tick, 2000);
+          return;
         }
+        setLocalError(msg);
+        setJobBusy(false);
       }
     };
     void tick();

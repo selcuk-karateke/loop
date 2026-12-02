@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import uuid
@@ -71,16 +72,58 @@ from .provenance import (
 from . import niches as niches_mod
 from .research import research_topic
 
+# Local Vite UI by default — override with LOOP_CORS_ORIGINS=comma,separated
+_CORS_DEFAULT = (
+    "http://127.0.0.1:4317,http://localhost:4317,"
+    "http://127.0.0.1:8787,http://localhost:8787"
+)
+_CORS_ORIGINS = [
+    o.strip()
+    for o in (os.environ.get("LOOP_CORS_ORIGINS") or _CORS_DEFAULT).split(",")
+    if o.strip()
+]
+
 app = FastAPI(title="Loop API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "HEAD", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
 )
 
 FULL_MINUTES_DEFAULT = int(os.environ.get("SLEEP_VIDEO_FULL_MINUTES", "180"))
 JOBS: dict[str, dict[str, Any]] = {}
+_JOBS_LOCK = threading.Lock()
+_JOBS_MAX = 64
+
+
+def _redact_error(text: str) -> str:
+    """Strip secret-looking tokens from job/API error strings (no secrets in client)."""
+    s = text or ""
+    s = re.sub(
+        r"(?i)(api[_-]?key|token|secret|bearer|authorization)\s*[:=]\s*\S+",
+        r"\1=[redacted]",
+        s,
+    )
+    s = re.sub(r"(?i)sk-[A-Za-z0-9_-]{8,}", "sk-[redacted]", s)
+    s = re.sub(r"(?i)Key\s+[A-Za-z0-9_-]+:[A-Za-z0-9_-]+", "Key [redacted]", s)
+    return s
+
+
+def _prune_jobs() -> None:
+    """Drop oldest finished jobs when the in-memory map grows too large."""
+    with _JOBS_LOCK:
+        if len(JOBS) <= _JOBS_MAX:
+            return
+        finished = [
+            (jid, j)
+            for jid, j in JOBS.items()
+            if j.get("status") in ("completed", "failed")
+        ]
+        finished.sort(key=lambda x: str(x[1].get("finished_at") or x[1].get("created_at") or ""))
+        overflow = len(JOBS) - _JOBS_MAX
+        for jid, _ in finished[: max(0, overflow)]:
+            JOBS.pop(jid, None)
 
 
 def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
@@ -88,18 +131,21 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     Run long work in a daemon thread; return immediately with a pollable job.
     Prevents browser/proxy 'Failed to fetch' on multi-minute Higgsfield/FFmpeg calls.
     """
+    _prune_jobs()
     job_id = str(uuid.uuid4())
-    JOBS[job_id] = {
-        "id": job_id,
-        "run_id": run_id,
-        "kind": kind,
-        "status": "queued",
-        "created_at": _now(),
-    }
+    with _JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "run_id": run_id,
+            "kind": kind,
+            "status": "queued",
+            "created_at": _now(),
+        }
 
     def runner() -> None:
-        JOBS[job_id]["status"] = "running"
-        JOBS[job_id]["started_at"] = _now()
+        with _JOBS_LOCK:
+            JOBS[job_id]["status"] = "running"
+            JOBS[job_id]["started_at"] = _now()
         try:
             payload = fn()
             # Prefer freshly loaded payload so disk side-effects are visible
@@ -112,21 +158,26 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
                 payload = _run_payload(_load(rid))
             except Exception:  # noqa: BLE001
                 pass
-            JOBS[job_id]["status"] = "completed"
-            JOBS[job_id]["result"] = {"run": payload}
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "completed"
+                JOBS[job_id]["result"] = {"run": payload}
         except HTTPException as exc:
             detail = exc.detail
-            JOBS[job_id]["status"] = "failed"
-            JOBS[job_id]["error"] = (
-                detail if isinstance(detail, str) else str(detail)
-            )
+            err = detail if isinstance(detail, str) else str(detail)
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "failed"
+                JOBS[job_id]["error"] = _redact_error(err)
         except Exception as exc:  # noqa: BLE001
-            JOBS[job_id]["status"] = "failed"
-            JOBS[job_id]["error"] = str(exc)
-        JOBS[job_id]["finished_at"] = _now()
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "failed"
+                JOBS[job_id]["error"] = _redact_error(str(exc))
+        with _JOBS_LOCK:
+            JOBS[job_id]["finished_at"] = _now()
 
     threading.Thread(target=runner, daemon=True).start()
-    return {"job": JOBS[job_id], "run": _run_payload(_load(run_id))}
+    with _JOBS_LOCK:
+        job_view = dict(JOBS[job_id])
+    return {"job": job_view, "run": _run_payload(_load(run_id))}
 
 class StartBody(BaseModel):
     topic: str = ""
@@ -1535,10 +1586,10 @@ def approve_final_loop(run_id: str, body: ApproveBody) -> dict[str, Any]:
     return _run_payload(manifest)
 
 
-@app.post("/api/runs/{run_id}/generate")
-def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[str, Any]:
-    """Backend-Worker: Open API first (App-Lauf), submit/poll/download."""
-    body = body or GenerateBody()
+def _generate_higgsfield_sync(
+    run_id: str, body: GenerateBody
+) -> dict[str, Any]:
+    """Sync Higgsfield worker body — used inside background job."""
     if not hf_api_key():
         raise HTTPException(
             503,
@@ -1547,7 +1598,7 @@ def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[s
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     try:
-        result = hf_generate_assets(
+        hf_generate_assets(
             manifest,
             theme,
             force_scene=body.force_scene,
@@ -1571,7 +1622,25 @@ def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[s
     )
     write_provenance_sidecar(manifest)
     save_manifest(manifest)
-    return {"result": result, "run": _run_payload(manifest)}
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/generate")
+def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[str, Any]:
+    """Backend-Worker as async job — poll GET /api/jobs/{id} (avoids Failed to fetch)."""
+    body = body or GenerateBody()
+    # Fail fast before spawning when key missing
+    if not hf_api_key():
+        raise HTTPException(
+            503,
+            "Higgsfield Open API Key fehlt (HIGGSFIELD_API_KEY). Schritt bleibt offen.",
+        )
+    _load(run_id)  # 404 if unknown
+    return _spawn_run_job(
+        "higgsfield_generate",
+        run_id,
+        lambda: _generate_higgsfield_sync(run_id, body),
+    )
 
 
 @app.post("/api/runs/{run_id}/thumbnails/select")
@@ -1686,10 +1755,15 @@ def make_full(run_id: str) -> dict[str, Any]:
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str) -> dict[str, Any]:
-    job = JOBS.get(job_id)
-    if not job:
-        raise HTTPException(404, "Job not found")
-    return job
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        # Shallow copy — never mutate shared job from the response path
+        out = dict(job)
+    if isinstance(out.get("error"), str):
+        out["error"] = _redact_error(out["error"])
+    return out
 
 
 @app.get("/api/runs/{run_id}/output")
