@@ -357,6 +357,112 @@ def replace_google_trends_proxy(
     _safe(_inner)
 
 
+def upsert_youtube_volume_rank(
+    *,
+    keyword: str,
+    score_raw: float,
+    score_0_100: int,
+    views_sum: int,
+    result_count: int,
+    avg_age_days: float,
+    source_topic: str,
+    source_query: str,
+    cache_fetched_at: datetime | None,
+    expires_at: datetime,
+) -> None:
+    """Insert or refresh one cache-derived volume rank row."""
+
+    def _inner() -> None:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO youtube_volume_rank (
+                      keyword, score_raw, score_0_100, views_sum, result_count,
+                      avg_age_days, source_topic, source_query, cache_fetched_at,
+                      computed_at, expires_at
+                    ) VALUES (
+                      %s, %s, %s, %s, %s,
+                      %s, %s, %s, %s,
+                      NOW(), %s
+                    )
+                    ON CONFLICT (keyword) DO UPDATE SET
+                      score_raw = EXCLUDED.score_raw,
+                      score_0_100 = EXCLUDED.score_0_100,
+                      views_sum = EXCLUDED.views_sum,
+                      result_count = EXCLUDED.result_count,
+                      avg_age_days = EXCLUDED.avg_age_days,
+                      source_topic = EXCLUDED.source_topic,
+                      source_query = EXCLUDED.source_query,
+                      cache_fetched_at = EXCLUDED.cache_fetched_at,
+                      computed_at = NOW(),
+                      expires_at = EXCLUDED.expires_at
+                    """,
+                    (
+                        keyword,
+                        float(score_raw),
+                        int(score_0_100),
+                        int(views_sum),
+                        int(result_count),
+                        float(avg_age_days),
+                        source_topic,
+                        source_query,
+                        cache_fetched_at,
+                        expires_at,
+                    ),
+                )
+
+    _safe(_inner)
+
+
+def list_youtube_volume_ranks(keywords: list[str] | None = None) -> list[dict[str, Any]]:
+    """Non-expired volume ranks, optionally filtered to keywords."""
+
+    def _inner() -> list[dict[str, Any]]:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                if keywords:
+                    cur.execute(
+                        """
+                        SELECT keyword, score_raw, score_0_100, views_sum, result_count,
+                               avg_age_days, source_topic, source_query,
+                               cache_fetched_at, computed_at, expires_at
+                        FROM youtube_volume_rank
+                        WHERE expires_at > NOW() AND keyword = ANY(%s)
+                        ORDER BY score_0_100 DESC, keyword
+                        """,
+                        (keywords,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT keyword, score_raw, score_0_100, views_sum, result_count,
+                               avg_age_days, source_topic, source_query,
+                               cache_fetched_at, computed_at, expires_at
+                        FROM youtube_volume_rank
+                        WHERE expires_at > NOW()
+                        ORDER BY score_0_100 DESC, keyword
+                        """
+                    )
+                rows = cur.fetchall()
+        cols = [
+            "keyword",
+            "score_raw",
+            "score_0_100",
+            "views_sum",
+            "result_count",
+            "avg_age_days",
+            "source_topic",
+            "source_query",
+            "cache_fetched_at",
+            "computed_at",
+            "expires_at",
+        ]
+        return [dict(zip(cols, row)) for row in rows]
+
+    return _safe(_inner) or []
+
+
 def _safe(fn: Any, *args: Any, **kwargs: Any) -> Any:
     """Run a DB write; never raise into callers (filesystem remains primary)."""
     if not database_url():

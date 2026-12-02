@@ -432,6 +432,27 @@ export type RunPayload = {
         latest_date?: string | null;
       }[];
     };
+    volume_rank?: {
+      ok?: boolean;
+      proxy?: boolean;
+      absolute_volume?: boolean;
+      disclaimer?: string;
+      formula?: string;
+      notes?: string[];
+      series?: {
+        keyword: string;
+        role?: "winner" | "overheated" | "current" | string;
+        label?: string;
+        snapshot?: string | null;
+        score_0_100?: number | null;
+        score_raw?: number | null;
+        views_sum?: number | null;
+        result_count?: number | null;
+        avg_age_days?: number | null;
+        available?: boolean;
+        source_topic?: string | null;
+      }[];
+    };
   };
   niche?: {
     ok?: boolean;

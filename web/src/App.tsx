@@ -1070,56 +1070,115 @@ export default function App() {
               </button>
               <StatusHint busy={busy} label={statusLabel} />
             </div>
-            {run.research.trends_proxy ? (
+            {run.research.trends_proxy || run.research.volume_rank ? (
               <div className="space-y-3 rounded-md border border-mist/15 bg-panel/60 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-ember">
                   Relativer Proxy, keine absoluten Volumen
                 </p>
-                <p className="text-sm text-ash">
-                  {run.research.trends_proxy.disclaimer
-                    ?? "Google Trends, Skala 0–100 im Vergleichsset — kein Suchvolumen."}
-                  {run.research.trends_proxy.gprop
-                    ? ` Quelle: Google Trends (${run.research.trends_proxy.gprop}).`
-                    : ""}
-                  {run.research.trends_proxy.from_cache
-                    ? ` Cache (${run.research.trends_proxy.cache_origin === "db" ? "Postgres" : "Datei"}).`
-                    : ""}
-                </p>
-                {run.research.trends_proxy.error_message ? (
+                {run.research.trends_proxy ? (
+                  <p className="text-sm text-ash">
+                    {run.research.trends_proxy.disclaimer
+                      ?? "Google Trends, Skala 0–100 im Vergleichsset — kein Suchvolumen."}
+                    {run.research.trends_proxy.gprop
+                      ? ` Quelle: Google Trends (${run.research.trends_proxy.gprop}).`
+                      : ""}
+                    {run.research.trends_proxy.from_cache
+                      ? ` Cache (${run.research.trends_proxy.cache_origin === "db" ? "Postgres" : "Datei"}).`
+                      : ""}
+                  </p>
+                ) : null}
+                {run.research.volume_rank ? (
+                  <p className="text-sm text-ash">
+                    {run.research.volume_rank.disclaimer
+                      ?? "Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen."}
+                    {run.research.volume_rank.formula
+                      ? ` Formel: ${run.research.volume_rank.formula}.`
+                      : ""}
+                  </p>
+                ) : null}
+                {run.research.trends_proxy?.error_message ? (
                   <p className="text-sm text-ember">
                     {run.research.trends_proxy.error_message}
                   </p>
                 ) : null}
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[32rem] text-left text-sm text-mist">
+                  <table className="w-full min-w-[36rem] text-left text-sm text-mist">
                     <thead className="text-xs uppercase tracking-wide text-ash">
                       <tr>
                         <th className="py-2 pr-3 font-medium">Keyword</th>
                         <th className="py-2 pr-3 font-medium">Snapshot</th>
                         <th className="py-2 pr-3 font-medium">Trend 0–100</th>
+                        <th className="py-2 pr-3 font-medium">Cache-Ranking</th>
                         <th className="py-2 font-medium">Datum</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(run.research.trends_proxy.series ?? []).map((row) => (
-                        <tr key={row.keyword} className="border-t border-mist/10">
-                          <td className="py-2 pr-3">
-                            {row.label ?? row.keyword}
-                            <span className="ml-2 text-[10px] uppercase tracking-wide text-ash">
-                              {row.role === "overheated" ? "überhitzt" : "Nische"}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-3 text-ash">
-                            {row.snapshot ?? "—"}
-                          </td>
-                          <td className="py-2 pr-3 tabular-nums">
-                            {row.latest != null ? row.latest : "—"}
-                          </td>
-                          <td className="py-2 text-ash">
-                            {row.latest_date ?? "—"}
-                          </td>
-                        </tr>
-                      ))}
+                      {(() => {
+                        const trendRows = run.research.trends_proxy?.series ?? [];
+                        const rankRows = run.research.volume_rank?.series ?? [];
+                        const seen = new Set(trendRows.map((r) => r.keyword));
+                        const rows = [
+                          ...trendRows,
+                          ...rankRows.filter((r) => !seen.has(r.keyword)),
+                        ];
+                        return rows.map((row) => {
+                          const rank = rankRows.find(
+                            (r) => r.keyword === row.keyword,
+                          );
+                          const role =
+                            ("role" in row ? row.role : undefined) ??
+                            rank?.role;
+                          return (
+                            <tr
+                              key={row.keyword}
+                              className="border-t border-mist/10"
+                            >
+                              <td className="py-2 pr-3">
+                                {row.label ?? rank?.label ?? row.keyword}
+                                <span className="ml-2 text-[10px] uppercase tracking-wide text-ash">
+                                  {role === "overheated"
+                                    ? "überhitzt"
+                                    : role === "current"
+                                      ? "aktuell"
+                                      : "Nische"}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-3 text-ash">
+                                {("snapshot" in row && row.snapshot) ||
+                                rank?.snapshot
+                                  ? (("snapshot" in row && row.snapshot) ||
+                                      rank?.snapshot)
+                                  : "—"}
+                              </td>
+                              <td className="py-2 pr-3 tabular-nums">
+                                {"latest" in row && row.latest != null
+                                  ? row.latest
+                                  : "—"}
+                              </td>
+                              <td className="py-2 pr-3 tabular-nums">
+                                {rank?.available &&
+                                rank.score_0_100 != null ? (
+                                  <span title="Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen">
+                                    {rank.score_0_100}
+                                    {rank.result_count != null ? (
+                                      <span className="ml-1 text-xs text-ash">
+                                        ({rank.result_count} Videos)
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : (
+                                  <span className="text-ash">kein Cache</span>
+                                )}
+                              </td>
+                              <td className="py-2 text-ash">
+                                {"latest_date" in row && row.latest_date
+                                  ? row.latest_date
+                                  : "—"}
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
                     </tbody>
                   </table>
                 </div>

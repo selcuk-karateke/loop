@@ -388,6 +388,7 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
             "cache_ttl_days",
             "cache_origin",
             "trends_proxy",
+            "volume_rank",
         }
     }
     topic_s = (topic or "").strip()
@@ -1035,12 +1036,297 @@ def fetch_google_trends_proxy(*, force_refresh: bool = False) -> dict[str, Any]:
     return payload
 
 
+VOLUME_RANK_DISCLAIMER = (
+    "Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen. "
+    "Score = (Summe Aufrufe ÷ Anzahl Treffer) × mittleres Videoalter in Tagen "
+    "— hohe Aufrufe, wenige Treffer, ältere Videos → höher; dann 0–100 relativ."
+)
+
+
+def _score_items_volume_rank(items: list[Any]) -> dict[str, Any] | None:
+    """
+    Relative volume signal from cached search rows only.
+    (sum_views / n_results) * avg_age_days — evergreen + thin SERP boost.
+    """
+    if not items:
+        return None
+    now = datetime.now(timezone.utc)
+    views_list: list[int] = []
+    ages: list[float] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        views_raw = raw.get("views")
+        try:
+            views = int(views_raw) if views_raw is not None else None
+        except (TypeError, ValueError):
+            views = None
+        if views is None or views < 0:
+            continue
+        views_list.append(views)
+        uploaded = _parse_iso(raw.get("uploaded"))
+        if uploaded is not None:
+            ages.append(max((now - uploaded).total_seconds() / 86400.0, 1.0))
+    if not views_list:
+        return None
+    n_results = max(len(items), 1)
+    views_sum = int(sum(views_list))
+    avg_age_days = float(sum(ages) / len(ages)) if ages else 30.0
+    # Few results inflate avg views; older videos boost evergreen demand signal.
+    score_raw = (views_sum / float(n_results)) * avg_age_days
+    return {
+        "views_sum": views_sum,
+        "result_count": int(n_results),
+        "avg_age_days": round(avg_age_days, 2),
+        "score_raw": float(score_raw),
+    }
+
+
+def _lookup_topics_for_volume_keyword(spec: dict[str, Any]) -> list[str]:
+    """Candidate cache keys for a niche/overheated keyword (exact + niche topics)."""
+    from .niches import NICHE_CATALOG
+
+    out: list[str] = []
+    keyword = str(spec.get("keyword") or "").strip()
+    if keyword:
+        out.append(keyword)
+    niche_id = spec.get("niche_id")
+    if niche_id:
+        for niche in NICHE_CATALOG:
+            if niche.get("id") != niche_id:
+                continue
+            for cand in (
+                niche.get("default_topic"),
+                *(niche.get("keywords") or []),
+            ):
+                s = str(cand or "").strip()
+                if s and s not in out:
+                    out.append(s)
+            break
+    return out
+
+
+def _fresh_cache_bundle(topic: str) -> dict[str, Any] | None:
+    """Return items + meta from an existing fresh YouTube research cache (no API)."""
+    topic_s = (topic or "").strip()
+    if not topic_s:
+        return None
+    cached = _read_youtube_cache(topic_s)
+    if cached is None:
+        return None
+    items = cached.get("items") or []
+    if not items:
+        return None
+    return {
+        "topic": topic_s,
+        "query": str(cached.get("query") or topic_s),
+        "items": items,
+        "cached_at": cached.get("cached_at"),
+        "expires_at": cached.get("cache_expires_at"),
+    }
+
+
+def compute_volume_ranking_from_cache(
+    *,
+    current_topic: str | None = None,
+    current_items: list[Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Build per-keyword ranking only from fresh youtube research cache / in-hand items.
+    Never calls the YouTube Data API.
+    """
+    specs = _trend_specs()
+    scored: list[dict[str, Any]] = []
+    notes: list[str] = [
+        "Ranking nur aus vorhandenem YouTube-Suchcache — kein zusätzlicher API-Aufruf."
+    ]
+
+    current_s = (current_topic or "").strip()
+    for spec in specs:
+        bundle: dict[str, Any] | None = None
+        # Prefer in-hand items when this keyword maps to the current research topic.
+        for cand in _lookup_topics_for_volume_keyword(spec):
+            if (
+                current_s
+                and current_items
+                and cand.strip().lower() == current_s.lower()
+            ):
+                bundle = {
+                    "topic": current_s,
+                    "query": current_s,
+                    "items": current_items,
+                    "cached_at": None,
+                    "expires_at": None,
+                }
+                break
+            bundle = _fresh_cache_bundle(cand)
+            if bundle is not None:
+                break
+        if bundle is None and current_s and current_items:
+            # Soft match: current topic contains the keyword / niche label
+            needle = str(spec.get("keyword") or "").casefold()
+            label = str(spec.get("label") or "").casefold()
+            cur_l = current_s.casefold()
+            if (needle and needle in cur_l) or (label and label in cur_l):
+                bundle = {
+                    "topic": current_s,
+                    "query": current_s,
+                    "items": current_items,
+                    "cached_at": None,
+                    "expires_at": None,
+                }
+        if bundle is None:
+            scored.append(
+                {
+                    **spec,
+                    "score_0_100": None,
+                    "score_raw": None,
+                    "views_sum": None,
+                    "result_count": None,
+                    "avg_age_days": None,
+                    "source_topic": None,
+                    "available": False,
+                }
+            )
+            continue
+        metrics = _score_items_volume_rank(list(bundle["items"]))
+        if metrics is None:
+            scored.append(
+                {
+                    **spec,
+                    "score_0_100": None,
+                    "score_raw": None,
+                    "views_sum": None,
+                    "result_count": None,
+                    "avg_age_days": None,
+                    "source_topic": bundle.get("topic"),
+                    "available": False,
+                }
+            )
+            continue
+        scored.append(
+            {
+                **spec,
+                **metrics,
+                "source_topic": bundle.get("topic"),
+                "source_query": bundle.get("query"),
+                "cache_fetched_at": bundle.get("cached_at"),
+                "available": True,
+            }
+        )
+
+    # Also rank the current research query itself when it has cache/in-hand items
+    # and is not already represented as a niche keyword row.
+    if current_s and current_items:
+        already = {
+            str(r.get("source_topic") or "").casefold()
+            for r in scored
+            if r.get("available")
+        }
+        if current_s.casefold() not in already:
+            metrics = _score_items_volume_rank(list(current_items))
+            if metrics is not None:
+                scored.append(
+                    {
+                        "keyword": current_s,
+                        "role": "current",
+                        "niche_id": None,
+                        "label": current_s,
+                        "snapshot": None,
+                        **metrics,
+                        "source_topic": current_s,
+                        "source_query": current_s,
+                        "cache_fetched_at": None,
+                        "available": True,
+                    }
+                )
+
+    peak = max(
+        (float(r["score_raw"]) for r in scored if r.get("available") and r.get("score_raw")),
+        default=0.0,
+    )
+    if peak <= 0:
+        peak = 1.0
+    now = datetime.now(timezone.utc)
+    expires_at = now + _cache_ttl()
+    series: list[dict[str, Any]] = []
+    for row in scored:
+        if row.get("available") and row.get("score_raw") is not None:
+            score_100 = max(
+                0, min(100, int(round(float(row["score_raw"]) / peak * 100)))
+            )
+            row = {**row, "score_0_100": score_100}
+            try:
+                from . import db as loop_db
+
+                if loop_db.configured():
+                    cache_fetched = _parse_iso(row.get("cache_fetched_at"))
+                    loop_db.upsert_youtube_volume_rank(
+                        keyword=str(row["keyword"]),
+                        score_raw=float(row["score_raw"]),
+                        score_0_100=score_100,
+                        views_sum=int(row["views_sum"] or 0),
+                        result_count=int(row["result_count"] or 0),
+                        avg_age_days=float(row["avg_age_days"] or 0),
+                        source_topic=str(row.get("source_topic") or ""),
+                        source_query=str(row.get("source_query") or ""),
+                        cache_fetched_at=cache_fetched,
+                        expires_at=expires_at,
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+        series.append(row)
+
+    available_n = sum(1 for r in series if r.get("available"))
+    if available_n == 0:
+        notes.append(
+            "Kein frischer YouTube-Suchcache für die Ranking-Keywords — "
+            "Ranking übersprungen (kein API-Aufruf)."
+        )
+    return {
+        "ok": available_n > 0,
+        "proxy": True,
+        "absolute_volume": False,
+        "disclaimer": VOLUME_RANK_DISCLAIMER,
+        "formula": "(sum_views / n_results) * avg_age_days → 0–100 relativ",
+        "computed_at": now.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "notes": notes,
+        "series": series,
+    }
+
+
 def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
     out = dict(result)
     try:
         out["trends_proxy"] = fetch_google_trends_proxy()
     except Exception as exc:  # noqa: BLE001
         out["trends_proxy"] = _trends_failure(str(exc))
+    try:
+        items = out.get("items") if isinstance(out.get("items"), list) else None
+        # Prefer scoring from in-hand research rows when they came from cache
+        # or were just written to cache (no extra YouTube call).
+        use_items = items if items else None
+        if use_items and not out.get("from_cache") and out.get("source") == "youtube_html_scrape":
+            # HTML scrape often has no views — ranking needs view counts from Data API cache.
+            if not any(
+                isinstance(it, dict) and it.get("views") is not None for it in use_items
+            ):
+                use_items = None
+        out["volume_rank"] = compute_volume_ranking_from_cache(
+            current_topic=str(out.get("query") or ""),
+            current_items=use_items,
+        )
+    except Exception as exc:  # noqa: BLE001
+        out["volume_rank"] = {
+            "ok": False,
+            "proxy": True,
+            "absolute_volume": False,
+            "disclaimer": VOLUME_RANK_DISCLAIMER,
+            "error_message": str(exc),
+            "notes": [str(exc)],
+            "series": [],
+        }
     return out
 
 
