@@ -491,13 +491,9 @@ export default function App() {
         );
         return;
       }
-      // Keep opener so callback can postMessage status refresh
-      const popup = window.open(
-        start.auth_url,
-        "loop-youtube-oauth",
-        "width=560,height=720",
-      );
-      if (!popup) {
+      // Normal tab (no window features) so login is not a popup
+      const tab = window.open(start.auth_url, "_blank");
+      if (!tab) {
         window.location.assign(start.auth_url);
       }
     }, "YouTube autorisieren…");
@@ -515,12 +511,8 @@ export default function App() {
         );
         return;
       }
-      const popup = window.open(
-        start.auth_url,
-        "loop-higgsfield-oauth",
-        "width=560,height=720",
-      );
-      if (!popup) {
+      const tab = window.open(start.auth_url, "_blank");
+      if (!tab) {
         window.location.assign(start.auth_url);
       }
     }, "Higgsfield autorisieren…");
