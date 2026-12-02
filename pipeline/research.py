@@ -468,7 +468,8 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
             "part": "snippet",
             "q": query,
             "type": "video",
-            "maxResults": 8,
+            "maxResults": 12,
+            "order": "relevance",
             "key": key,
         }
     )
@@ -1539,6 +1540,121 @@ def _with_trends(result: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def build_research_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Compact creator-facing summary for pre-run topic decision."""
+    items = [i for i in (result.get("items") or []) if isinstance(i, dict)]
+    query = str(result.get("query") or "").strip()
+    views: list[int] = []
+    for row in items:
+        try:
+            if row.get("views") is not None:
+                views.append(int(row["views"]))
+        except (TypeError, ValueError):
+            continue
+
+    avg_views = int(round(sum(views) / len(views))) if views else None
+    median_views: int | None = None
+    if views:
+        ordered = sorted(views)
+        mid = len(ordered) // 2
+        if len(ordered) % 2:
+            median_views = ordered[mid]
+        else:
+            median_views = int(round((ordered[mid - 1] + ordered[mid]) / 2))
+
+    def _upload_key(row: dict[str, Any]) -> str:
+        return str(row.get("uploaded") or "")
+
+    newest = sorted(items, key=_upload_key, reverse=True)[:5]
+    newest_uploads = [
+        {
+            "title": row.get("title"),
+            "channel": row.get("channel"),
+            "uploaded": row.get("uploaded"),
+            "views": row.get("views"),
+            "video_id": row.get("video_id"),
+        }
+        for row in newest
+    ]
+
+    competition = _score_items_competition(items) or {}
+    trend_interest: int | None = None
+    trend_keyword: str | None = None
+    trends = result.get("trends_proxy") if isinstance(result.get("trends_proxy"), dict) else {}
+    q_low = query.casefold()
+    for series in trends.get("series") or []:
+        if not isinstance(series, dict):
+            continue
+        kw = str(series.get("keyword") or "").strip()
+        label = str(series.get("label") or "").strip()
+        if not kw:
+            continue
+        if (
+            kw.casefold() == q_low
+            or (label and label.casefold() in q_low)
+            or (kw.casefold() in q_low)
+            or (q_low and q_low in kw.casefold())
+        ):
+            latest = series.get("latest")
+            try:
+                trend_interest = int(latest) if latest is not None else None
+            except (TypeError, ValueError):
+                trend_interest = None
+            trend_keyword = kw
+            break
+
+    missing: list[str] = []
+    err_msg = str(result.get("error_message") or "").strip()
+    if err_msg:
+        missing.append(err_msg)
+    if not _youtube_api_key():
+        missing.append(
+            "YOUTUBE_API_KEY fehlt — HTML-Fallback ohne zuverlässige View-Zahlen"
+        )
+    if not views and items:
+        missing.append("Keine View-Zahlen in den Treffern")
+    if not items and not err_msg:
+        missing.append("Keine YouTube-Treffer für dieses Keyword")
+    if not trends.get("ok"):
+        missing.append(
+            "Google Trends (kostenlos via pytrends) nicht verfügbar — "
+            "kein Suchvolumen-/Trendindikator"
+            + (
+                f": {trends.get('error_message')}"
+                if trends.get("error_message")
+                else ""
+            )
+        )
+    elif trend_interest is None:
+        missing.append(
+            "Kein Trend-Match für dieses Keyword im Free-Trends-Set "
+            "(nur relative Nischen-Keywords, kein absolutes Suchvolumen)"
+        )
+
+    return {
+        "keyword": query,
+        "video_count": len(items),
+        "videos_with_views": len(views),
+        "avg_views": avg_views,
+        "median_views": median_views,
+        "newest_uploads": newest_uploads,
+        "competition_0_100": competition.get("competition_0_100"),
+        "competition_label": competition.get("competition_label"),
+        "competition_channel_count": competition.get("competition_channel_count"),
+        "trend_interest_0_100": trend_interest,
+        "trend_keyword": trend_keyword,
+        "trend_source": "google_trends_pytrends" if trends.get("ok") else None,
+        "absolute_volume": False,
+        "live": not bool(result.get("from_cache")),
+        "from_cache": bool(result.get("from_cache")),
+        "source": result.get("source"),
+        "source_label": result.get("source_label"),
+        "ok": bool(result.get("ok")) and len(items) > 0,
+        "missing": missing,
+        "fetched_at": result.get("fetched_at"),
+    }
+
+
 def research_topic(
     topic: str,
     out_dir: Path,
@@ -1546,7 +1662,7 @@ def research_topic(
     force_refresh: bool = False,
 ) -> dict[str, Any]:
     """
-    YouTube research for step 2.
+    YouTube research for step 2 / pre-run preview.
     Hits Postgres + cache/youtube/<sha256>.json first (TTL 7d, env override)
     to save Search quota. force_refresh=True bypasses cache (intentional refresh).
     With YOUTUBE_API_KEY: Data API v3 search + videos.list (no HTML fallback on 403).
@@ -1566,6 +1682,7 @@ def research_topic(
                 message=f"YouTube-Cache-Treffer — {len(cached.get('items') or [])} Videos",
             )
             cached = _with_trends(cached)
+            cached["summary"] = build_research_summary(cached)
             (out_dir / "research.json").write_text(
                 json.dumps(cached, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
@@ -1593,7 +1710,80 @@ def research_topic(
         )
 
     result = _with_trends(result)
+    result["summary"] = build_research_summary(result)
     (out_dir / "research.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     return result
+
+
+def research_preview(
+    topic: str,
+    *,
+    force_refresh: bool = True,
+) -> dict[str, Any]:
+    """
+    Live pre-run research without creating a run.
+    Default force_refresh=True so creators see fresh YouTube data, not snapshots.
+    If live pull fails (e.g. quota) and a fresh cache exists, return that cache
+    clearly marked as non-live — never a silent snapshot.
+    """
+    out_dir = project_root() / "cache" / "research_preview"
+    topic_s = (topic or "").strip()
+    result = research_topic(
+        topic_s, out_dir, force_refresh=bool(force_refresh)
+    )
+    live_error = result.get("error_message")
+    used_cache_fallback = False
+    if force_refresh and not (result.get("items") or []) and topic_s:
+        cached = _read_youtube_cache(topic_s)
+        if cached and (cached.get("items") or []):
+            cached = _with_trends(cached)
+            cached["summary"] = build_research_summary(cached)
+            notes = list(cached.get("notes") or [])
+            if live_error:
+                notes.insert(
+                    0,
+                    f"Live-Abruf fehlgeschlagen ({live_error}) — "
+                    "zeige letzten Cache, klar als nicht-live markiert.",
+                )
+            cached["notes"] = notes
+            if live_error:
+                cached["error_message"] = live_error
+            result = cached
+            used_cache_fallback = True
+
+    summary = result.get("summary") or build_research_summary(result)
+    if used_cache_fallback:
+        summary = dict(summary)
+        summary["live"] = False
+        summary["from_cache"] = True
+        miss = list(summary.get("missing") or [])
+        if live_error and live_error not in miss:
+            miss.insert(0, f"Live fehlgeschlagen: {live_error}")
+        summary["missing"] = miss
+        result["summary"] = summary
+
+    return {
+        "ok": bool(summary.get("ok") or result.get("ok")),
+        "topic": topic_s,
+        "summary": summary,
+        "items": result.get("items") or [],
+        "notes": result.get("notes") or [],
+        "source": result.get("source"),
+        "source_label": result.get("source_label"),
+        "from_cache": bool(result.get("from_cache")),
+        "fetched_at": result.get("fetched_at"),
+        "error_message": result.get("error_message"),
+        "live_attempted": bool(force_refresh),
+        "cache_fallback": used_cache_fallback,
+        "trends_proxy": {
+            "ok": (result.get("trends_proxy") or {}).get("ok"),
+            "disclaimer": (result.get("trends_proxy") or {}).get("disclaimer"),
+            "error_message": (result.get("trends_proxy") or {}).get("error_message"),
+            "absolute_volume": False,
+        },
+        "decision_hint": (
+            "Creator entscheidet: Thema nehmen und Run starten, oder anderes Keyword."
+        ),
+    }

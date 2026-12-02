@@ -19,6 +19,7 @@ import {
   type Example,
   type Niche,
   type NicheCheck,
+  type ResearchPreview,
   type RunPayload,
   type SceneOption,
   type ThumbOption,
@@ -89,6 +90,10 @@ export default function App() {
   const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
   const [nicheCheck, setNicheCheck] = useState<NicheCheck | null>(null);
   const [allowNicheWarning, setAllowNicheWarning] = useState(false);
+  const [topicPreview, setTopicPreview] = useState<ResearchPreview | null>(
+    null,
+  );
+  const [topicAccepted, setTopicAccepted] = useState(false);
   const [run, setRun] = useState<RunPayload | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -610,10 +615,29 @@ export default function App() {
     clearActivityError();
   }
 
+  const runLiveResearch = (nextTopic?: string) =>
+    wrap(async () => {
+      const q = (nextTopic ?? topic).trim();
+      if (!q) {
+        throw new Error("Thema fehlt für die Live-Recherche.");
+      }
+      setTopicAccepted(false);
+      const preview = await api.researchPreview({ topic: q, force: true });
+      setTopicPreview(preview);
+      if (preview.error_message && !preview.summary?.ok) {
+        setLocalError(preview.error_message);
+      }
+    }, "Live-Recherche…");
+
   const startRun = () =>
     wrap(async () => {
       if (minutes == null) {
         throw new Error("Ziellänge noch nicht von der API geladen.");
+      }
+      if (!topicAccepted || !topicPreview) {
+        throw new Error(
+          "Zuerst Live-Recherche und „Thema nehmen“ — dann Run starten.",
+        );
       }
       const check = nicheCheck?.topic === topic.trim()
         ? nicheCheck
@@ -628,6 +652,7 @@ export default function App() {
         topic,
         look,
         minutes,
+        // Preview already filled YouTube cache; skip duplicate pull on create
         skip_research: true,
         allow_niche_warning: Boolean(check && !check.ok && allowNicheWarning),
       });
@@ -1031,9 +1056,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
             <p className="max-w-2xl text-ash">
-              Zuerst Guru-Nische wählen (Regen + Kamin zuerst). Vor dem Run läuft
-              ein Keyword-/Nischen-Check. Freie Themen und OpenRouter-Beispiele
-              bleiben möglich.
+              Nische oder freies Thema wählen → Live-Recherche (echte YouTube-
+              Views/Uploads) → Thema nehmen oder verwerfen → erst dann Run starten.
             </p>
             <div className="space-y-3">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -1059,12 +1083,19 @@ export default function App() {
                           setTopic(n.default_topic);
                           setLook(n.default_look);
                           setAllowNicheWarning(false);
+                          setTopicAccepted(false);
+                          setTopicPreview(null);
                           await runNicheCheck(n.default_topic);
                           await loadLooksForTopic(
                             n.default_topic,
                             n.default_look,
                           );
-                        }, "Nische übernehmen…")
+                          const preview = await api.researchPreview({
+                            topic: n.default_topic,
+                            force: true,
+                          });
+                          setTopicPreview(preview);
+                        }, "Nische + Live-Recherche…")
                       }
                     >
                       <span className="block font-medium">{n.label_de}</span>
@@ -1178,9 +1209,16 @@ export default function App() {
                         setLook(ex.look);
                         setSelectedNicheId(null);
                         setAllowNicheWarning(false);
+                        setTopicAccepted(false);
+                        setTopicPreview(null);
                         await runNicheCheck(ex.topic);
                         await loadLooksForTopic(ex.topic, ex.look);
-                      }, "Look-Varianten laden…")
+                        const preview = await api.researchPreview({
+                          topic: ex.topic,
+                          force: true,
+                        });
+                        setTopicPreview(preview);
+                      }, "Beispiel + Live-Recherche…")
                     }
                   >
                     <span className="text-ash">{ex.category} · </span>
@@ -1198,6 +1236,8 @@ export default function App() {
                 onChange={(e) => {
                   setTopic(e.target.value);
                   setAllowNicheWarning(false);
+                  setTopicAccepted(false);
+                  setTopicPreview(null);
                 }}
                 onBlur={() => {
                   if (topic.trim()) {
@@ -1259,6 +1299,208 @@ export default function App() {
                 }}
               />
             </label>
+            <div
+              className="space-y-4 rounded-md border border-mist/15 bg-panel/50 p-5"
+              data-testid="live-research-panel"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl text-mist">
+                    Live-Recherche
+                  </h2>
+                  <p className="mt-1 text-sm text-ash">
+                    Echte YouTube-Treffer vor dem Run — kein fester Snapshot.
+                    Trendindikator nur kostenlos (Google Trends / pytrends),
+                    kein bezahltes Suchvolumen.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="live-research-btn"
+                  disabled={busy || !topic.trim()}
+                  onClick={() => void runLiveResearch()}
+                  aria-busy={busy && Boolean(statusLabel?.includes("Live-Recherche"))}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("Live-Recherche") ? (
+                    <>
+                      <span className="spinner" aria-hidden />
+                      <span>{statusLabel}</span>
+                    </>
+                  ) : (
+                    "Live-Recherche starten"
+                  )}
+                </button>
+              </div>
+
+              {topicPreview ? (
+                <>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <span
+                      className={`rounded border px-2 py-1 ${
+                        topicPreview.summary.live
+                          ? "border-mist/30 text-mist"
+                          : "border-ember/40 text-ember"
+                      }`}
+                    >
+                      {topicPreview.summary.live ? "Live API" : "Cache"}
+                    </span>
+                    <span className="rounded border border-mist/20 px-2 py-1 text-ash">
+                      {topicPreview.source_label ?? topicPreview.source ?? "YouTube"}
+                    </span>
+                    {topicAccepted ? (
+                      <span className="rounded border border-ember/50 bg-ember/15 px-2 py-1 text-ember">
+                        Thema genommen
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Keyword
+                      </dt>
+                      <dd className="mt-1 text-sm text-mist">
+                        {topicPreview.summary.keyword || topic}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Video-Anzahl
+                      </dt>
+                      <dd className="mt-1 font-display text-xl text-mist">
+                        {topicPreview.summary.video_count}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Ø Views
+                      </dt>
+                      <dd className="mt-1 font-display text-xl text-mist">
+                        {topicPreview.summary.avg_views != null
+                          ? topicPreview.summary.avg_views.toLocaleString("de-DE")
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Konkurrenz
+                      </dt>
+                      <dd className="mt-1 text-sm text-mist">
+                        {topicPreview.summary.competition_label ?? "—"}
+                        {topicPreview.summary.competition_0_100 != null
+                          ? ` (${topicPreview.summary.competition_0_100}/100)`
+                          : ""}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Trendindikator
+                      </p>
+                      <p className="mt-1 text-sm text-mist">
+                        {topicPreview.summary.trend_interest_0_100 != null
+                          ? `${topicPreview.summary.trend_interest_0_100}/100 (Google Trends, relativ)`
+                          : "nicht verfügbar"}
+                      </p>
+                      <p className="mt-1 text-xs text-ash">
+                        Kein absolutes Suchvolumen — Free-Tier pytrends only.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Median Views
+                      </p>
+                      <p className="mt-1 text-sm text-mist">
+                        {topicPreview.summary.median_views != null
+                          ? topicPreview.summary.median_views.toLocaleString(
+                              "de-DE",
+                            )
+                          : "—"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {(topicPreview.summary.newest_uploads?.length ?? 0) > 0 ? (
+                    <div>
+                      <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Neueste Uploads
+                      </p>
+                      <ul className="space-y-2">
+                        {topicPreview.summary.newest_uploads.map((u, idx) => (
+                          <li
+                            key={`${u.video_id ?? u.title ?? idx}`}
+                            className="border-t border-mist/10 pt-2 text-sm text-mist"
+                          >
+                            <span className="font-medium">
+                              {u.title || "Ohne Titel"}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-ash">
+                              {u.channel || "?"}
+                              {u.uploaded
+                                ? ` · ${String(u.uploaded).slice(0, 10)}`
+                                : ""}
+                              {u.views != null
+                                ? ` · ${Number(u.views).toLocaleString("de-DE")} Views`
+                                : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {(topicPreview.summary.missing?.length ?? 0) > 0 ? (
+                    <ul className="space-y-1 rounded border border-ember/25 bg-ember/5 px-3 py-2 text-xs text-mist">
+                      {topicPreview.summary.missing.map((m) => (
+                        <li key={m.slice(0, 48)}>· {m}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {topicPreview.error_message ? (
+                    <p className="text-sm text-ember">
+                      {topicPreview.error_message}
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="accept-topic-btn"
+                      disabled={busy || !topicPreview.summary}
+                      onClick={() => setTopicAccepted(true)}
+                      className={`rounded-md border px-4 py-2 text-sm ${
+                        topicAccepted
+                          ? "border-ember/60 bg-ember/20 text-ember"
+                          : "border-mist/30 bg-mist/10 text-mist hover:border-mist/50"
+                      }`}
+                    >
+                      Thema nehmen
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setTopicAccepted(false);
+                        setTopicPreview(null);
+                      }}
+                      className="rounded-md border border-mist/25 px-4 py-2 text-sm text-ash hover:text-mist"
+                    >
+                      Anderes Thema
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-ash">
+                  Noch keine Live-Daten — Nische wählen oder „Live-Recherche
+                  starten“.
+                </p>
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -1266,6 +1508,8 @@ export default function App() {
                   busy ||
                   !topic.trim() ||
                   minutes == null ||
+                  !topicAccepted ||
+                  !topicPreview ||
                   Boolean(nicheCheck && !nicheCheck.ok && !allowNicheWarning)
                 }
                 onClick={startRun}
@@ -1279,6 +1523,8 @@ export default function App() {
                   </>
                 ) : nicheCheck && !nicheCheck.ok && allowNicheWarning ? (
                   "Trotzdem starten"
+                ) : !topicAccepted ? (
+                  "Zuerst Thema nehmen"
                 ) : (
                   "Run starten"
                 )}
@@ -1296,9 +1542,8 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
             <p className="text-ash">
-              Optional — wer das Thema schon kennt, kann diesen Schritt überspringen.
-              Im Creator-Workflow kommt die Recherche vor der Nischenwahl; hier nachholen
-              oder später ausbauen. Quelle:{" "}
+              Die Live-Entscheidung liegt in Schritt 1. Hier kannst du die
+              YouTube-Recherche für den Run nochmal aktualisieren. Quelle:{" "}
               <span className="text-mist">
                 {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
               </span>

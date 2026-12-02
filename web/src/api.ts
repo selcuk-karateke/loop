@@ -274,6 +274,59 @@ export type NicheCheck = {
   source: string;
 };
 
+export type ResearchPreview = {
+  ok: boolean;
+  topic: string;
+  summary: {
+    keyword: string;
+    video_count: number;
+    videos_with_views: number;
+    avg_views: number | null;
+    median_views: number | null;
+    newest_uploads: {
+      title?: string | null;
+      channel?: string | null;
+      uploaded?: string | null;
+      views?: number | null;
+      video_id?: string | null;
+    }[];
+    competition_0_100: number | null;
+    competition_label: string | null;
+    competition_channel_count?: number | null;
+    trend_interest_0_100: number | null;
+    trend_keyword?: string | null;
+    trend_source?: string | null;
+    absolute_volume: boolean;
+    live: boolean;
+    from_cache: boolean;
+    source?: string | null;
+    source_label?: string | null;
+    ok: boolean;
+    missing: string[];
+    fetched_at?: string | null;
+  };
+  items: {
+    title: string;
+    channel?: string | null;
+    views: number | null;
+    uploaded?: string | null;
+    video_id?: string | null;
+  }[];
+  notes?: string[];
+  source?: string;
+  source_label?: string;
+  from_cache?: boolean;
+  fetched_at?: string | null;
+  error_message?: string | null;
+  trends_proxy?: {
+    ok?: boolean;
+    disclaimer?: string;
+    error_message?: string | null;
+    absolute_volume?: boolean;
+  };
+  decision_hint?: string;
+};
+
 export type AccessItem = {
   id: string;
   name: string;
@@ -580,6 +633,18 @@ export const api = {
       "/api/niches/check",
       { method: "POST", body: JSON.stringify(body) },
       "Nischen-Check…",
+    ),
+  researchPreview: (body: { topic: string; force?: boolean }) =>
+    request<ResearchPreview>(
+      "/api/research/preview",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          topic: body.topic,
+          force: body.force !== false,
+        }),
+      },
+      "Live-Recherche…",
     ),
   listRuns: () =>
     request<{

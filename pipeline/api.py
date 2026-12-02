@@ -76,7 +76,7 @@ from .provenance import (
     write_provenance_sidecar,
 )
 from . import niches as niches_mod
-from .research import research_topic
+from .research import research_preview, research_topic
 from .upload_defaults import (
     FULL_MINUTES_DEFAULT as _UPLOAD_MINUTES_DEFAULT,
     FULL_MINUTES_MAX,
@@ -272,6 +272,12 @@ class StartBody(BaseModel):
 
 class NicheCheckBody(BaseModel):
     topic: str = ""
+
+
+class ResearchPreviewBody(BaseModel):
+    topic: str = ""
+    # Default True: live YouTube pull for creator go/no-go (not stale snapshots)
+    force: bool = True
 
 
 class ScenesGenerateBody(BaseModel):
@@ -545,6 +551,19 @@ def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
     if not topic:
         raise HTTPException(400, "Thema fehlt")
     return niches_mod.check_niche(topic)
+
+
+@app.post("/api/research/preview")
+def api_research_preview(body: ResearchPreviewBody) -> dict[str, Any]:
+    """
+    Live YouTube-Recherche vor Run-Start (kein Run nötig).
+    force=true (Default): frische Data-API + Views/Uploads, kein Snapshot-Zwang.
+    Trends: nur kostenloser Google-Trends-Proxy (pytrends) — kein bezahltes Volume-API.
+    """
+    topic = str(body.topic or "").strip()
+    if not topic:
+        raise HTTPException(400, "Thema fehlt")
+    return research_preview(topic, force_refresh=bool(body.force))
 
 
 def _create_run_finish(
