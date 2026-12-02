@@ -93,7 +93,12 @@ async function parseError(res: Response): Promise<Error> {
                 : JSON.stringify(d),
             )
             .join("; ")
-        : JSON.stringify(detail);
+        : typeof detail === "object" &&
+            detail &&
+            "message" in detail &&
+            typeof (detail as { message: unknown }).message === "string"
+          ? String((detail as { message: string }).message)
+          : JSON.stringify(detail);
   return new Error(
     res.status >= 500
       ? `Serverfehler ${res.status}: ${msg}`
@@ -234,6 +239,35 @@ export type Example = {
   category?: string;
 };
 
+export type Niche = {
+  id: string;
+  priority: number;
+  label_de: string;
+  label_en: string;
+  default_topic: string;
+  default_look: string;
+  keywords: string[];
+  notes_de: string;
+  hint_volume?: string | null;
+  hint_competition?: string | null;
+};
+
+export type NicheCheck = {
+  ok: boolean;
+  topic: string;
+  matched_niche_id: string | null;
+  matched_label_de: string | null;
+  match_score: number;
+  recommended_niche_id: string;
+  recommended_label_de: string;
+  recommended_topic: string;
+  recommended_look: string;
+  keywords_suggested: string[];
+  warnings: string[];
+  traps: string[];
+  source: string;
+};
+
 export type AccessItem = {
   id: string;
   name: string;
@@ -370,6 +404,16 @@ export type RunPayload = {
     error_reason?: string | null;
     error_message?: string | null;
   };
+  niche?: {
+    ok?: boolean;
+    matched_niche_id?: string | null;
+    matched_label_de?: string | null;
+    recommended_niche_id?: string | null;
+    warnings?: string[];
+    traps?: string[];
+    source?: string;
+    overridden?: boolean;
+  } | null;
   qc: Record<string, unknown>;
   generators?: { artifact: string; generator: string }[];
   urls: {
@@ -431,6 +475,18 @@ export const api = {
       { method: "POST", body: JSON.stringify(body) },
       "Look-Varianten laden…",
     ),
+  listNiches: () =>
+    request<{
+      niches: Niche[];
+      default_niche_id: string;
+      note?: string;
+    }>("/api/niches", undefined, "Nischen laden…"),
+  checkNiche: (body: { topic: string }) =>
+    request<NicheCheck>(
+      "/api/niches/check",
+      { method: "POST", body: JSON.stringify(body) },
+      "Nischen-Check…",
+    ),
   listRuns: () =>
     request<{
       runs: { run_id: string; topic: string; stage: string; updated_at: string }[];
@@ -447,6 +503,7 @@ export const api = {
     minutes: number;
     reuse_assets_from?: string;
     skip_research?: boolean;
+    allow_niche_warning?: boolean;
   }) =>
     request<RunPayload>(
       "/api/runs",

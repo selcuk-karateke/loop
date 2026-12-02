@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import threading
@@ -67,6 +68,7 @@ from .provenance import (
     final_loop_binding_paths,
     write_provenance_sidecar,
 )
+from . import niches as niches_mod
 from .research import research_topic
 
 app = FastAPI(title="Loop API", version="0.2.0")
@@ -134,6 +136,12 @@ class StartBody(BaseModel):
     reuse_assets_from: str | None = None
     # Default: no auto-research on run start (topic already chosen in UI)
     skip_research: bool = True
+    # Soft override when niche check warns (UI „Trotzdem starten“)
+    allow_niche_warning: bool = False
+
+
+class NicheCheckBody(BaseModel):
+    topic: str = ""
 
 
 class ScenesGenerateBody(BaseModel):
@@ -361,6 +369,28 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
     }
 
 
+@app.get("/api/niches")
+def api_niches() -> dict[str, Any]:
+    """Guru-Nischen-Katalog — Rain+Fireplace zuerst. Snapshot-Hinweise, keine Live-API."""
+    return {
+        "niches": niches_mod.list_niches(),
+        "default_niche_id": "rain_fireplace",
+        "note": (
+            "Vor dem Run Keyword-/Nischen-Check (/api/niches/check). "
+            "Zahlen = Snapshot aus der Guru-Formel."
+        ),
+    }
+
+
+@app.post("/api/niches/check")
+def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
+    """Keyword-/Nischen-Check vor Run — matched Guru-Nische oder empfiehlt Regen+Kamin."""
+    topic = str(body.topic or "").strip()
+    if not topic:
+        raise HTTPException(400, "Thema fehlt")
+    return niches_mod.check_niche(topic)
+
+
 @app.post("/api/runs")
 def create_run(body: StartBody) -> dict[str, Any]:
     if not body.topic.strip():
@@ -368,6 +398,23 @@ def create_run(body: StartBody) -> dict[str, Any]:
     # Fix common typos (glabe→glaube) before slug / prompts / research query
     topic = normalize_topic(body.topic)
     body.topic = topic
+
+    # Guru-Nischen-Check immer vor Run (auch bei skip_research).
+    niche_check = niches_mod.check_niche(topic)
+    if not niche_check.get("ok") and not body.allow_niche_warning:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "niche_check_warning",
+                "message": (
+                    "Nischen-Check: Thema matched keine Guru-Nische oder "
+                    "trifft überhitzte/schwache Keywords. "
+                    "Nische wählen oder allow_niche_warning setzen."
+                ),
+                "niche": niche_check,
+            },
+        )
+
     theme = load_theme(theme_id=body.theme_id, topic=topic)
     if body.look.strip():
         theme.description_de = (
@@ -428,6 +475,23 @@ def create_run(body: StartBody) -> dict[str, Any]:
     manifest.decisions["thumbnail_no_text"] = False
     manifest.decisions.setdefault("notes", {})["thumbnail_no_text"] = (
         "Creator: kurzer Text (2–4 Wörter) im Thumbnail"
+    )
+    niche_summary = {
+        "ok": niche_check.get("ok"),
+        "matched_niche_id": niche_check.get("matched_niche_id"),
+        "matched_label_de": niche_check.get("matched_label_de"),
+        "recommended_niche_id": niche_check.get("recommended_niche_id"),
+        "warnings": niche_check.get("warnings") or [],
+        "traps": niche_check.get("traps") or [],
+        "source": niche_check.get("source"),
+        "overridden": bool(
+            not niche_check.get("ok") and body.allow_niche_warning
+        ),
+    }
+    manifest.decisions["niche"] = niche_summary
+    (run_dir / "meta" / "niche_check.json").write_text(
+        json.dumps(niche_check, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
     )
     write_generation_plan(run_dir, theme, body.minutes)
 
@@ -741,6 +805,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "look": wizard.get("look", ""),
         "wizard": wizard,
         "research": research,
+        "niche": (manifest.decisions or {}).get("niche"),
         "assets": assets,
         "preview_path": manifest.preview_path,
         "full_path": manifest.full_path,

@@ -11,6 +11,8 @@ import {
   type AccessStatus,
   type AudioOption,
   type Example,
+  type Niche,
+  type NicheCheck,
   type RunPayload,
   type SceneOption,
   type ThumbOption,
@@ -37,6 +39,10 @@ export default function App() {
   const [topic, setTopic] = useState("");
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState<number | null>(null);
+  const [niches, setNiches] = useState<Niche[]>([]);
+  const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
+  const [nicheCheck, setNicheCheck] = useState<NicheCheck | null>(null);
+  const [allowNicheWarning, setAllowNicheWarning] = useState(false);
   const [run, setRun] = useState<RunPayload | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -107,6 +113,14 @@ export default function App() {
         setExamples([]);
       });
     api
+      .listNiches()
+      .then((res) => {
+        setNiches(res.niches ?? []);
+      })
+      .catch(() => {
+        setNiches([]);
+      });
+    api
       .preferredRun()
       .then((latest) => {
         setRun(latest);
@@ -121,6 +135,27 @@ export default function App() {
         /* no prior run — fine */
       });
   }, []);
+
+  const runNicheCheck = async (chosenTopic: string) => {
+    const t = chosenTopic.trim();
+    if (!t) {
+      setNicheCheck(null);
+      setAllowNicheWarning(false);
+      return null;
+    }
+    try {
+      const check = await api.checkNiche({ topic: t });
+      setNicheCheck(check);
+      setAllowNicheWarning(false);
+      if (check.matched_niche_id) {
+        setSelectedNicheId(check.matched_niche_id);
+      }
+      return check;
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  };
 
   const loadLooksForTopic = async (chosenTopic: string, seedLook?: string) => {
     const t = chosenTopic.trim();
@@ -401,13 +436,24 @@ export default function App() {
       if (minutes == null) {
         throw new Error("Ziellänge noch nicht von der API geladen.");
       }
+      const check = nicheCheck?.topic === topic.trim()
+        ? nicheCheck
+        : await runNicheCheck(topic);
+      if (check && !check.ok && !allowNicheWarning) {
+        setNicheCheck(check);
+        throw new Error(
+          "Nischen-Check: bitte Guru-Nische wählen oder „Trotzdem starten“ bestätigen.",
+        );
+      }
       const created = await api.createRun({
         topic,
         look,
         minutes,
         skip_research: true,
+        allow_niche_warning: Boolean(check && !check.ok && allowNicheWarning),
       });
       setRun(created);
+      setAllowNicheWarning(false);
       setStep(3);
     }, "Run starten…");
 
@@ -627,9 +673,98 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
             <p className="max-w-2xl text-ash">
-              Freies Thema und Look eingeben. Beispiel-Chips kommen frisch von
-              OpenRouter — keine festen Listen in der App.
+              Zuerst Guru-Nische wählen (Regen + Kamin zuerst). Vor dem Run läuft
+              ein Keyword-/Nischen-Check. Freie Themen und OpenRouter-Beispiele
+              bleiben möglich.
             </p>
+            <div className="space-y-3">
+              <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                Guru-Nischen
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {niches.length === 0 ? (
+                  <p className="text-sm text-ash">Nischen werden geladen…</p>
+                ) : (
+                  niches.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      disabled={busy}
+                      className={`rounded-md border px-3 py-2 text-left text-sm disabled:opacity-40 ${
+                        selectedNicheId === n.id
+                          ? "border-ember text-mist"
+                          : "border-mist/15 text-mist hover:border-ember/50"
+                      }`}
+                      onClick={() =>
+                        wrap(async () => {
+                          setSelectedNicheId(n.id);
+                          setTopic(n.default_topic);
+                          setLook(n.default_look);
+                          setAllowNicheWarning(false);
+                          await runNicheCheck(n.default_topic);
+                          await loadLooksForTopic(
+                            n.default_topic,
+                            n.default_look,
+                          );
+                        }, "Nische übernehmen…")
+                      }
+                    >
+                      <span className="block font-medium">{n.label_de}</span>
+                      <span className="block text-xs text-ash">
+                        {n.hint_competition ?? n.label_en}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+              {selectedNicheId ? (
+                <p className="max-w-2xl text-xs text-ash">
+                  {niches.find((n) => n.id === selectedNicheId)?.notes_de}
+                </p>
+              ) : null}
+            </div>
+            {nicheCheck ? (
+              <div
+                className={`rounded-md border px-4 py-3 text-sm ${
+                  nicheCheck.ok
+                    ? "border-mist/20 bg-panel text-mist"
+                    : "border-ember/40 bg-ember/10 text-mist"
+                }`}
+              >
+                {nicheCheck.ok ? (
+                  <p>
+                    Nischen-Check ok
+                    {nicheCheck.matched_label_de
+                      ? ` — ${nicheCheck.matched_label_de}`
+                      : ""}
+                    .
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="font-medium">Nischen-Check: Warnung</p>
+                    <ul className="list-disc space-y-1 pl-5 text-ash">
+                      {nicheCheck.warnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-ash">
+                      Empfehlung: {nicheCheck.recommended_label_de} — „
+                      {nicheCheck.recommended_topic}“
+                    </p>
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={allowNicheWarning}
+                        onChange={(e) =>
+                          setAllowNicheWarning(e.target.checked)
+                        }
+                      />
+                      Trotzdem starten (Warnung bestätigen)
+                    </label>
+                  </div>
+                )}
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -683,6 +818,9 @@ export default function App() {
                       wrap(async () => {
                         setTopic(ex.topic);
                         setLook(ex.look);
+                        setSelectedNicheId(null);
+                        setAllowNicheWarning(false);
+                        await runNicheCheck(ex.topic);
                         await loadLooksForTopic(ex.topic, ex.look);
                       }, "Look-Varianten laden…")
                     }
@@ -698,10 +836,14 @@ export default function App() {
               <input
                 className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                 value={topic}
-                placeholder="Thema frei eingeben oder Chip wählen"
-                onChange={(e) => setTopic(e.target.value)}
+                placeholder="Thema frei eingeben oder Nische wählen"
+                onChange={(e) => {
+                  setTopic(e.target.value);
+                  setAllowNicheWarning(false);
+                }}
                 onBlur={() => {
                   if (topic.trim()) {
+                    void runNicheCheck(topic);
                     void loadLooksForTopic(topic, look || undefined);
                   }
                 }}
@@ -758,7 +900,12 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || !topic.trim() || minutes == null}
+                disabled={
+                  busy ||
+                  !topic.trim() ||
+                  minutes == null ||
+                  Boolean(nicheCheck && !nicheCheck.ok && !allowNicheWarning)
+                }
                 onClick={startRun}
                 aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
                 className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
@@ -768,6 +915,8 @@ export default function App() {
                     <span className="spinner" aria-hidden />
                     <span>{statusLabel}</span>
                   </>
+                ) : nicheCheck && !nicheCheck.ok && allowNicheWarning ? (
+                  "Trotzdem starten"
                 ) : (
                   "Run starten"
                 )}
