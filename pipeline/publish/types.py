@@ -118,6 +118,8 @@ class CanonicalPublishPackage:
     tags: list[str]
     video_path: str
     thumbnail_path: str | None = None
+    audio_path: str | None = None  # Spotify episode audio
+    caption: str | None = None  # Instagram caption override
     privacy_status: str = "private"
     category_id: str = "10"
     allow_low_quality: bool = False

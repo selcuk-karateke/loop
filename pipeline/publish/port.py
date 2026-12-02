@@ -88,3 +88,10 @@ def get_publish_port() -> PublishPort:
     if _PORT is None:
         _PORT = PublishPort()
     return _PORT
+
+
+def reset_publish_port() -> PublishPort:
+    """Force-rebuild adapter map (tests / after env changes)."""
+    global _PORT
+    _PORT = PublishPort()
+    return _PORT

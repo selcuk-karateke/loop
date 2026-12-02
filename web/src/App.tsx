@@ -134,6 +134,19 @@ export default function App() {
   const [ytTags, setYtTags] = useState("");
   const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
   const [ytPublishApproved, setYtPublishApproved] = useState(false);
+  const [publishPlatforms, setPublishPlatforms] = useState<
+    {
+      target: string;
+      label: string;
+      approved: boolean;
+      publish_status: string;
+      external_id?: string | null;
+      external_url?: string | null;
+      error?: { code?: string; message?: string } | null;
+      configured: boolean;
+      authorized: boolean;
+    }[]
+  >([]);
 
   useEffect(() => {
     api
@@ -351,6 +364,22 @@ export default function App() {
   useEffect(() => {
     setYtPublishApproved(Boolean(run?.wizard?.youtube_publish_approved));
   }, [run?.run_id, run?.wizard?.youtube_publish_approved]);
+
+  useEffect(() => {
+    if (step !== 7 || !run?.run_id) return;
+    let cancelled = false;
+    void api
+      .publishStatus(run.run_id)
+      .then((s) => {
+        if (!cancelled) setPublishPlatforms(s.platforms ?? []);
+      })
+      .catch(() => {
+        /* optional */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, run?.run_id, ytResult?.video_id]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
@@ -2296,6 +2325,133 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                   </p>
                 </div>
               ) : null}
+            </div>
+
+            <div
+              data-testid="multi-publish-panel"
+              className="space-y-4 border border-mist/15 bg-panel/40 px-4 py-4"
+            >
+              <h2 className="text-xs uppercase tracking-[0.18em] text-ash">
+                Weitere Plattformen
+              </h2>
+              <p className="text-sm text-ash">
+                Instagram, Spotify und Shopify — jeweils erst Ja-Freigabe, dann
+                Publish. Tokens in .env; ohne Config bleibt der Button inaktiv.
+              </p>
+              <div className="space-y-3">
+                {publishPlatforms
+                  .filter((p) => p.target !== "youtube")
+                  .map((p) => (
+                    <div
+                      key={p.target}
+                      className="flex flex-wrap items-center gap-3 border-b border-mist/10 pb-3"
+                    >
+                      <div className="min-w-[8rem]">
+                        <p className="font-medium text-mist">{p.label}</p>
+                        <p className="text-xs text-ash">
+                          Status: {p.publish_status}
+                          {!p.configured ? " · nicht konfiguriert" : ""}
+                          {p.external_id ? ` · ID ${p.external_id}` : ""}
+                        </p>
+                        {p.external_url ? (
+                          <a
+                            className="text-xs text-ember underline"
+                            href={p.external_url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Öffnen
+                          </a>
+                        ) : null}
+                        {p.error?.message ? (
+                          <p className="text-xs text-ember">{p.error.message}</p>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          wrap(async () => {
+                            if (!run) return;
+                            const s = await api.publishApprove(
+                              run.run_id,
+                              p.target,
+                              true,
+                            );
+                            setPublishPlatforms(s.platforms ?? []);
+                          }, `${p.label} freigeben…`)
+                        }
+                        className={`rounded-md border px-3 py-1.5 text-sm ${
+                          p.approved
+                            ? "border-ember/60 bg-ember/20 text-ember"
+                            : "border-mist/25 text-mist"
+                        }`}
+                      >
+                        Ja
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          wrap(async () => {
+                            if (!run) return;
+                            const s = await api.publishApprove(
+                              run.run_id,
+                              p.target,
+                              false,
+                            );
+                            setPublishPlatforms(s.platforms ?? []);
+                          }, `${p.label} Freigabe zurück…`)
+                        }
+                        className="rounded-md border border-mist/25 px-3 py-1.5 text-sm text-ash"
+                      >
+                        Nein
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          busy ||
+                          !p.approved ||
+                          !p.configured ||
+                          p.publish_status === "publishing" ||
+                          p.publish_status === "queued"
+                        }
+                        onClick={() =>
+                          wrap(async () => {
+                            if (!run) return;
+                            const res = await api.publishPlatform(
+                              run.run_id,
+                              p.target,
+                              {
+                                confirmed: true,
+                                title: ytTitle.trim() || undefined,
+                                description: ytDescription.trim() || undefined,
+                                allow_low_quality: ytAllowLowQuality,
+                              },
+                            );
+                            if (res.run) setRun(res.run);
+                            if (res.status && typeof res.status === "object") {
+                              const st = res.status as {
+                                platforms?: typeof publishPlatforms;
+                              };
+                              if (st.platforms) setPublishPlatforms(st.platforms);
+                            } else {
+                              const fresh = await api.publishStatus(run.run_id);
+                              setPublishPlatforms(fresh.platforms ?? []);
+                            }
+                          }, `${p.label} publish…`)
+                        }
+                        className="rounded-md border border-ember/50 bg-ember/15 px-3 py-1.5 text-sm text-ember disabled:opacity-40"
+                      >
+                        Veröffentlichen
+                      </button>
+                    </div>
+                  ))}
+                {publishPlatforms.filter((p) => p.target !== "youtube").length ===
+                0 ? (
+                  <p className="text-sm text-ash">Status wird geladen…</p>
+                ) : null}
+              </div>
             </div>
 
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />

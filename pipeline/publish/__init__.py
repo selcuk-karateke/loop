@@ -1,4 +1,4 @@
-"""Publish port — platform adapters (YouTube live; IG/Spotify/Shopify stubs)."""
+"""Publish port — YouTube / Instagram / Spotify / Shopify adapters."""
 
 from __future__ import annotations
 

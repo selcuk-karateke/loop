@@ -798,6 +798,82 @@ export const api = {
       { method: "POST", body: JSON.stringify({ approved }) },
       approved ? "Upload freigeben…" : "Freigabe zurücknehmen…",
     ),
+  publishStatus: (runId: string) =>
+    request<{
+      run_id: string;
+      platforms: {
+        target: string;
+        label: string;
+        approved: boolean;
+        publish_status: string;
+        external_id?: string | null;
+        external_url?: string | null;
+        error?: { code?: string; message?: string } | null;
+        configured: boolean;
+        authorized: boolean;
+      }[];
+    }>(`/api/runs/${runId}/publish/status`, undefined, "Publish-Status…"),
+  publishApprove: (runId: string, target: string, approved: boolean) =>
+    request<{
+      platforms: {
+        target: string;
+        label: string;
+        approved: boolean;
+        publish_status: string;
+        external_id?: string | null;
+        external_url?: string | null;
+        configured: boolean;
+        authorized: boolean;
+      }[];
+    }>(
+      `/api/runs/${runId}/publish/${target}/approve`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+      approved ? "Freigabe…" : "Freigabe zurück…",
+    ),
+  publishPlatform: async (
+    runId: string,
+    target: string,
+    body?: {
+      confirmed?: boolean;
+      title?: string;
+      description?: string;
+      allow_low_quality?: boolean;
+    },
+  ) => {
+    beginActivity(`Publish ${target}…`);
+    try {
+      const started = await rawRequest<{
+        job: { id: string; status: string };
+        run: RunPayload;
+        status?: { platforms: unknown[] };
+      }>(`/api/runs/${runId}/publish/${target}`, {
+        method: "POST",
+        body: JSON.stringify({ confirmed: true, ...body }),
+      });
+      const jobId = started.job.id;
+      for (;;) {
+        await sleep(2000);
+        const job = await rawRequest<{
+          id: string;
+          status: string;
+          error?: string;
+          result?: { run?: RunPayload; status?: unknown; publish?: unknown };
+        }>(`/api/jobs/${jobId}`);
+        if (job.status === "completed") {
+          return {
+            run: job.result?.run ?? started.run,
+            status: job.result?.status ?? started.status,
+            publish: job.result?.publish,
+          };
+        }
+        if (job.status === "failed") {
+          throw new Error(job.error || `${target} publish failed`);
+        }
+      }
+    } finally {
+      endActivity();
+    }
+  },
   youtubePublish: async (
     runId: string,
     body?: {

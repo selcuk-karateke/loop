@@ -90,3 +90,26 @@ def upload_decisions_defaults() -> dict[str, Any]:
         "thumbnail_text": "optional_2_to_4_words",
         "thumbnail_warmth": "high",
     }
+
+
+def format_instagram_caption(
+    *,
+    topic: str,
+    base_description: str = "",
+) -> str:
+    """Short IG Reel caption — no Midroll promise, soft CTA."""
+    base = (base_description or "").strip()
+    topic_s = re.sub(r"\s+", " ", (topic or "").strip()) or "Ambient"
+    head = base.split("\n", 1)[0].strip() if base else f"{topic_s} — zum Entspannen."
+    if len(head) > 180:
+        head = head[:177].rstrip() + "…"
+    return f"{head}\n\nOhne Midroll · durchgehende Atmosphäre.\n#sleep #ambient #relax"
+
+
+def format_spotify_episode_description(
+    *,
+    topic: str,
+    base_description: str = "",
+) -> str:
+    """Podcast episode description for Spotify for Creators."""
+    return format_youtube_description(topic=topic, base_description=base_description)

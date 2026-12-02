@@ -339,6 +339,19 @@ class YouTubePublishBody(BaseModel):
     confirmed: bool = False
 
 
+class PlatformPublishBody(BaseModel):
+    """Generic publish body for Instagram / Spotify / Shopify."""
+    confirmed: bool = False
+    title: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    allow_low_quality: bool = False
+    caption: str | None = None
+
+
+_PLATFORM_TARGETS = ("instagram", "spotify", "shopify_media")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -2483,7 +2496,302 @@ def youtube_approve_publish(
         publish_status="validated" if approved else "draft",
         publish_target="youtube",
     )
+    loop_db.upsert_publish_target(
+        run_id,
+        "youtube",
+        approved=approved,
+        publish_status="validated" if approved else "draft",
+    )
     return _run_payload(manifest)
+
+
+def _platform_config_status() -> dict[str, Any]:
+    from .publish.instagram import ig_configured
+    from .publish.shopify import shopify_configured
+    from .publish.spotify import spotify_publish_configured
+    from .youtube_upload import has_refresh_token, oauth_configured
+
+    return {
+        "youtube": {
+            "configured": oauth_configured(),
+            "authorized": has_refresh_token(),
+        },
+        "instagram": {"configured": ig_configured(), "authorized": ig_configured()},
+        "spotify": {
+            "configured": spotify_publish_configured(),
+            "authorized": spotify_publish_configured(),
+        },
+        "shopify_media": {
+            "configured": shopify_configured(),
+            "authorized": shopify_configured(),
+        },
+    }
+
+
+@app.get("/api/runs/{run_id}/publish/status")
+def publish_status(run_id: str) -> dict[str, Any]:
+    """Per-platform publish status for step 7 UI."""
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
+    rows = {r["target"]: r for r in loop_db.list_publish_targets(run_id)}
+    # Mirror YouTube wizard flags into the map if DB row missing
+    if "youtube" not in rows and wizard.get("youtube_publish_approved"):
+        rows["youtube"] = {
+            "target": "youtube",
+            "approved": True,
+            "publish_status": (
+                "published" if wizard.get("youtube_video_id") else "validated"
+            ),
+            "external_id": wizard.get("youtube_video_id"),
+            "external_url": wizard.get("youtube_url"),
+        }
+    platforms = []
+    cfg = _platform_config_status()
+    for target in ("youtube", "instagram", "spotify", "shopify_media"):
+        row = rows.get(target) or {}
+        platforms.append(
+            {
+                "target": target,
+                "label": {
+                    "youtube": "YouTube",
+                    "instagram": "Instagram",
+                    "spotify": "Spotify",
+                    "shopify_media": "Shopify",
+                }[target],
+                "approved": bool(row.get("approved")),
+                "publish_status": row.get("publish_status") or "draft",
+                "external_id": row.get("external_id"),
+                "external_url": row.get("external_url"),
+                "error": row.get("error_json"),
+                "configured": bool((cfg.get(target) or {}).get("configured")),
+                "authorized": bool((cfg.get(target) or {}).get("authorized")),
+            }
+        )
+    return {"run_id": run_id, "platforms": platforms, "config": cfg}
+
+
+@app.post("/api/runs/{run_id}/publish/{target}/approve")
+def publish_approve_platform(
+    run_id: str, target: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Ja/Nein Freigabe for a non-YouTube platform (or youtube via same shape)."""
+    if target not in ("youtube", *_PLATFORM_TARGETS):
+        raise HTTPException(400, f"Unbekanntes Target: {target}")
+    body = body or {}
+    approved = bool(body.get("approved"))
+    manifest = _load(run_id)
+    if target == "youtube":
+        _set_wizard(
+            manifest,
+            youtube_publish_approved=approved,
+            youtube_publish_approved_at=_now() if approved else None,
+        )
+        save_manifest(manifest)
+    else:
+        key = f"{target}_publish_approved".replace("shopify_media", "shopify")
+        _set_wizard(manifest, **{key: approved})
+        save_manifest(manifest)
+    loop_db.upsert_publish_target(
+        run_id,
+        target,
+        approved=approved,
+        publish_status="validated" if approved else "draft",
+        clear_error=True,
+    )
+    return publish_status(run_id)
+
+
+@app.post("/api/runs/{run_id}/publish/{target}")
+def publish_platform(
+    run_id: str, target: str, body: PlatformPublishBody | None = None
+) -> dict[str, Any]:
+    """
+    Publish via PublishPort for instagram / spotify / shopify_media.
+    Requires prior Ja-Freigabe + confirmed=true. YouTube stays on /youtube/publish.
+    """
+    if target not in _PLATFORM_TARGETS:
+        raise HTTPException(
+            400,
+            "Nur instagram|spotify|shopify_media — YouTube weiter über /youtube/publish",
+        )
+    body = body or PlatformPublishBody()
+    if not body.confirmed:
+        raise HTTPException(400, "confirmed=true erforderlich (UI-Freigabe).")
+
+    from .publish import CanonicalPublishPackage, get_publish_port
+    from .publish.assets import resolve_publish_audio
+    from .upload_defaults import format_instagram_caption
+    from .youtube_upload import (
+        clean_youtube_description,
+        resolve_publish_video,
+        resolve_thumbnail,
+    )
+
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    rows = {r["target"]: r for r in loop_db.list_publish_targets(run_id)}
+    row = rows.get(target) or {}
+    if not row.get("approved"):
+        raise HTTPException(
+            400, f"Freigabe fehlt für {target} — zuerst Ja in Schritt 7."
+        )
+
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    write_package_copy(manifest, theme)
+    out = run_dir / "out"
+    title = (body.title or "").strip()
+    description = (body.description or "").strip()
+    if not title and (out / "title.txt").exists():
+        title = (out / "title.txt").read_text(encoding="utf-8").strip()
+    if not description and (out / "description.txt").exists():
+        description = (out / "description.txt").read_text(encoding="utf-8")
+    if not title:
+        title = manifest.title or manifest.topic or "Loop"
+    if not description:
+        description = manifest.description or ""
+    description = clean_youtube_description(description)
+    tags = body.tags
+    if tags is None:
+        tags = list(theme.tags or [])[:15]
+
+    video_path: Path | None = None
+    video_meta: dict[str, Any] = {}
+    audio_path: Path | None = None
+    try:
+        if target in ("instagram", "shopify_media"):
+            video_path, video_meta = resolve_publish_video(
+                run_dir, allow_low_quality=bool(body.allow_low_quality)
+            )
+        if target == "spotify":
+            audio_path = resolve_publish_audio(run_dir)
+            if audio_path is None:
+                raise FileNotFoundError(
+                    "Keine Audio-Datei im Render-Ordner (music_bed.wav)."
+                )
+    except FileNotFoundError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    thumb = resolve_thumbnail(run_dir)
+    package_id = f"pkg_{target}_{run_id}"
+    idem = f"{target}:{run_id}:{(video_meta.get('rel') if video_meta else None) or (audio_path.name if audio_path else 'x')}"
+    caption = (body.caption or "").strip()
+    if target == "instagram" and not caption:
+        caption = format_instagram_caption(
+            topic=manifest.topic or title, base_description=description
+        )
+
+    pkg = CanonicalPublishPackage(
+        id=package_id,
+        target=target,  # type: ignore[arg-type]
+        title=title,
+        description=description,
+        tags=list(tags or []),
+        video_path=str(video_path) if video_path else "",
+        audio_path=str(audio_path) if audio_path else None,
+        thumbnail_path=str(thumb) if thumb else None,
+        caption=caption or None,
+        allow_low_quality=bool(body.allow_low_quality),
+        idempotency_key=idem,
+        run_id=run_id,
+        status="queued",
+        confirmed=True,
+        existing_video_id=row.get("external_id"),
+        existing_url=row.get("external_url"),
+        meta={
+            "run_dir": str(run_dir),
+            "topic": manifest.topic,
+            "quality": video_meta.get("quality"),
+        },
+    )
+
+    loop_db.upsert_publish_target(
+        run_id,
+        target,
+        approved=True,
+        publish_status="queued",
+        package_id=package_id,
+        idempotency_key=idem,
+        clear_error=True,
+    )
+
+    def work() -> dict[str, Any]:
+        loop_db.upsert_publish_target(
+            run_id, target, publish_status="publishing", package_id=package_id
+        )
+        pub = get_publish_port().publish(pkg)
+        if pub.ok and pub.platform_refs:
+            loop_db.upsert_publish_target(
+                run_id,
+                target,
+                publish_status="published",
+                package_id=package_id,
+                external_id=pub.platform_refs.external_id,
+                external_url=pub.platform_refs.url,
+                clear_error=True,
+                idempotency_key=idem,
+            )
+            m = _load(run_id)
+            m.notes.append(
+                f"{target} publish: {pub.platform_refs.url or pub.platform_refs.external_id}"
+            )
+            save_manifest(m)
+            return {
+                "run": _run_payload(m),
+                "publish": pub.to_dict(),
+                "status": publish_status(run_id),
+            }
+        err = pub.error.to_dict() if pub.error else {
+            "code": "INTERNAL",
+            "message": "Publish fehlgeschlagen",
+        }
+        loop_db.upsert_publish_target(
+            run_id,
+            target,
+            publish_status="failed",
+            package_id=package_id,
+            error=err,
+            idempotency_key=idem,
+        )
+        raise RuntimeError(err.get("message") or f"{target} publish failed")
+
+    job_id = str(uuid.uuid4())
+    with _JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "run_id": run_id,
+            "kind": f"{target}_publish",
+            "status": "queued",
+            "created_at": _now(),
+            "target": target,
+        }
+    _persist_job(job_id)
+
+    def runner() -> None:
+        with _JOBS_LOCK:
+            JOBS[job_id]["status"] = "running"
+            JOBS[job_id]["started_at"] = _now()
+        _persist_job(job_id)
+        try:
+            payload = work()
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "completed"
+                JOBS[job_id]["result"] = payload
+        except Exception as exc:  # noqa: BLE001
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "failed"
+                JOBS[job_id]["error"] = _redact_error(str(exc))
+        with _JOBS_LOCK:
+            JOBS[job_id]["finished_at"] = _now()
+        _persist_job(job_id)
+
+    threading.Thread(target=runner, daemon=True).start()
+    with _JOBS_LOCK:
+        job_view = dict(JOBS[job_id])
+    return {
+        "job": job_view,
+        "run": _run_payload(manifest),
+        "status": publish_status(run_id),
+    }
 
 def _media_type_for(path: Path) -> str | None:
     ext = path.suffix.lower()

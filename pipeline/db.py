@@ -998,6 +998,145 @@ def upsert_upload_package(
     return bool(_safe(_do))
 
 
+def upsert_publish_target(
+    run_id: str,
+    target: str,
+    *,
+    approved: bool | None = None,
+    publish_status: str | None = None,
+    package_id: str | None = None,
+    external_id: str | None = None,
+    external_url: str | None = None,
+    error: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
+    clear_error: bool = False,
+) -> bool:
+    """Upsert per-platform publish row (approve / status / external id)."""
+
+    def _do() -> bool:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO runs (run_id, updated_at)
+                    VALUES (%s, NOW()) ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO publish_targets (
+                      run_id, target, approved, publish_status, package_id,
+                      external_id, external_url, error_json, idempotency_key,
+                      approved_at, published_at, updated_at
+                    ) VALUES (
+                      %(run_id)s, %(target)s,
+                      COALESCE(%(approved)s, FALSE),
+                      COALESCE(%(publish_status)s, 'draft'),
+                      %(package_id)s, %(external_id)s, %(external_url)s,
+                      %(error_json)s::jsonb, %(idempotency_key)s,
+                      CASE WHEN %(approved)s IS TRUE THEN NOW() ELSE NULL END,
+                      CASE WHEN %(publish_status)s = 'published' THEN NOW() ELSE NULL END,
+                      NOW()
+                    )
+                    ON CONFLICT (run_id, target) DO UPDATE SET
+                      approved = COALESCE(
+                        EXCLUDED.approved, publish_targets.approved
+                      ),
+                      publish_status = COALESCE(
+                        EXCLUDED.publish_status, publish_targets.publish_status
+                      ),
+                      package_id = COALESCE(
+                        EXCLUDED.package_id, publish_targets.package_id
+                      ),
+                      external_id = COALESCE(
+                        EXCLUDED.external_id, publish_targets.external_id
+                      ),
+                      external_url = COALESCE(
+                        EXCLUDED.external_url, publish_targets.external_url
+                      ),
+                      error_json = CASE
+                        WHEN %(clear_error)s THEN NULL
+                        WHEN EXCLUDED.error_json IS NOT NULL THEN EXCLUDED.error_json
+                        ELSE publish_targets.error_json
+                      END,
+                      idempotency_key = COALESCE(
+                        EXCLUDED.idempotency_key, publish_targets.idempotency_key
+                      ),
+                      approved_at = CASE
+                        WHEN %(approved)s IS TRUE THEN NOW()
+                        WHEN %(approved)s IS FALSE THEN NULL
+                        ELSE publish_targets.approved_at
+                      END,
+                      published_at = CASE
+                        WHEN %(publish_status)s = 'published' THEN NOW()
+                        ELSE publish_targets.published_at
+                      END,
+                      updated_at = NOW()
+                    """,
+                    {
+                        "run_id": run_id,
+                        "target": target,
+                        "approved": approved,
+                        "publish_status": publish_status,
+                        "package_id": package_id,
+                        "external_id": external_id,
+                        "external_url": external_url,
+                        "error_json": _json(error) if error is not None else None,
+                        "idempotency_key": idempotency_key,
+                        "clear_error": clear_error,
+                    },
+                )
+        return True
+
+    return bool(_safe(_do))
+
+
+def list_publish_targets(run_id: str) -> list[dict[str, Any]]:
+    def _inner() -> list[dict[str, Any]]:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT run_id, target, approved, publish_status, package_id,
+                           external_id, external_url, error_json, idempotency_key,
+                           approved_at, published_at, updated_at
+                    FROM publish_targets
+                    WHERE run_id = %s
+                    ORDER BY target
+                    """,
+                    (run_id,),
+                )
+                rows = cur.fetchall()
+        cols = [
+            "run_id",
+            "target",
+            "approved",
+            "publish_status",
+            "package_id",
+            "external_id",
+            "external_url",
+            "error_json",
+            "idempotency_key",
+            "approved_at",
+            "published_at",
+            "updated_at",
+        ]
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(zip(cols, row))
+            err = data.get("error_json")
+            if isinstance(err, str):
+                try:
+                    data["error_json"] = json.loads(err)
+                except json.JSONDecodeError:
+                    pass
+            out.append(data)
+        return out
+
+    return _safe(_inner) or []
+
+
 def upsert_asset(
     run_id: str,
     *,
