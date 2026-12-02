@@ -64,5 +64,6 @@ runs/<topic>-<timestamp>/
 ## Docs
 
 - `docs/models.md` — Modelle/Dienste (Higgsfield, OpenRouter, music_gen, FFmpeg)
+- `docs/pre-implementation.md` — sechs Korrekturen vor dem nächsten Bau (Loop bleibt eigenständig)
 - `docs/chapters-14.md`
 - `docs/risks-and-gaps.md`

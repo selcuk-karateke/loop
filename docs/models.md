@@ -14,7 +14,7 @@ Werte aus dem Code und (wo vermerkt) aus der Higgsfield-HTTP-API gelesen. Nichts
 | **Thumbnail / Titel / Beschreibung** | Siehe Abschnitt unten — Erzeuger jetzt klar zugeordnet. |
 | **Epidemic / Claude** | Nicht Teil dieses Stands. |
 
-**Nächster Nachweis (noch offen):** echter Run mit Higgsfield-`request_id`, heruntergeladenem Clip inkl. Tonspur, dokumentiertem 1080p-Pfad (`finalize-draft` oder `local_ffmpeg_1080p`) und geprüftem Bild-/Tonübergang.
+**Nächster Nachweis (noch offen):** echter Run mit Higgsfield-`request_id`, freigegebener Vorschau, geprüftem 1080p-Übergang und vollständigem Exportordner — siehe verbindliche Korrekturen in [`pre-implementation.md`](./pre-implementation.md).
 
 ---
 
