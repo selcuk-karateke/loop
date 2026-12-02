@@ -6,7 +6,7 @@
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
 - Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY=…`, `HIGGSFIELD_API_KEY=…`)
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Vorlagen (Schlaf, Affirmation, Ambient, Lofi, Natur)
-- Schritt 2: Recherche anzeigen — **Quelle: YouTube-Suchseite (HTML-Scrape, ohne Data-API-Key)**; optionale Titel; Views entfallen; Produktion läuft auch ohne Recherche
+- Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche
 - Schritt 3: 2–3 Szenen-/Bild-Optionen erzeugen und eine auswählen (manuelle Abnahme). Änderung invalidiert Audio-/Draft-/Final-Freigaben
 - Schritt 4: Audio laden
   - **Umgebungston:** aus der Seedance-Video-Tonspur (vor der Audio-Abnahme extrahiert → `raw/sfx_clip.wav`); Fallback nur lokale Sample-Beds

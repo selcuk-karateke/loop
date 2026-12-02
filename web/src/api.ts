@@ -34,12 +34,22 @@ export type AccessItem = {
   set: boolean;
   detail: string;
   env_vars: string[];
+  api_ok?: boolean | null;
+  api_error?: string;
 };
 
 export type AccessStatus = {
   items: AccessItem[];
   missing: AccessItem[];
   missing_required: AccessItem[];
+  warnings?: { id: string; name: string; message?: string }[];
+  youtube_api?: {
+    ok?: boolean | null;
+    http_status?: number | null;
+    error_code?: string | null;
+    error_reason?: string | null;
+    message?: string | null;
+  } | null;
   all_required_set: boolean;
   all_set: boolean;
 };
@@ -115,11 +125,20 @@ export type RunPayload = {
   research: {
     ok?: boolean;
     query?: string;
-    items?: { title: string; views: number | null; is_sample?: boolean }[];
+    items?: {
+      title: string;
+      channel?: string | null;
+      views: number | null;
+      uploaded?: string | null;
+      is_sample?: boolean;
+    }[];
     notes?: string[];
     source?: string;
     source_label?: string;
     is_sample?: boolean;
+    error_code?: string | null;
+    error_reason?: string | null;
+    error_message?: string | null;
   };
   qc: Record<string, unknown>;
   generators?: { artifact: string; generator: string }[];

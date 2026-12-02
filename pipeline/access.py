@@ -109,7 +109,7 @@ def _ffmpeg_ok() -> bool:
         return False
 
 
-def access_status() -> dict[str, Any]:
+def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
     """Return which pipeline accesses are set — never include secret values."""
     load_project_env()
     items: list[dict[str, Any]] = []
@@ -133,12 +133,48 @@ def access_status() -> dict[str, Any]:
                 "env_vars": env_checked,
             }
         )
+
+    youtube_api: dict[str, Any] | None = None
+    yt_item = next((i for i in items if i["id"] == "youtube_data"), None)
+    if probe_youtube and yt_item and yt_item["set"]:
+        # Import lazily to avoid circular import at module load
+        from .research import probe_youtube_api
+
+        youtube_api = probe_youtube_api()
+        if youtube_api.get("ok") is False:
+            yt_item["detail"] = (
+                f"Key gesetzt, API-Aufruf fehlgeschlagen "
+                f"(HTTP {youtube_api.get('http_status')}: "
+                f"{youtube_api.get('error_reason') or youtube_api.get('error_code')})"
+            )
+            yt_item["api_ok"] = False
+            yt_item["api_error"] = youtube_api.get("message")
+        elif youtube_api.get("ok") is True:
+            yt_item["api_ok"] = True
+            yt_item["detail"] = "YouTube Data API v3 erreichbar"
+        else:
+            yt_item["api_ok"] = None
+    elif yt_item:
+        yt_item["api_ok"] = None
+
     missing = [i for i in items if not i["set"]]
     missing_required = [i for i in missing if i["required"]]
+    # Treat configured-but-broken YouTube API as a status warning (still "set")
+    warnings = [
+        {
+            "id": i["id"],
+            "name": i["name"],
+            "message": i.get("api_error") or i.get("detail"),
+        }
+        for i in items
+        if i.get("api_ok") is False
+    ]
     return {
         "items": items,
         "missing": missing,
         "missing_required": missing_required,
+        "warnings": warnings,
+        "youtube_api": youtube_api,
         "all_required_set": len(missing_required) == 0,
         "all_set": len(missing) == 0,
         "env_file": str(project_root() / ".env"),

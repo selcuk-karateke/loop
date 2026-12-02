@@ -380,11 +380,15 @@ export default function App() {
             <p className="text-ash">
               Optional. Quelle:{" "}
               <span className="text-mist">
-                {run.research.source_label ??
-                  "YouTube-Suchseite (HTML-Scrape, ohne API-Key)"}
+                {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
               </span>
               . Produktion läuft auch ohne Recherche weiter.
             </p>
+            {run.research.error_message ? (
+              <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
+                {run.research.error_message}
+              </p>
+            ) : null}
             <button
               type="button"
               disabled={busy}
@@ -396,7 +400,7 @@ export default function App() {
             <ul className="space-y-3">
               {(run.research.items ?? []).length === 0 ? (
                 <li className="text-ash">
-                  Keine Titel geparst.
+                  Keine Treffer.
                   {(run.research.notes ?? []).map((n) => (
                     <div key={n}>{n}</div>
                   ))}
@@ -404,13 +408,26 @@ export default function App() {
               ) : (
                 (run.research.items ?? []).map((item) => (
                   <li
-                    key={item.title}
+                    key={`${item.title}-${item.uploaded ?? ""}`}
                     className="border-b border-mist/10 pb-3 text-mist"
                   >
-                    {item.title}
-                    {item.is_sample ? (
-                      <span className="ml-2 text-xs text-ember">Beispiel</span>
-                    ) : null}
+                    <p className="font-medium">{item.title}</p>
+                    <p className="mt-1 text-xs text-ash">
+                      {[
+                        item.channel,
+                        item.uploaded
+                          ? `Upload ${String(item.uploaded).slice(0, 10)}`
+                          : null,
+                        item.views != null
+                          ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      {item.is_sample ? (
+                        <span className="ml-2 text-ember">Beispiel</span>
+                      ) : null}
+                    </p>
                   </li>
                 ))
               )}
@@ -845,7 +862,11 @@ function AccessBar({ access }: { access: AccessStatus | null }) {
   }
 
   const missing = access.missing;
-  if (missing.length === 0) {
+  const warnings = access.warnings ?? [];
+  const ytErr = access.youtube_api?.ok === false ? access.youtube_api : null;
+  const hasProblems = missing.length > 0 || warnings.length > 0;
+
+  if (!hasProblems) {
     return (
       <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
         <p className="mx-auto max-w-6xl text-xs text-mist">
@@ -858,7 +879,7 @@ function AccessBar({ access }: { access: AccessStatus | null }) {
   return (
     <div
       className={`border-b px-5 py-3 md:px-10 ${
-        access.missing_required.length > 0
+        access.missing_required.length > 0 || ytErr
           ? "border-ember/30 bg-ember/10"
           : "border-mist/10 bg-panel/60"
       }`}
@@ -866,28 +887,49 @@ function AccessBar({ access }: { access: AccessStatus | null }) {
       aria-live="polite"
     >
       <div className="mx-auto max-w-6xl space-y-2">
-        <p className="text-xs font-medium text-mist">
-          Fehlende Zugänge{" "}
-          <span className="font-normal text-ash">
-            (keine Key-Werte — nur gesetzt / fehlt)
-          </span>
-        </p>
-        <ul className="flex flex-wrap gap-2">
-          {missing.map((item) => (
-            <li
-              key={item.id}
-              className="rounded-md border border-mist/15 bg-ink/40 px-3 py-1.5 text-xs text-mist"
-              title={item.detail}
-            >
-              <span className="font-medium">{item.name}</span>
-              <span className="mx-1.5 text-ash">·</span>
-              <span className={item.required ? "text-ember" : "text-ash"}>
-                {item.required_label}
+        {missing.length > 0 ? (
+          <>
+            <p className="text-xs font-medium text-mist">
+              Fehlende Zugänge{" "}
+              <span className="font-normal text-ash">
+                (keine Key-Werte — nur gesetzt / fehlt)
               </span>
-              <span className="ml-1.5 text-ash">fehlt</span>
-            </li>
-          ))}
-        </ul>
+            </p>
+            <ul className="flex flex-wrap gap-2">
+              {missing.map((item) => (
+                <li
+                  key={item.id}
+                  className="rounded-md border border-mist/15 bg-ink/40 px-3 py-1.5 text-xs text-mist"
+                  title={item.detail}
+                >
+                  <span className="font-medium">{item.name}</span>
+                  <span className="mx-1.5 text-ash">·</span>
+                  <span className={item.required ? "text-ember" : "text-ash"}>
+                    {item.required_label}
+                  </span>
+                  <span className="ml-1.5 text-ash">fehlt</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {ytErr || warnings.length > 0 ? (
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-ember">YouTube Data API — Fehler</p>
+            <p className="text-xs text-mist">
+              {ytErr?.message ||
+                warnings.map((w) => w.message).filter(Boolean).join(" · ") ||
+                "API-Aufruf fehlgeschlagen (kein stilles HTML-Scraping)."}
+            </p>
+            {ytErr?.http_status ? (
+              <p className="text-[11px] text-ash">
+                HTTP {ytErr.http_status}
+                {ytErr.error_reason ? ` · ${ytErr.error_reason}` : ""}
+                {ytErr.error_code ? ` · ${ytErr.error_code}` : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {access.items.some((i) => i.set) ? (
           <p className="text-[11px] text-ash">
             Gesetzt:{" "}

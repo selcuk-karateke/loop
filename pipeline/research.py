@@ -1,14 +1,21 @@
+"""YouTube research via Data API v3 (preferred) or HTML scrape (no key only)."""
+
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote_plus, urlencode
 from urllib.request import Request, urlopen
 
+from .access import load_project_env
+
 _UNICODE_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
+_YT_API = "https://www.googleapis.com/youtube/v3"
 
 # YouTube chrome / settings strings that appear next to title.runs in HTML
 _JUNK_TITLES = {
@@ -32,6 +39,41 @@ _JUNK_TITLES = {
     "developers",
 }
 
+# Last API probe/research error for the status bar (no secrets).
+_LAST_YT_STATUS: dict[str, Any] = {
+    "ok": None,
+    "http_status": None,
+    "error_code": None,
+    "error_reason": None,
+    "message": None,
+    "checked_at": None,
+}
+
+
+def get_youtube_api_status() -> dict[str, Any]:
+    """Public status snapshot for AccessBar — never includes API keys."""
+    return dict(_LAST_YT_STATUS)
+
+
+def _set_yt_status(
+    *,
+    ok: bool | None,
+    http_status: int | None = None,
+    error_code: str | None = None,
+    error_reason: str | None = None,
+    message: str | None = None,
+) -> None:
+    _LAST_YT_STATUS.update(
+        {
+            "ok": ok,
+            "http_status": http_status,
+            "error_code": error_code,
+            "error_reason": error_reason,
+            "message": message,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
 
 def is_junk_title(title: str) -> bool:
     low = title.strip().lower()
@@ -39,7 +81,6 @@ def is_junk_title(title: str) -> bool:
         return True
     if len(low) < 12:
         return True
-    # Real video titles are rarely pure UI phrases without digits/spaces mix
     if low.endswith("...") and len(low) < 20:
         return True
     return False
@@ -52,6 +93,7 @@ def decode_scraped_text(value: str) -> str:
     try:
         return json.loads(f'"{value}"')
     except json.JSONDecodeError:
+
         def repl(match: re.Match[str]) -> str:
             try:
                 return chr(int(match.group(0)[2:], 16))
@@ -61,13 +103,247 @@ def decode_scraped_text(value: str) -> str:
         return _UNICODE_ESCAPE_RE.sub(repl, value).replace(r"\/", "/")
 
 
-def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
+def _youtube_api_key() -> str | None:
+    load_project_env()
+    for name in ("YOUTUBE_API_KEY", "YOUTUBE_DATA_API_KEY", "GOOGLE_API_KEY"):
+        val = (os.environ.get(name) or "").strip()
+        if val and val.lower() not in {
+            "dein-key-hier",
+            "your-key-here",
+            "changeme",
+            "replace-me",
+            "todo",
+            "xxx",
+        }:
+            return val
+    return None
+
+
+def _http_json(url: str, *, timeout: float = 25.0) -> tuple[int, dict[str, Any]]:
+    req = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "loop-pipeline/0.2 (+local research)",
+        },
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return int(resp.status), json.loads(raw) if raw else {}
+    except HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            body = {"error": {"message": raw[:400] or str(exc)}}
+        return int(exc.code), body
+
+
+def _parse_api_error(status: int, body: dict[str, Any]) -> dict[str, str]:
+    err = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(err, dict):
+        return {
+            "error_code": str(status),
+            "error_reason": "unknown",
+            "message": f"YouTube API HTTP {status}",
+        }
+    errors = err.get("errors") or []
+    reason = ""
+    if errors and isinstance(errors[0], dict):
+        reason = str(errors[0].get("reason") or "")
+    # Prefer ErrorInfo.reason from details when present (e.g. ACCESS_DENIED)
+    details = err.get("details") or []
+    for d in details:
+        if isinstance(d, dict) and d.get("reason"):
+            reason = str(d.get("reason")) or reason
+            break
+    msg = str(err.get("message") or f"YouTube API HTTP {status}")
+    status_name = str(err.get("status") or "")
+    # Human hint for the common Cloud Console misconfig
+    if status == 403 or reason in {"ACCESS_DENIED", "accessNotConfigured", "forbidden"}:
+        msg = (
+            f"{msg} — YouTube Data API v3 im Google-Cloud-Projekt aktivieren "
+            f"(console.cloud.google.com → APIs & Services → Library → YouTube Data API v3) "
+            f"und prüfen, ob der API-Key diese API erlaubt."
+        )
+    return {
+        "error_code": status_name or str(status),
+        "error_reason": reason or "forbidden",
+        "message": msg,
+    }
+
+
+def probe_youtube_api() -> dict[str, Any]:
     """
-    Lightweight YouTube research without API keys.
-    Scrapes the public search results page for title snippets only.
-    Missing view counts are skipped — production must work without research access.
+    Lightweight connectivity check for the status bar.
+    Does not print or return the API key.
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
+    key = _youtube_api_key()
+    if not key:
+        _set_yt_status(
+            ok=None,
+            message="Kein YOUTUBE_API_KEY in .env — Recherche nutzt HTML-Scrape oder Skip",
+        )
+        return get_youtube_api_status()
+
+    params = urlencode(
+        {
+            "part": "snippet",
+            "q": "test",
+            "type": "video",
+            "maxResults": 1,
+            "key": key,
+        }
+    )
+    status, body = _http_json(f"{_YT_API}/search?{params}")
+    if 200 <= status < 300:
+        _set_yt_status(ok=True, http_status=status, message="YouTube Data API erreichbar")
+        return get_youtube_api_status()
+
+    parsed = _parse_api_error(status, body)
+    _set_yt_status(
+        ok=False,
+        http_status=status,
+        error_code=parsed["error_code"],
+        error_reason=parsed["error_reason"],
+        message=parsed["message"],
+    )
+    return get_youtube_api_status()
+
+
+def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, Any]]:
+    if not video_ids:
+        return {}
+    params = urlencode(
+        {
+            "part": "statistics,snippet",
+            "id": ",".join(video_ids),
+            "key": key,
+        }
+    )
+    status, body = _http_json(f"{_YT_API}/videos?{params}")
+    if status != 200:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for item in body.get("items") or []:
+        vid = item.get("id")
+        if not vid:
+            continue
+        stats = item.get("statistics") or {}
+        sn = item.get("snippet") or {}
+        views_raw = stats.get("viewCount")
+        try:
+            views = int(views_raw) if views_raw is not None else None
+        except (TypeError, ValueError):
+            views = None
+        out[str(vid)] = {
+            "views": views,
+            "uploaded": sn.get("publishedAt"),
+            "channel": sn.get("channelTitle"),
+            "title": sn.get("title"),
+        }
+    return out
+
+
+def _research_via_api(topic: str, key: str) -> dict[str, Any]:
+    query = f"{topic} youtube loop video"
+    params = urlencode(
+        {
+            "part": "snippet",
+            "q": query,
+            "type": "video",
+            "maxResults": 8,
+            "key": key,
+        }
+    )
+    search_url = f"{_YT_API}/search?{params}"
+    result: dict[str, Any] = {
+        "query": query,
+        "url": search_url.split("&key=")[0] + "&key=***",
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "items": [],
+        "notes": [],
+        "ok": False,
+        "source": "youtube_data_api_v3",
+        "source_label": "YouTube Data API v3 (search + videos.list)",
+        "is_sample": False,
+        "error_code": None,
+        "error_reason": None,
+        "error_message": None,
+    }
+
+    status, body = _http_json(search_url)
+    if status != 200:
+        parsed = _parse_api_error(status, body)
+        result["notes"].append(parsed["message"])
+        result["error_code"] = parsed["error_code"]
+        result["error_reason"] = parsed["error_reason"]
+        result["error_message"] = parsed["message"]
+        result["source_label"] = f"YouTube Data API Fehler {status}"
+        _set_yt_status(
+            ok=False,
+            http_status=status,
+            error_code=parsed["error_code"],
+            error_reason=parsed["error_reason"],
+            message=parsed["message"],
+        )
+        # Do NOT fall back to HTML scrape when a key was configured
+        return result
+
+    search_items = body.get("items") or []
+    video_ids: list[str] = []
+    prelim: list[dict[str, Any]] = []
+    for item in search_items:
+        sn = item.get("snippet") or {}
+        vid = (item.get("id") or {}).get("videoId")
+        if not vid:
+            continue
+        video_ids.append(vid)
+        prelim.append(
+            {
+                "video_id": vid,
+                "title": sn.get("title") or "",
+                "channel": sn.get("channelTitle"),
+                "uploaded": sn.get("publishedAt"),
+                "views": None,
+                "is_sample": False,
+            }
+        )
+
+    stats = _fetch_video_stats(key, video_ids)
+    items: list[dict[str, Any]] = []
+    for row in prelim:
+        extra = stats.get(row["video_id"]) or {}
+        items.append(
+            {
+                "title": extra.get("title") or row["title"],
+                "channel": extra.get("channel") or row["channel"],
+                "uploaded": extra.get("uploaded") or row["uploaded"],
+                "views": extra.get("views"),
+                "video_id": row["video_id"],
+                "is_sample": False,
+            }
+        )
+
+    result["items"] = items
+    result["ok"] = True
+    if not items:
+        result["notes"].append("API ok, aber keine Videos gefunden.")
+    else:
+        result["notes"].append(
+            f"{len(items)} Treffer via Data API (Titel, Kanal, Upload, Views)."
+        )
+    _set_yt_status(
+        ok=True,
+        http_status=200,
+        message=f"YouTube Data API ok — {len(items)} Recherche-Treffer",
+    )
+    return result
+
+
+def _research_via_html(topic: str) -> dict[str, Any]:
+    """Fallback only when no API key is configured."""
     query = f"{topic} youtube loop video"
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
     result: dict[str, Any] = {
@@ -78,22 +354,23 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
         "notes": [],
         "ok": False,
         "source": "youtube_html_scrape",
-        "source_label": "YouTube-Suchseite (HTML-Scrape, ohne API-Key)",
+        "source_label": "YouTube-Suchseite (HTML-Scrape, kein API-Key)",
         "is_sample": False,
+        "error_code": None,
+        "error_reason": None,
+        "error_message": None,
     }
-
     try:
         req = Request(
             url,
             headers={
                 "User-Agent": (
-                    "Mozilla/5.0 (compatible; loop-pipeline/0.1; +local)"
+                    "Mozilla/5.0 (compatible; loop-pipeline/0.2; +local)"
                 )
             },
         )
         with urlopen(req, timeout=20) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
-        # Prefer titles near videoRenderer markers; avoid catastrophic regex on huge HTML
         titles: list[str] = []
         marker = '"videoRenderer"'
         title_needle = '"title":{"runs":[{"text":"'
@@ -102,7 +379,6 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
             vr = html.find(marker, pos)
             if vr < 0:
                 break
-            # Search only in a bounded window after the renderer marker
             window = html[vr : vr + 8000]
             ti = window.find(title_needle)
             if ti >= 0:
@@ -114,23 +390,14 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
                         titles.append(title)
             pos = vr + len(marker)
 
-        if not titles:
-            needle = '"title":{"runs":[{"text":"'
-            start = 0
-            while len(titles) < 12:
-                i = html.find(needle, start)
-                if i < 0:
-                    break
-                j = html.find('"', i + len(needle))
-                if j < 0:
-                    break
-                title = decode_scraped_text(html[i + len(needle) : j])
-                if title and not is_junk_title(title) and title not in titles:
-                    titles.append(title)
-                start = j + 1
-
         result["items"] = [
-            {"title": t, "views": None, "uploaded": None, "is_sample": False}
+            {
+                "title": t,
+                "channel": None,
+                "views": None,
+                "uploaded": None,
+                "is_sample": False,
+            }
             for t in titles
         ]
         result["ok"] = True
@@ -140,18 +407,35 @@ def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
             )
             result["is_sample"] = True
             result["source_label"] = "Keine Treffer — Beispieldaten nicht eingesetzt"
-        result["notes"].append("View counts skipped (no API key / vidIQ).")
         result["notes"].append(
-            "Quelle: öffentliches YouTube-Suchergebnis-HTML (kein Data-API-Key)."
+            "Kein YOUTUBE_API_KEY — HTML-Scrape ohne Views/Kanal."
         )
-    except Exception as exc:  # noqa: BLE001 — research is optional
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
         result["notes"].append(f"Research unavailable: {exc}")
         result["ok"] = False
-        result["is_sample"] = False
-        result["source_label"] = "Recherche fehlgeschlagen (kein API-Key, HTML-Scrape)"
+        result["error_message"] = str(exc)
+        result["source_label"] = "Recherche fehlgeschlagen (HTML-Scrape)"
+    return result
+
+
+def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
+    """
+    YouTube research for step 2.
+    With YOUTUBE_API_KEY: Data API v3 search + videos.list (no HTML fallback on 403).
+    Without key: optional HTML scrape (titles only).
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    key = _youtube_api_key()
+    if key:
+        result = _research_via_api(topic, key)
+    else:
+        result = _research_via_html(topic)
+        _set_yt_status(
+            ok=None,
+            message="Kein API-Key — HTML-Scrape oder Recherche übersprungen",
+        )
 
     (out_dir / "research.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     return result
-
