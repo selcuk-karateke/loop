@@ -28,3 +28,5 @@ runs/*/out/
 !web/public/media/**
 .pytest_cache/
 .ruff_cache/
+# YouTube research cache (24h TTL) — keep folder, ignore payloads
+cache/youtube/*.json

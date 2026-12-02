@@ -576,6 +576,11 @@ export default function App() {
               <span className="text-mist">
                 {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
               </span>
+              {run.research.from_cache ? (
+                <span className="ml-2 inline-block rounded border border-mist/25 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ember">
+                  Cache
+                </span>
+              ) : null}
               .
             </p>
             {run.research.error_message ? (

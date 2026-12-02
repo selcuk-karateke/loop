@@ -253,6 +253,9 @@ export type RunPayload = {
     source_label?: string;
     is_sample?: boolean;
     skipped?: boolean;
+    from_cache?: boolean;
+    cached_at?: string | null;
+    cache_age_seconds?: number | null;
     error_code?: string | null;
     error_reason?: string | null;
     error_message?: string | null;

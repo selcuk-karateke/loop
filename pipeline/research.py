@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlencode
 from urllib.request import Request, urlopen
 
-from .access import load_project_env
+from .access import load_project_env, project_root
 
 _UNICODE_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
 _YT_API = "https://www.googleapis.com/youtube/v3"
+CACHE_DIR = project_root() / "cache" / "youtube"
+CACHE_TTL = timedelta(hours=24)
 
 # YouTube chrome / settings strings that appear next to title.runs in HTML
 _JUNK_TITLES = {
@@ -235,6 +238,84 @@ def probe_youtube_api() -> dict[str, Any]:
     return get_youtube_api_status()
 
 
+def _cache_key(topic: str) -> str:
+    normalized = (topic or "").strip().lower()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _cache_path(topic: str) -> Path:
+    return CACHE_DIR / f"{_cache_key(topic)}.json"
+
+
+def _read_youtube_cache(topic: str) -> dict[str, Any] | None:
+    """Return cached research payload if present and younger than CACHE_TTL."""
+    path = _cache_path(topic)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    cached_at_raw = data.get("cached_at") or data.get("fetched_at")
+    if not cached_at_raw:
+        return None
+    try:
+        cached_at = datetime.fromisoformat(str(cached_at_raw).replace("Z", "+00:00"))
+        if cached_at.tzinfo is None:
+            cached_at = cached_at.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    age = datetime.now(timezone.utc) - cached_at.astimezone(timezone.utc)
+    if age > CACHE_TTL:
+        return None
+    payload = data.get("result")
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return None
+    if not (payload.get("items") or []):
+        return None
+    # Fresh copy for the run; mark as cache hit
+    out = dict(payload)
+    out["from_cache"] = True
+    out["cached_at"] = cached_at.astimezone(timezone.utc).isoformat()
+    out["cache_age_seconds"] = int(age.total_seconds())
+    out["source"] = "youtube_cache"
+    out["source_label"] = (
+        f"Cache ({int(age.total_seconds() // 60)} Min alt) — kein API-Aufruf"
+    )
+    notes = list(out.get("notes") or [])
+    notes.append(
+        f"Treffer aus lokalem Cache ({path.name}, TTL 24h) — Quota gespart."
+    )
+    out["notes"] = notes
+    out["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    return out
+
+
+def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
+    """Persist successful API research for later cache hits."""
+    if not result.get("ok") or not (result.get("items") or []):
+        return
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).isoformat()
+    to_store = {
+        k: v
+        for k, v in result.items()
+        if k not in {"from_cache", "cached_at", "cache_age_seconds"}
+    }
+    envelope = {
+        "topic": (topic or "").strip(),
+        "query": to_store.get("query") or (topic or "").strip(),
+        "cached_at": now,
+        "result": to_store,
+    }
+    path = _cache_path(topic)
+    path.write_text(
+        json.dumps(envelope, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
 def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, Any]]:
     if not video_ids:
         return {}
@@ -441,18 +522,43 @@ def _research_via_html(topic: str) -> dict[str, Any]:
     return result
 
 
-def research_topic(topic: str, out_dir: Path) -> dict[str, Any]:
+def research_topic(
+    topic: str,
+    out_dir: Path,
+    *,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
     """
     YouTube research for step 2.
+    Hits local cache/youtube/<sha256>.json first (TTL 24h) to save Search quota.
     With YOUTUBE_API_KEY: Data API v3 search + videos.list (no HTML fallback on 403).
     Without key: optional HTML scrape (titles only).
     """
     out_dir.mkdir(parents=True, exist_ok=True)
+    topic_s = (topic or "").strip()
+
+    if topic_s and not force_refresh:
+        cached = _read_youtube_cache(topic_s)
+        if cached is not None:
+            _set_yt_status(
+                ok=True,
+                message=f"YouTube-Cache-Treffer — {len(cached.get('items') or [])} Videos",
+            )
+            (out_dir / "research.json").write_text(
+                json.dumps(cached, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            return cached
+
     key = _youtube_api_key()
     if key:
-        result = _research_via_api(topic, key)
+        result = _research_via_api(topic_s, key)
+        if result.get("ok") and (result.get("items") or []):
+            result["from_cache"] = False
+            _write_youtube_cache(topic_s, result)
     else:
-        result = _research_via_html(topic)
+        result = _research_via_html(topic_s)
+        result["from_cache"] = False
         _set_yt_status(
             ok=None,
             message="Kein API-Key — HTML-Scrape oder Recherche übersprungen",
