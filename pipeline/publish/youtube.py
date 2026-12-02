@@ -75,7 +75,8 @@ class YouTubePublishAdapter:
                 )
             )
         quality = (pkg.meta or {}).get("quality")
-        if quality and quality != "high" and not pkg.allow_low_quality:
+        _high = {"high", "full_1080p", "final_loop_1080p", "video_1080p"}
+        if quality and quality not in _high and not pkg.allow_low_quality:
             errors.append(
                 PublishError(
                     code="VALIDATION_QUALITY",
