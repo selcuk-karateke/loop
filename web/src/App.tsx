@@ -1337,7 +1337,7 @@ export default function App() {
             <h1 className="font-display text-4xl text-glow">7 · Ausgabe & Download</h1>
             <p className="text-ash">
               Thumbnail wählen, Titel/Beschreibung kopieren, Dateien herunterladen.
-              Es gibt keinen Upload-Button — Loop veröffentlicht nichts auf YouTube.
+              Unten: optional mit YouTube verbinden und veröffentlichen (OAuth).
             </p>
             {thumbOptions.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-3">
