@@ -9,7 +9,11 @@ from typing import Any
 from . import ffmpeg_ops
 from .manifest import save_manifest, write_package_copy
 from .models import RunManifest, Stage, Theme
-from .music_gen import generate_loopable_music_wav
+from .music_gen import (
+    MUSIC_BED_VERSION,
+    generate_loopable_music_wav,
+    generate_music_preview_mp3,
+)
 
 
 REQUIRED_RAW = {
@@ -168,6 +172,10 @@ def default_sfx_gains(theme: Theme) -> dict[str, float]:
     return {s.role: s.gain_db for s in theme.sfx}
 
 
+def _music_version_path(run_dir: Path) -> Path:
+    return run_dir / "raw" / "music_bed.version"
+
+
 def ensure_music_bed(
     run_dir: Path,
     theme: Theme,
@@ -175,15 +183,25 @@ def ensure_music_bed(
     topic: str,
     force: bool = False,
 ) -> Path:
-    """Create raw/music_bed.wav (3 min, loopable) unless it already exists."""
+    """Create raw/music_bed.wav (3 min, loopable) + compact MP3 preview for the UI."""
     out = run_dir / "raw" / "music_bed.wav"
-    if out.exists() and not force:
-        return out
-    return generate_loopable_music_wav(
-        out,
-        seconds=MUSIC_SECONDS,
-        topic=topic or theme.title,
-    )
+    preview = run_dir / "raw" / "music_preview.mp3"
+    version_path = _music_version_path(run_dir)
+    current = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else ""
+    stale = current != MUSIC_BED_VERSION
+    if force or stale or not out.exists():
+        generate_loopable_music_wav(
+            out,
+            seconds=MUSIC_SECONDS,
+            topic=topic or theme.title,
+        )
+        version_path.write_text(MUSIC_BED_VERSION + "\n", encoding="utf-8")
+        # Preview must match the new bed
+        if preview.exists():
+            preview.unlink()
+    if not preview.exists() and out.exists():
+        generate_music_preview_mp3(out, preview)
+    return out
 
 
 def collect_mix_sources(
@@ -230,9 +248,9 @@ def collect_mix_sources(
         gain = (
             music_gain_db
             if music_gain_db is not None
-            else float(music_cfg.get("gain_db", -18.0))
+            else float(music_cfg.get("gain_db", -12.0))
         )
-        # Creator guide: music ~ half the mix weight of atmosphere → quieter bed
+        # Music stays clearly audible under ambience (not drowned at -18 dB).
         sources.append((assets["music"], gain))
     if not sources:
         raise FileNotFoundError("No audio sources (sfx/music) found")

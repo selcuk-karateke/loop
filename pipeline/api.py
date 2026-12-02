@@ -105,7 +105,7 @@ class ApproveBody(BaseModel):
 
 
 class MusicGainBody(BaseModel):
-    music_gain_db: float = Field(default=-18.0, ge=-40.0, le=0.0)
+    music_gain_db: float = Field(default=-12.0, ge=-40.0, le=0.0)
 
 
 class ClipGainBody(BaseModel):
@@ -509,8 +509,15 @@ def _seed_options(
         )
 
     music_path = raw / "music_bed.wav"
-    music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    music_preview = raw / "music_preview.mp3"
+    music_gain = float((theme.music or {}).get("gain_db", -12.0))
     if music_path.exists():
+        # Prefer compact MP3 for the browser player (full WAV is ~35 MB)
+        play_rel = (
+            "raw/music_preview.mp3"
+            if music_preview.exists()
+            else "raw/music_bed.wav"
+        )
         audio.append(
             {
                 "id": "music-soft",
@@ -519,10 +526,12 @@ def _seed_options(
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": "raw/music_bed.wav",
-                "url": _media_url(manifest.run_id, "raw/music_bed.wav"),
+                "url": _media_url(manifest.run_id, play_rel),
+                "preview_url": _media_url(manifest.run_id, play_rel),
+                "full_url": _media_url(manifest.run_id, "raw/music_bed.wav"),
                 "sample": False,
                 "enabled_default": True,
-                "note": "Lautstärke vor dem Einmischen einstellen.",
+                "note": "Kurzvorschau im Player — volle 3-Min-WAV wird in den Draft gemischt.",
                 "duration_seconds": 180,
             }
         )
@@ -1044,11 +1053,12 @@ def generate_audio(run_id: str) -> dict[str, Any]:
                     has_separate = True
 
     if bool((theme.music or {}).get("enabled", True)):
+        # Rebuild when generator version changed; always ensure MP3 preview exists
         ensure_music_bed(run_dir, theme, topic=manifest.topic)
 
     # Refresh audio option list without wiping real scene options
     _seed_options(manifest, theme, audio_only=True)
-    music_gain = float((theme.music or {}).get("gain_db", -18.0))
+    music_gain = float((theme.music or {}).get("gain_db", -12.0))
     audio_source = "clip" if clip_extracted else "separate"
     note = (
         "audio: clip soundtrack extracted from video draft + 3min music_bed.wav"
@@ -1135,7 +1145,7 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
             music_gain = float(
                 saved_gain
                 if saved_gain is not None
-                else (theme.music or {}).get("gain_db", -18)
+                else (theme.music or {}).get("gain_db", -12)
             )
             result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
             manifest = load_manifest(Path(manifest.run_dir))
@@ -1580,16 +1590,43 @@ def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
     }
 
 
-@app.get("/api/runs/{run_id}/files/{file_path:path}")
+def _media_type_for(path: Path) -> str | None:
+    ext = path.suffix.lower()
+    return {
+        ".wav": "audio/wav",
+        ".mp3": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".aac": "audio/aac",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".json": "application/json",
+        ".txt": "text/plain; charset=utf-8",
+    }.get(ext)
+
+
+@app.api_route(
+    "/api/runs/{run_id}/files/{file_path:path}",
+    methods=["GET", "HEAD"],
+)
 def get_file(run_id: str, file_path: str) -> FileResponse:
+    """Serve run artifacts. HEAD is required — browsers probe media with it."""
     run_dir = _run_path(run_id).resolve()
     target = (run_dir / file_path).resolve()
     if not str(target).startswith(str(run_dir)):
         raise HTTPException(400, "Invalid path")
     if not target.exists() or not target.is_file():
-        # also allow full/ paths referenced by basename in out/
         raise HTTPException(404, "File not found")
-    return FileResponse(target)
+    media_type = _media_type_for(target)
+    return FileResponse(
+        target,
+        media_type=media_type,
+        filename=target.name,
+        content_disposition_type="inline",
+    )
 
 
 def main() -> None:

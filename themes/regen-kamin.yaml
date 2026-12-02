@@ -46,7 +46,8 @@ sfx:
 music:
   enabled: true
   query: "soft ambient piano rain cozy sleep"
-  gain_db: -18
+  # -12 keeps the pad audible under Seedance ambience on laptop speakers
+  gain_db: -12
   seconds: 180
 mix:
   # Eigene Loop-Entscheidung (nicht Creator-Vorgabe): Ziel-Lautheit

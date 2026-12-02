@@ -171,9 +171,12 @@ export type AudioOption = {
   label: string;
   kind: string;
   url: string | null;
+  preview_url?: string | null;
+  full_url?: string | null;
   note?: string;
   sample?: boolean;
   is_sample?: boolean;
+  gain_db?: number;
 };
 
 export type ThumbOption = {

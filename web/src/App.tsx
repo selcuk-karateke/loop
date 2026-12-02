@@ -58,7 +58,7 @@ export default function App() {
     thumbnail_options?: ThumbOption[];
     thumbnail_selected?: string | null;
   } | null>(null);
-  const [musicGainDb, setMusicGainDb] = useState(-18);
+  const [musicGainDb, setMusicGainDb] = useState(-12);
   const [access, setAccess] = useState<AccessStatus | null>(null);
   const [examplesSource, setExamplesSource] = useState<string>("fallback");
   const [examplesModel, setExamplesModel] = useState<string | null>(null);
@@ -842,8 +842,17 @@ export default function App() {
               </button>
               <StatusHint busy={busy} label={statusLabel} />
             </div>
+            {audioOptions.length === 0 ? (
+              <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
+                Noch keine Audio-Dateien — zuerst „Audio laden“ drücken.
+              </p>
+            ) : null}
             <ul className="space-y-5">
-              {audioOptions.map((opt) => (
+              {audioOptions.map((opt) => {
+                const playUrl =
+                  mediaUrl(opt.preview_url || opt.url) ||
+                  (opt.kind === "music" ? mediaUrl(run.urls.music) : undefined);
+                return (
                 <li key={opt.id} className="rounded-md border border-mist/10 bg-panel p-4">
                   <p className="font-medium text-mist">
                     {opt.label}{" "}
@@ -852,8 +861,13 @@ export default function App() {
                       <span className="ml-2 text-xs text-ember">Beispieldaten</span>
                     ) : null}
                   </p>
-                  {opt.url ? (
-                    <audio className="mt-3 w-full" controls src={mediaUrl(opt.url)} />
+                  {playUrl ? (
+                    <audio
+                      className="mt-3 w-full"
+                      controls
+                      preload="metadata"
+                      src={playUrl}
+                    />
                   ) : (
                     <p className="mt-2 text-sm text-ash">{opt.note ?? "Keine Datei"}</p>
                   )}
@@ -864,17 +878,28 @@ export default function App() {
                       </span>
                       <input
                         type="range"
-                        min={-36}
-                        max={-6}
+                        min={-30}
+                        max={0}
                         step={1}
                         value={musicGainDb}
                         onChange={(e) => setMusicGainDb(Number(e.target.value))}
-                        onMouseUp={() => {
+                        onPointerUp={(e) => {
                           if (!run) return;
-                          void api.setMusicGain(run.run_id, musicGainDb).then(setRun);
+                          const v = Number((e.target as HTMLInputElement).value);
+                          setMusicGainDb(v);
+                          void api.setMusicGain(run.run_id, v).then(setRun);
+                        }}
+                        onKeyUp={(e) => {
+                          if (!run) return;
+                          const v = Number((e.target as HTMLInputElement).value);
+                          setMusicGainDb(v);
+                          void api.setMusicGain(run.run_id, v).then(setRun);
                         }}
                         className="w-full"
                       />
+                      {opt.note ? (
+                        <p className="text-xs text-ash">{opt.note}</p>
+                      ) : null}
                     </label>
                   ) : null}
                   {opt.kind === "clip" ? (
@@ -916,8 +941,21 @@ export default function App() {
                     </label>
                   ) : null}
                 </li>
-              ))}
+              );
+              })}
             </ul>
+            {!audioOptions.some((o) => o.kind === "music" && (o.url || o.preview_url)) &&
+            run.urls.music ? (
+              <div className="rounded-md border border-mist/10 bg-panel p-4">
+                <p className="font-medium text-mist">Hintergrundmusik</p>
+                <audio
+                  className="mt-3 w-full"
+                  controls
+                  preload="metadata"
+                  src={mediaUrl(run.urls.music)}
+                />
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
