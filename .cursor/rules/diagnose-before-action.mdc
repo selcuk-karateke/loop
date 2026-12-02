@@ -1,0 +1,14 @@
+---
+description: Bei stecken gebliebenen Agents/Workern oder Fehlern — erst diagnostizieren, dann handeln
+alwaysApply: true
+---
+
+# Diagnose vor Aktion (verbindlich)
+
+Wenn ein Agent, Worker oder Tool **stecken bleibt** oder einen **Fehler** produziert:
+
+1. **Sofort stoppen** — keine blinden Neustarts, Retries „zum Ausprobieren“ oder Workarounds.
+2. **Zuerst prüfen:** Was genau ist passiert? Welcher Schritt/Fehlercode/Log? Warum wurde der Fehler erzeugt?
+3. **Erst danach** gezielt handeln (Fix, gezielter Retry, Hand-off an den Nutzer).
+
+Gilt für alle Agenten-Arbeiten in diesem Workspace (inkl. Sub-Agents / Computer-Use). Ergänzt, ersetzt nicht: Content-Integrationsplan und Loop-Guard-Limits.
