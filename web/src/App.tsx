@@ -725,18 +725,16 @@ export default function App() {
       if (minutes == null) {
         throw new Error("Ziellänge noch nicht von der API geladen.");
       }
-      if (!topicAccepted || !topicPreview) {
-        throw new Error(
-          "Zuerst Live-Recherche und „Thema nehmen“ — dann Run starten.",
-        );
+      if (!topicAccepted) {
+        throw new Error("Zuerst „Thema nehmen“ — dann Run starten.");
       }
       // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
         topic,
         look,
         minutes,
-        // Preview already filled YouTube cache; skip duplicate pull on create
-        skip_research: true,
+        // Live-Recherche optional; bei vorhandenem Preview Cache nicht nochmal ziehen
+        skip_research: Boolean(topicPreview),
         allow_niche_warning: true,
       });
       setRun(created);
@@ -1148,8 +1146,8 @@ export default function App() {
             <div>
               <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
               <p className="mt-2 max-w-xl text-ash">
-                Ein Beispiel wählen oder selbst eintippen, prüfen, dann
-                Live-Recherche — erst danach den Run starten.
+                Thema eingeben und nehmen — Live-Recherche optional danach —
+                dann Run starten.
               </p>
             </div>
 
@@ -1281,7 +1279,7 @@ export default function App() {
                     onChange={(e) => {
                       setTopic(e.target.value);
                       setSelectedNicheId(null);
-                                            setNicheCheck(null);
+                      setNicheCheck(null);
                       setTopicAccepted(false);
                       setTopicPreview(null);
                       setLookOptions([]);
@@ -1302,6 +1300,28 @@ export default function App() {
                   >
                     Prüfen
                   </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="accept-topic-btn"
+                    disabled={busy || !topic.trim()}
+                    onClick={() => setTopicAccepted(true)}
+                    className={`rounded-md border px-4 py-2 text-sm ${
+                      topicAccepted
+                        ? "border-ember/60 bg-ember/20 text-ember"
+                        : "border-mist/30 bg-mist/10 text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Thema nehmen
+                  </button>
+                  {topicAccepted ? (
+                    <span className="text-xs text-ember">Thema genommen</span>
+                  ) : (
+                    <span className="text-xs text-ash">
+                      Immer zuerst Thema nehmen — Recherche optional danach.
+                    </span>
+                  )}
                 </div>
               </label>
 
@@ -1500,9 +1520,8 @@ export default function App() {
                     Live-Recherche
                   </h2>
                   <p className="mt-1 text-sm text-ash">
-                    Echte YouTube-Treffer vor dem Run — kein fester Snapshot.
-                    Trendindikator nur kostenlos (Google Trends / pytrends),
-                    kein bezahltes Suchvolumen.
+                    Optional nach „Thema nehmen“ — echte YouTube-Treffer,
+                    kein Pflicht-Schritt vor dem Run.
                   </p>
                 </div>
                 <button
@@ -1539,11 +1558,6 @@ export default function App() {
                     <span className="rounded border border-mist/20 px-2 py-1 text-ash">
                       {topicPreview.source_label ?? topicPreview.source ?? "YouTube"}
                     </span>
-                    {topicAccepted ? (
-                      <span className="rounded border border-ember/50 bg-ember/15 px-2 py-1 text-ember">
-                        Thema genommen
-                      </span>
-                    ) : null}
                   </div>
 
                   <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1595,9 +1609,6 @@ export default function App() {
                         {topicPreview.summary.trend_interest_0_100 != null
                           ? `${topicPreview.summary.trend_interest_0_100}/100 (Google Trends, relativ)`
                           : "nicht verfügbar"}
-                      </p>
-                      <p className="mt-1 text-xs text-ash">
-                        Kein absolutes Suchvolumen — Free-Tier pytrends only.
                       </p>
                     </div>
                     <div>
@@ -1657,37 +1668,18 @@ export default function App() {
                     </p>
                   ) : null}
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      data-testid="accept-topic-btn"
-                      disabled={busy || !topicPreview.summary}
-                      onClick={() => setTopicAccepted(true)}
-                      className={`rounded-md border px-4 py-2 text-sm ${
-                        topicAccepted
-                          ? "border-ember/60 bg-ember/20 text-ember"
-                          : "border-mist/30 bg-mist/10 text-mist hover:border-mist/50"
-                      }`}
-                    >
-                      Thema nehmen
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setTopicAccepted(false);
-                        setTopicPreview(null);
-                      }}
-                      className="rounded-md border border-mist/25 px-4 py-2 text-sm text-ash hover:text-mist"
-                    >
-                      Anderes Thema
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setTopicPreview(null)}
+                    className="rounded-md border border-mist/25 px-4 py-2 text-sm text-ash hover:text-mist"
+                  >
+                    Recherche leeren
+                  </button>
                 </>
               ) : (
                 <p className="text-sm text-ash">
-                  Noch keine Live-Daten — Thema setzen, dann „Live-Recherche
-                  starten“.
+                  Optional — „Live-Recherche starten“ für YouTube-Zahlen.
                 </p>
               )}
             </div>
@@ -1699,8 +1691,7 @@ export default function App() {
                   busy ||
                   !topic.trim() ||
                   minutes == null ||
-                  !topicAccepted ||
-                  !topicPreview
+                  !topicAccepted
                 }
                 onClick={startRun}
                 aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
