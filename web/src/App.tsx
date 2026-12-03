@@ -116,6 +116,7 @@ export default function App() {
   const [examples, setExamples] = useState<Example[]>([]);
   const [lookOptions, setLookOptions] = useState<string[]>([]);
   const [looksSource, setLooksSource] = useState<string | null>(null);
+  const [lookSuggestionsOpen, setLookSuggestionsOpen] = useState(false);
   const [topic, setTopic] = useState("");
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState<number | null>(null);
@@ -272,15 +273,15 @@ export default function App() {
     try {
       clearActivityError();
       setLocalError(null);
-      const res = await api.generateLooks({ topic: t, count: 5 });
-      const looks = res.looks ?? [];
-      const merged =
-        seedLook && seedLook.trim() && !looks.some((l) => l === seedLook.trim())
-          ? [seedLook.trim(), ...looks]
-          : looks;
-      setLookOptions(merged);
+      // Max. 1 Vorschlag — keine Chip-Leiste mit vielen Looks
+      const res = await api.generateLooks({ topic: t, count: 1 });
+      const first = (res.looks ?? []).map((l) => l.trim()).find(Boolean);
+      const seed = seedLook?.trim() || "";
+      const chosen = first || seed;
+      setLookOptions(chosen ? [chosen] : []);
       setLooksSource(res.source ?? null);
-      if (!look.trim() && merged[0]) setLook(merged[0]);
+      setLookSuggestionsOpen(Boolean(chosen));
+      if (!look.trim() && chosen) setLook(chosen);
       if (res.error) setLocalError(res.error);
     } catch (e) {
       setLookOptions(seedLook?.trim() ? [seedLook.trim()] : []);
@@ -1178,10 +1179,10 @@ export default function App() {
                         setNicheCheck(null);
                         setTopicAccepted(false);
                         setTopicPreview(null);
-                        setLookOptions(
-                          n.default_look.trim() ? [n.default_look.trim()] : [],
-                        );
+                        // Keine Look-Chip-Liste — nur Textarea mit dem einen Default
+                        setLookOptions([]);
                         setLooksSource("niche");
+                        setLookSuggestionsOpen(false);
                       }}
                     >
                       <span className="block font-medium">{n.label_de}</span>
@@ -1214,6 +1215,8 @@ export default function App() {
                       setNicheCheck(null);
                       setTopicAccepted(false);
                       setTopicPreview(null);
+                      setLookOptions([]);
+                      setLookSuggestionsOpen(false);
                     }}
                   />
                   <button
@@ -1222,8 +1225,8 @@ export default function App() {
                     disabled={busy || !topic.trim()}
                     onClick={() =>
                       wrap(async () => {
+                        // Nur Nischen-Check — keine Look-Varianten automatisch
                         await runNicheCheck(topic);
-                        await loadLooksForTopic(topic, look || undefined);
                       }, "Nische prüfen…")
                     }
                     className="shrink-0 rounded-md border border-mist/25 px-4 py-3 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
@@ -1283,47 +1286,65 @@ export default function App() {
                 <p className="text-xs text-ash">
                   Bildstimmung für Szene und Prompt — Licht, Ort, Atmosphäre.
                 </p>
-                {lookOptions.length > 0 ? (
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    {lookOptions.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
-                          look === opt
-                            ? "border-ember text-mist"
-                            : "border-mist/15 text-ash hover:border-ember/40"
-                        }`}
-                        onClick={() => setLook(opt)}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
                 <textarea
                   className="min-h-24 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
                   value={look}
                   placeholder="z. B. warme Kabine, Regen am Fenster, sanftes Kaminfeuer"
                   onChange={(e) => setLook(e.target.value)}
                 />
-                <button
-                  type="button"
-                  disabled={busy || !topic.trim()}
-                  onClick={() =>
-                    wrap(
-                      () => loadLooksForTopic(topic, look || undefined),
-                      "Look-Varianten laden…",
-                    )
-                  }
-                  className="text-xs text-ash underline hover:text-mist disabled:opacity-40"
-                >
-                  Look-Varianten vorschlagen
-                  {looksSource && looksSource !== "idle"
-                    ? ` (${looksSource})`
-                    : ""}
-                </button>
               </label>
+
+              <details
+                className="rounded-md border border-mist/10 bg-panel/30 px-4 py-3"
+                open={lookSuggestionsOpen}
+                onToggle={(e) =>
+                  setLookSuggestionsOpen(
+                    (e.currentTarget as HTMLDetailsElement).open,
+                  )
+                }
+              >
+                <summary className="cursor-pointer text-sm text-ash hover:text-mist">
+                  Look-Vorschlag (optional, max. 1)
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <button
+                    type="button"
+                    disabled={busy || !topic.trim()}
+                    onClick={() =>
+                      wrap(async () => {
+                        await loadLooksForTopic(topic, look || undefined);
+                        setLookSuggestionsOpen(true);
+                      }, "Look-Vorschlag laden…")
+                    }
+                    className="rounded-md border border-mist/20 px-3 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                  >
+                    {busy && statusLabel?.includes("Look")
+                      ? statusLabel
+                      : "Einen Look vorschlagen"}
+                  </button>
+                  {lookOptions[0] ? (
+                    <button
+                      type="button"
+                      className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
+                        look === lookOptions[0]
+                          ? "border-ember text-mist"
+                          : "border-mist/15 text-ash hover:border-ember/40"
+                      }`}
+                      onClick={() => setLook(lookOptions[0])}
+                    >
+                      {lookOptions[0]}
+                    </button>
+                  ) : (
+                    <p className="text-xs text-ash">
+                      Noch kein Vorschlag
+                      {looksSource && looksSource !== "idle"
+                        ? ` · ${looksSource}`
+                        : ""}
+                      .
+                    </p>
+                  )}
+                </div>
+              </details>
             </div>
 
             <details className="rounded-md border border-mist/10 bg-panel/30 px-4 py-3">
@@ -1368,10 +1389,9 @@ export default function App() {
                           setNicheCheck(null);
                           setTopicAccepted(false);
                           setTopicPreview(null);
-                          setLookOptions(
-                            ex.look.trim() ? [ex.look.trim()] : [],
-                          );
+                          setLookOptions([]);
                           setLooksSource("example");
+                          setLookSuggestionsOpen(false);
                         }}
                       >
                         <span className="text-ash">{ex.category} · </span>
