@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from ..upload_defaults import youtube_ads_defaults
 from ..youtube_upload import (
     SETUP_HELP,
     friendly_google_error,
@@ -166,6 +167,15 @@ class YouTubePublishAdapter:
             )
 
         warnings = list(v.warnings)
+        ads = youtube_ads_defaults()
+        # Stamp Creator ads intent on the package for the next upload
+        pkg.meta = {
+            **(pkg.meta or {}),
+            "ads": ads,
+            "preroll": ads["preroll"],
+            "midroll": ads["midroll"],
+            "midroll_seconds": ads["midroll_seconds"],
+        }
         try:
             raw = upload_video_file(
                 Path(pkg.video_path),
@@ -235,6 +245,9 @@ class YouTubePublishAdapter:
                 "quality": raw.get("quality"),
                 "bytes": raw.get("bytes"),
                 "thumbnail_error": raw.get("thumbnail_error"),
+                "ads": raw.get("ads") or ads,
+                "preroll": (raw.get("ads") or ads).get("preroll"),
+                "midroll": (raw.get("ads") or ads).get("midroll"),
             },
         )
         return PublishResult(

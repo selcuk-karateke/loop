@@ -1,4 +1,9 @@
-"""Guru Upload-Defaults: Länge, Titel-Formel, Midroll aus, Thumbnail-Wärme."""
+"""Guru Upload-Defaults: Länge, Titel-Formel, Ads, Thumbnail-Wärme.
+
+Creator-Transkript: Midroll aus, Pre-Roll an.
+YouTube Data API kann Monetarisierungs-Schalter nicht setzen — wir speichern
+die Absicht 1:1 in Defaults/Meta und spiegeln sie in Titel/Beschreibung.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,10 @@ from typing import Any
 FULL_MINUTES_MIN = 90
 FULL_MINUTES_MAX = 180
 FULL_MINUTES_DEFAULT = 180
+
+# Creator ads intent (Studio; not flipped by Data API videos.insert)
+ADS_PREROLL = "on"
+ADS_MIDROLL = "off"
 
 TITLE_MAX = 100
 
@@ -54,39 +63,59 @@ def format_youtube_description(
     topic: str,
     base_description: str = "",
 ) -> str:
-    """Description with explicit no-midroll promise (channel monetization still separate)."""
+    """Description: Midroll aus, Pre-Roll an (Creator-Absicht)."""
     base = (base_description or "").strip()
     lines = [
         base or f"Loop-Video: {topic.strip() or 'Ambient'}.",
         "",
         "Ohne Midroll — durchgehende Atmosphäre zum Entspannen und Einschlafen.",
+        "Pre-Roll an (Creator-Einstellung) · Midroll aus.",
         "Sanfte Bewegung, keine Stimme, keine harten Schnitte.",
     ]
     return "\n".join(lines).strip() + "\n"
 
 
+def youtube_ads_defaults() -> dict[str, Any]:
+    """Creator-Transkript 1:1 — Pre-Roll an, Midroll aus."""
+    return {
+        "preroll": ADS_PREROLL,
+        "midroll": ADS_MIDROLL,
+        "midroll_seconds": 0,
+        "note": (
+            "YouTube Studio/Partner: Pre-Roll aktiv, Midroll deaktiviert. "
+            "Data API setzt Ads nicht selbst — Absicht in Meta + Beschreibung."
+        ),
+    }
+
+
 def youtube_status_defaults() -> dict[str, Any]:
     """
-    Upload status flags. Midroll ads are channel-level on YouTube;
-    we still declare intent in metadata and keep kids=false.
+    Upload status flags. Ad breaks are channel/Studio-level on YouTube;
+    we declare Creator intent in metadata and keep kids=false.
     """
+    ads = youtube_ads_defaults()
     return {
         "privacyStatus": "private",
         "selfDeclaredMadeForKids": False,
         "embeddable": True,
         "license": "youtube",
-        # Intent for editors / later Studio — not a Data-API midroll kill switch
-        "loop_midroll": "off",
+        "loop_preroll": ads["preroll"],
+        "loop_midroll": ads["midroll"],
+        "preroll": ads["preroll"],
+        "midroll": ads["midroll"],
     }
 
 
 def upload_decisions_defaults() -> dict[str, Any]:
+    ads = youtube_ads_defaults()
     return {
         "full_minutes_min": FULL_MINUTES_MIN,
         "full_minutes_max": FULL_MINUTES_MAX,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
         "title_formula": "versprechen | ohne Midroll | szene | zweck",
-        "midroll": "off",
+        "preroll": ads["preroll"],
+        "midroll": ads["midroll"],
+        "midroll_seconds": ads["midroll_seconds"],
         "thumbnail_text": "optional_2_to_4_words",
         "thumbnail_warmth": "high",
     }

@@ -512,7 +512,10 @@ def prepare_publish_package(
         "tags": tags[:15],
         "category_id": "10",
         "privacy_status_default": "private",
+        "preroll": "on",
         "midroll": "off",
+        "midroll_seconds": 0,
+        "ads": {"preroll": "on", "midroll": "off"},
         "title_formula": "versprechen | ohne Midroll | szene | zweck",
         "video": video_meta,
         "video_rel": video_meta.get("rel") if video_meta else None,
@@ -545,14 +548,23 @@ def upload_video_file(
     access = _refresh_access_token()
     title = (title or "Loop Video").strip()[:100]
     description = clean_youtube_description(description or "")
-    # Ensure „ohne Midroll“ intent is visible even if caller skipped package copy
+    # Creator ads intent: Midroll aus, Pre-Roll an (Studio; Data API can't flip ads)
     if "ohne midroll" not in description.casefold():
         description = (
             description.rstrip()
             + "\n\nOhne Midroll — durchgehende Atmosphäre zum Entspannen.\n"
         )
+    if "pre-roll an" not in description.casefold() and "preroll" not in description.casefold():
+        description = (
+            description.rstrip()
+            + "\nPre-Roll an (Creator-Einstellung) · Midroll aus.\n"
+        )
     if "ohne midroll" not in title.casefold() and len(title) < 85:
         title = f"{title.rstrip()} | Ohne Midroll"[:100]
+    from .upload_defaults import youtube_ads_defaults, youtube_status_defaults
+
+    ads = youtube_ads_defaults()
+    status_defaults = youtube_status_defaults()
     body = {
         "snippet": {
             "title": title,
@@ -563,9 +575,11 @@ def upload_video_file(
         },
         "status": {
             "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-            "embeddable": True,
-            "license": "youtube",
+            "selfDeclaredMadeForKids": bool(
+                status_defaults.get("selfDeclaredMadeForKids", False)
+            ),
+            "embeddable": bool(status_defaults.get("embeddable", True)),
+            "license": str(status_defaults.get("license") or "youtube"),
         },
     }
     if tags:
@@ -675,4 +689,8 @@ def upload_video_file(
         "file_name": video_path.name,
         "quality": quality,
         "bytes": video_path.stat().st_size,
+        "ads": ads,
+        "preroll": ads["preroll"],
+        "midroll": ads["midroll"],
+        "midroll_seconds": ads["midroll_seconds"],
     }
