@@ -118,9 +118,18 @@ async function parseError(res: Response): Promise<Error> {
 
 /** Low-level fetch without activity bookkeeping (used while polling). */
 async function rawRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const isForm =
+    typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const headers: Record<string, string> = {
+    ...(isForm ? {} : { "Content-Type": "application/json" }),
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (isForm) {
+    delete headers["Content-Type"];
+  }
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers,
   });
   if (!res.ok) {
     throw await parseError(res);
@@ -683,7 +692,22 @@ export const api = {
     ),
   listRuns: () =>
     request<{
-      runs: { run_id: string; topic: string; stage: string; updated_at: string }[];
+      runs: {
+        run_id: string;
+        topic: string;
+        stage: string;
+        updated_at: string;
+        step?: number;
+        look?: string;
+        duration_minutes?: number | null;
+        full_job_id?: string | null;
+        full_job_status?: string | null;
+        has_scene?: boolean;
+        has_loop?: boolean;
+        has_music?: boolean;
+        has_thumbnail?: boolean;
+        has_full?: boolean;
+      }[];
     }>("/api/runs", undefined, "Runs laden…"),
   preferredRun: () =>
     request<RunPayload>(
@@ -704,6 +728,20 @@ export const api = {
       { method: "POST", body: JSON.stringify(body) },
       "Run starten…",
     ),
+  uploadAsset: async (
+    runId: string,
+    kind: "scene" | "loop" | "music" | "thumbnail" | "sfx",
+    file: File,
+  ) => {
+    const body = new FormData();
+    body.append("kind", kind);
+    body.append("file", file);
+    return request<RunPayload>(
+      `/api/runs/${runId}/assets/upload`,
+      { method: "POST", body },
+      "Eigene Datei hochladen…",
+    );
+  },
   getRun: (runId: string) =>
     request<RunPayload>(`/api/runs/${runId}`, undefined, "Run laden…"),
   research: (runId: string, opts?: { force?: boolean }) =>
@@ -822,11 +860,17 @@ export const api = {
       { method: "POST", body: JSON.stringify({ approved }) },
       approved ? "Final-Loop freigeben…" : "Final-Loop ablehnen…",
     ),
+  generateThumbnails: (runId: string) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/thumbnails/generate`,
+      { method: "POST" },
+      "Titelbild erzeugen…",
+    ),
   selectThumbnail: (runId: string, option_id: string) =>
     request<RunPayload>(
       `/api/runs/${runId}/thumbnails/select`,
       { method: "POST", body: JSON.stringify({ option_id }) },
-      "Thumbnail wählen…",
+      "Titelbild wählen…",
     ),
   allowSampleExport: (runId: string, approved: boolean) =>
     request<RunPayload>(

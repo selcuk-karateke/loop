@@ -189,6 +189,23 @@ export default function App() {
   const [ytTags, setYtTags] = useState("");
   const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
   const [ytPublishApproved, setYtPublishApproved] = useState(false);
+  const [priorRuns, setPriorRuns] = useState<
+    {
+      run_id: string;
+      topic: string;
+      stage: string;
+      updated_at: string;
+      step?: number;
+      full_job_status?: string | null;
+      has_scene?: boolean;
+      has_loop?: boolean;
+      has_music?: boolean;
+      has_thumbnail?: boolean;
+      has_full?: boolean;
+    }[]
+  >([]);
+  const [reuseFromRunId, setReuseFromRunId] = useState<string | null>(null);
+  const [uploadsOpen, setUploadsOpen] = useState(false);
   const [publishPlatforms, setPublishPlatforms] = useState<
     {
       target: string;
@@ -230,20 +247,57 @@ export default function App() {
           error_message: "Nischen konnten nicht geladen werden.",
         });
       });
+    const applyRun = (latest: Awaited<ReturnType<typeof api.preferredRun>>) => {
+      setRun(latest);
+      const gain = (latest.wizard as { music_gain_db?: number } | undefined)
+        ?.music_gain_db;
+      if (typeof gain === "number") setMusicGainDb(gain);
+      setTopic(latest.topic || "");
+      setLook(latest.look || "");
+      if (latest.duration_minutes) setMinutes(latest.duration_minutes);
+      const wizStep = Number(
+        (latest.wizard as { step?: number } | undefined)?.step,
+      );
+      if (Number.isFinite(wizStep) && wizStep >= 1 && wizStep <= 7) {
+        setStep(Math.floor(wizStep));
+      }
+      // Langvideo-Job fortsetzen, auch wenn wizard.step schon 7 ist
+      const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
+        ?.full_job_id;
+      if (fullJob && Math.floor(wizStep) >= 6) {
+        void api
+          .job(fullJob)
+          .then((job) => {
+            if (job.status === "queued" || job.status === "running") {
+              setStep(6);
+              setJobId(job.id);
+              setJobStatus(job.status);
+              setJobBusy(true);
+              const pct =
+                typeof job.progress_percent === "number"
+                  ? job.progress_percent
+                  : typeof job.progress === "number"
+                    ? job.progress
+                    : 60;
+              setJobProgress(pct);
+              setJobProgressStep(
+                job.progress_step || job.step || "Final-Mix läuft",
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+    };
     api
       .preferredRun()
-      .then((latest) => {
-        setRun(latest);
-        const gain = (latest.wizard as { music_gain_db?: number } | undefined)
-          ?.music_gain_db;
-        if (typeof gain === "number") setMusicGainDb(gain);
-        setTopic(latest.topic || "");
-        setLook(latest.look || "");
-        if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-      })
+      .then(applyRun)
       .catch(() => {
         /* no prior run — fine */
       });
+    api
+      .listRuns()
+      .then((res) => setPriorRuns(res.runs ?? []))
+      .catch(() => setPriorRuns([]));
   }, []);
 
   const runNicheCheck = async (chosenTopic: string) => {
@@ -713,6 +767,51 @@ export default function App() {
       }
     }, "Live-Recherche…");
 
+  const resumeRun = (runId: string) =>
+    wrap(async () => {
+      const latest = await api.getRun(runId);
+      setRun(latest);
+      const gain = (latest.wizard as { music_gain_db?: number } | undefined)
+        ?.music_gain_db;
+      if (typeof gain === "number") setMusicGainDb(gain);
+      setTopic(latest.topic || "");
+      setLook(latest.look || "");
+      if (latest.duration_minutes) setMinutes(latest.duration_minutes);
+      const wizStep = Number(
+        (latest.wizard as { step?: number } | undefined)?.step,
+      );
+      const stepTo = Number.isFinite(wizStep)
+        ? Math.min(7, Math.max(1, Math.floor(wizStep)))
+        : 1;
+      setStep(stepTo);
+      setTopicAccepted(true);
+      const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
+        ?.full_job_id;
+      if (fullJob && stepTo >= 6) {
+        try {
+          const job = await api.job(fullJob);
+          if (job.status === "queued" || job.status === "running") {
+            setStep(6);
+            setJobId(job.id);
+            setJobStatus(job.status);
+            setJobBusy(true);
+            const pct =
+              typeof job.progress_percent === "number"
+                ? job.progress_percent
+                : typeof job.progress === "number"
+                  ? job.progress
+                  : 60;
+            setJobProgress(pct);
+            setJobProgressStep(
+              job.progress_step || job.step || "Final-Mix läuft",
+            );
+          }
+        } catch {
+          /* job may be gone */
+        }
+      }
+    }, "Run fortsetzen…");
+
   const startRun = () =>
     wrap(async () => {
       if (minutes == null) {
@@ -729,9 +828,17 @@ export default function App() {
         // Live-Recherche optional; bei vorhandenem Preview Cache nicht nochmal ziehen
         skip_research: Boolean(topicPreview),
         allow_niche_warning: true,
+        reuse_assets_from: reuseFromRunId
+          ? `runs/${reuseFromRunId}`
+          : undefined,
       });
       setRun(created);
-            setStep(3);
+      setReuseFromRunId(null);
+      setStep(3);
+      void api
+        .listRuns()
+        .then((res) => setPriorRuns(res.runs ?? []))
+        .catch(() => undefined);
     }, "Run starten…");
 
   const doResearch = () =>
@@ -855,7 +962,40 @@ export default function App() {
       if (!run) return;
       const updated = await api.selectThumbnail(run.run_id, id);
       setRun(updated);
-    }, "Thumbnail wählen…");
+    }, "Titelbild wählen…");
+
+  const genThumbs = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.generateThumbnails(run.run_id);
+      setRun(updated);
+      setStep(7);
+    }, "Titelbild erzeugen…");
+
+  const uploadOwn = (kind: "scene" | "loop" | "music" | "thumbnail" | "sfx") => {
+    if (!run) {
+      setLocalError("Zuerst Run starten oder einen vorhandenen fortsetzen.");
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept =
+      kind === "loop"
+        ? "video/mp4,video/webm,video/quicktime"
+        : kind === "music" || kind === "sfx"
+          ? "audio/*,.wav,.mp3,.m4a"
+          : "image/png,image/jpeg,image/webp";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      void wrap(async () => {
+        const updated = await api.uploadAsset(run.run_id, kind, file);
+        setRun(updated);
+        if (kind === "thumbnail") setStep(7);
+      }, `Upload ${kind}…`);
+    };
+    input.click();
+  };
 
   const ytQuotaFresh =
     Boolean(access?.youtube_api && access.youtube_api.ok === false) &&
@@ -1140,9 +1280,145 @@ export default function App() {
               <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
               <p className="mt-2 max-w-xl text-ash">
                 Thema eingeben und nehmen — Live-Recherche optional danach —
-                dann Run starten.
+                dann Run starten. Vorhandene oder abgebrochene Runs unten
+                fortsetzen; eigene Dateien nach dem Start hochladen.
               </p>
             </div>
+
+            {priorRuns.length > 0 ? (
+              <div
+                className="space-y-3 rounded-md border border-mist/15 bg-panel/40 px-4 py-4"
+                data-testid="prior-runs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Angefangene / abgebrochene Runs
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="text-xs text-ash hover:text-mist disabled:opacity-40"
+                    onClick={() =>
+                      wrap(async () => {
+                        const res = await api.listRuns();
+                        setPriorRuns(res.runs ?? []);
+                      }, "Runs laden…")
+                    }
+                  >
+                    Aktualisieren
+                  </button>
+                </div>
+                <ul className="space-y-2">
+                  {priorRuns.slice(0, 8).map((r) => (
+                    <li
+                      key={r.run_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-mist/10 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm text-mist">
+                          {r.topic || r.run_id}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-ash">
+                          Schritt {r.step ?? "?"} · {r.stage}
+                          {r.full_job_status === "running" ||
+                          r.full_job_status === "queued"
+                            ? ` · Langvideo ${r.full_job_status}`
+                            : ""}
+                          {r.has_full ? " · fertig" : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="rounded-md border border-mist/25 px-3 py-1.5 text-xs hover:border-ember/50 disabled:opacity-40"
+                          onClick={() => resumeRun(r.run_id)}
+                        >
+                          Fortsetzen
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={`rounded-md border px-3 py-1.5 text-xs disabled:opacity-40 ${
+                            reuseFromRunId === r.run_id
+                              ? "border-ember text-ember"
+                              : "border-mist/25 hover:border-ember/50"
+                          }`}
+                          onClick={() =>
+                            setReuseFromRunId((cur) =>
+                              cur === r.run_id ? null : r.run_id,
+                            )
+                          }
+                        >
+                          {reuseFromRunId === r.run_id
+                            ? "Assets übernommen"
+                            : "Assets wiederverwenden"}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {reuseFromRunId ? (
+                  <p className="text-xs text-ember">
+                    Beim nächsten „Run starten“ werden Dateien aus{" "}
+                    <span className="font-mono">{reuseFromRunId.slice(0, 18)}…</span>{" "}
+                    übernommen.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {run ? (
+              <div
+                className="space-y-3 rounded-md border border-mist/15 bg-panel/40 px-4 py-4"
+                data-testid="own-uploads"
+              >
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between text-left"
+                  onClick={() => setUploadsOpen((o) => !o)}
+                >
+                  <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Eigene Daten hochladen
+                  </span>
+                  <span className="text-xs text-ash">
+                    {uploadsOpen ? "schließen" : "öffnen"}
+                  </span>
+                </button>
+                {uploadsOpen ? (
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["scene", "Szenenbild"],
+                        ["loop", "Seedance-Loop"],
+                        ["music", "Musik-Bett"],
+                        ["thumbnail", "Titelbild"],
+                        ["sfx", "Ambiente-SFX"],
+                      ] as const
+                    ).map(([kind, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        disabled={busy}
+                        className="rounded-md border border-mist/25 px-3 py-2 text-xs hover:border-ember/50 disabled:opacity-40"
+                        onClick={() => uploadOwn(kind)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="text-xs text-ash">
+                  Aktiver Run:{" "}
+                  <span className="font-mono text-mist">{run.run_id}</span>
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-ash">
+                Eigene Dateien: Run starten oder fortsetzen, dann hier
+                hochladen (Szene, Loop, Musik, Titelbild).
+              </p>
+            )}
 
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2453,6 +2729,9 @@ export default function App() {
                 <p className="text-xs text-ash">
                   Status: {jobStatus ?? "…"}
                   {jobId ? ` · Job ${jobId.slice(0, 8)}…` : ""}
+                  {" · "}
+                  Lange Schritte melden jetzt die Minute (Audio-Mix /
+                  Langvideo) — nicht nur Prozent.
                 </p>
               </div>
             ) : null}
@@ -2497,40 +2776,89 @@ export default function App() {
           <section className="animate-rise space-y-6">
             <h1 className="font-display text-4xl text-glow">7 · Ausgabe & Download</h1>
             <p className="text-ash">
-              Thumbnail wählen, Titel/Beschreibung kopieren, Dateien herunterladen.
-              Unten: optional mit YouTube verbinden und veröffentlichen (OAuth).
+              Titelbild (2–4 Wörter, Wärme hoch) wählen, Titel/Beschreibung
+              kopieren, Dateien herunterladen. Unten: optional YouTube (OAuth).
             </p>
-            {thumbOptions.length > 0 ? (
-              <div className="grid gap-4 sm:grid-cols-3">
-                {thumbOptions.map((opt) => {
-                  const selected =
-                    (run.wizard.thumbnail_selected ?? output?.thumbnail_selected) ===
-                    opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => pickThumb(opt.id)}
-                      className={`overflow-hidden rounded-md border text-left transition ${
-                        selected ? "border-ember" : "border-mist/15 hover:border-mist/40"
-                      }`}
-                    >
-                      <img
-                        src={mediaUrl(opt.url)}
-                        alt={opt.label}
-                        className="aspect-video w-full object-cover"
-                      />
-                      <div className="px-3 py-3">
-                        <p className="font-medium text-mist">{opt.label}</p>
-                        {opt.is_sample ? (
-                          <p className="mt-1 text-xs text-ember">Beispieldaten</p>
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
+            <div
+              className="space-y-4 rounded-md border border-ember/35 bg-ember/10 px-4 py-4"
+              data-testid="title-image-section"
+            >
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-ember">
+                    Titelbild / Thumbnail
+                  </p>
+                  <p className="mt-1 text-sm text-mist">
+                    Aus dem Szenenbild: Wärme hoch, 2–4 Wörter Text, drei
+                    Varianten — wie im Creator-Video.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={genThumbs}
+                    className="rounded-md bg-ember px-4 py-2 text-sm font-semibold text-ink disabled:opacity-50"
+                  >
+                    Titelbild erzeugen
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => uploadOwn("thumbnail")}
+                    className="rounded-md border border-mist/25 px-4 py-2 text-sm disabled:opacity-40"
+                  >
+                    Eigenes Titelbild
+                  </button>
+                </div>
               </div>
-            ) : null}
+              {thumbOptions.length > 0 ? (
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {thumbOptions.map((opt) => {
+                    const selected =
+                      (run.wizard.thumbnail_selected ??
+                        output?.thumbnail_selected) === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => pickThumb(opt.id)}
+                        className={`overflow-hidden rounded-md border text-left transition ${
+                          selected
+                            ? "border-ember"
+                            : "border-mist/15 hover:border-mist/40"
+                        }`}
+                      >
+                        <img
+                          src={mediaUrl(opt.url)}
+                          alt={opt.label}
+                          className="aspect-video w-full object-cover"
+                        />
+                        <div className="px-3 py-3">
+                          <p className="font-medium text-mist">{opt.label}</p>
+                          {opt.is_sample ? (
+                            <p className="mt-1 text-xs text-ember">
+                              Beispieldaten
+                            </p>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : run.urls.thumbnail ? (
+                <img
+                  src={mediaUrl(run.urls.thumbnail)}
+                  alt="Aktuelles Titelbild"
+                  className="aspect-video w-full max-w-xl rounded-md object-cover"
+                />
+              ) : (
+                <p className="text-sm text-ash">
+                  Noch kein Titelbild — „Titelbild erzeugen“ oder eigenes
+                  hochladen.
+                </p>
+              )}
+            </div>
             {run.wizard.is_sample_run && !run.wizard.allow_sample_export ? (
               <div className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm">
                 <p className="text-mist">

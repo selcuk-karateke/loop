@@ -753,15 +753,33 @@ def build_full(
         clip_gain_db=float(clip_gain) if clip_gain is not None else None,
     )
 
+    def _minute_label(prefix: str, done_s: float, total_s: float) -> str:
+        done_m = max(0, int(done_s // 60))
+        total_m = max(1, int(round(total_s / 60.0)))
+        return f"{prefix} · Minute {done_m} von {total_m}"
+
     # Continuous separate bed for the whole runtime (Ambient + Piano under video)
-    _progress(30, "Final-Mix — Ambiente + Musik durchgehend mischen")
+    _progress(
+        30,
+        _minute_label(
+            "Audio-Mix (Ambiente + Musik)", 0.0, float(target_seconds)
+        ),
+    )
     bed_path = run_dir / "full" / "ambient_bed.wav"
+
+    def _audio_prog(done: float, total: float | None) -> None:
+        tot = float(total or target_seconds)
+        frac = min(1.0, max(0.0, done / max(1.0, tot)))
+        pct = 30 + int(round(frac * 14))  # 30→44
+        _progress(pct, _minute_label("Audio-Mix (Ambiente + Musik)", done, tot))
+
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
         out_path=bed_path,
         duration_seconds=float(target_seconds),
         target_lufs=float(theme.mix.get("target_lufs", -16)),
         true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
+        on_progress=_audio_prog,
     )
 
     _progress(45, "1080p-Loop-Einheit vorbereiten")
@@ -781,6 +799,13 @@ def build_full(
     block_repeats = _repeats_for_duration(unit_dur, block_target, xfade=xfade)
     _progress(60, "Creator-Loop-Block (2–3 Min, xfade)")
     block = run_dir / "full" / "creator_loop_block_1080p.mp4"
+
+    def _block_prog(done: float, total: float | None) -> None:
+        tot = float(total or block_target)
+        frac = min(1.0, max(0.0, done / max(1.0, tot)))
+        pct = 60 + int(round(frac * 14))  # 60→74
+        _progress(pct, _minute_label("Creator-Loop-Block", done, tot))
+
     ffmpeg_ops.build_xfade_repeated_video(
         loop_clip=unit,
         out_path=block,
@@ -790,14 +815,27 @@ def build_full(
         height=None,
         transition="fade",
         crf=18,
+        on_progress=_block_prog,
     )
     block_dur = ffmpeg_ops.media_duration(block)
     full_repeats = max(
         1, _repeats_for_duration(block_dur, float(target_seconds), xfade=xfade)
     )
 
-    _progress(75, "Langvideo mit weichen Übergängen erweitern")
+    _progress(
+        75,
+        _minute_label(
+            "Langvideo erweitern", 0.0, float(target_seconds)
+        ),
+    )
     video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
+
+    def _long_prog(done: float, total: float | None) -> None:
+        tot = float(total or target_seconds)
+        frac = min(1.0, max(0.0, done / max(1.0, tot)))
+        pct = 75 + int(round(frac * 12))  # 75→87
+        _progress(pct, _minute_label("Langvideo erweitern", done, tot))
+
     ffmpeg_ops.build_xfade_repeated_video(
         loop_clip=block,
         out_path=video_long,
@@ -808,6 +846,7 @@ def build_full(
         transition="fade",
         crf=18,
         max_inputs=8,
+        on_progress=_long_prog,
     )
 
     _progress(88, "Final-Mix — Video + durchgehende Musik muxen")
@@ -819,7 +858,7 @@ def build_full(
         duration_seconds=float(target_seconds),
     )
 
-    _progress(95, "Thumbnail + Ausgabe speichern")
+    _progress(95, "Titelbild + Ausgabe speichern")
     thumb_src = assets.get("thumbnail") or assets["scene"]
     thumb_out = run_dir / "out" / "thumbnail.png"
     ffmpeg_ops.extract_thumbnail(thumb_src, thumb_out)

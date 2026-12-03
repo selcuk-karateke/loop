@@ -3,12 +3,17 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 
 class FFmpegError(RuntimeError):
     pass
+
+
+ProgressCb = Callable[[float, float | None], None]
 
 
 def require_ffmpeg() -> tuple[str, str]:
@@ -26,6 +31,86 @@ def run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[st
             f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr[-4000:]}"
         )
     return proc
+
+
+def run_with_progress(
+    cmd: list[str],
+    *,
+    duration_seconds: float | None = None,
+    on_progress: ProgressCb | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """
+    Run ffmpeg with -progress pipe:1 and report out_time seconds via on_progress.
+    Callers should not already include -progress / -nostats.
+    """
+    if on_progress is None:
+        return run(cmd, check=check)
+
+    # Insert progress flags before the output path (last arg).
+    if len(cmd) < 2:
+        raise FFmpegError("ffmpeg command too short")
+    out = cmd[-1]
+    head = cmd[:-1]
+    progressive = head + ["-progress", "pipe:1", "-nostats", out]
+
+    proc = subprocess.Popen(
+        progressive,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    last_emit = 0.0
+    done_s = 0.0
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("out_time_ms="):
+                raw = line.split("=", 1)[1].strip()
+                try:
+                    done_s = max(0.0, int(raw) / 1_000_000.0)
+                except ValueError:
+                    continue
+            elif line.startswith("out_time="):
+                # HH:MM:SS.micro
+                raw = line.split("=", 1)[1].strip()
+                parts = raw.split(":")
+                try:
+                    if len(parts) == 3:
+                        h, m, s = parts
+                        done_s = int(h) * 3600 + int(m) * 60 + float(s)
+                except ValueError:
+                    continue
+            else:
+                continue
+            now = time.monotonic()
+            if now - last_emit < 1.5 and (
+                duration_seconds is None or done_s < duration_seconds - 0.5
+            ):
+                continue
+            last_emit = now
+            try:
+                on_progress(done_s, duration_seconds)
+            except Exception:  # noqa: BLE001 — progress must never break encode
+                pass
+        stderr = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+    except Exception:
+        proc.kill()
+        raise
+
+    if check and code != 0:
+        raise FFmpegError(
+            f"Command failed ({code}): {' '.join(progressive)}\n{stderr[-4000:]}"
+        )
+    if duration_seconds is not None:
+        try:
+            on_progress(float(duration_seconds), float(duration_seconds))
+        except Exception:  # noqa: BLE001
+            pass
+    return subprocess.CompletedProcess(progressive, code, "", stderr)
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -62,6 +147,7 @@ def mix_ambient_audio(
     duration_seconds: float,
     target_lufs: float = -16.0,
     true_peak_db: float = -1.5,
+    on_progress: ProgressCb | None = None,
 ) -> Path:
     """Loop and mix multiple SFX beds, crossfade seams, loudnorm."""
     ffmpeg, _ = require_ffmpeg()
@@ -104,7 +190,11 @@ def mix_ambient_audio(
         "2",
         str(out_path),
     ]
-    run(cmd)
+    run_with_progress(
+        cmd,
+        duration_seconds=float(duration_seconds),
+        on_progress=on_progress,
+    )
     return out_path
 
 
@@ -454,6 +544,7 @@ def build_xfade_repeated_video(
     transition: str = "fade",
     crf: int = 18,
     max_inputs: int = 12,
+    on_progress: ProgressCb | None = None,
 ) -> Path:
     """
     Repeat a Seedance loop with soft xfade seams (video only).
@@ -486,6 +577,11 @@ def build_xfade_repeated_video(
         transition = "fade"
 
     clip_dur = media_duration(loop_clip)
+    # Approximate output duration for progress (xfade shortens slightly)
+    approx_total = max(
+        clip_dur,
+        repeats * clip_dur - max(0, repeats - 1) * xfade_seconds,
+    )
     if clip_dur <= xfade_seconds + 0.2:
         # Too short for xfade — fall back to hard concat of video-only encodes
         unit = out_path.with_name(out_path.stem + "_unit.mp4")
@@ -506,9 +602,31 @@ def build_xfade_repeated_video(
         parts: list[Path] = []
         remaining = repeats
         idx = 0
+        done_repeats = 0
         while remaining > 0:
             n = min(batch, remaining)
             part = out_path.with_name(f"{out_path.stem}_xf{idx}.mp4")
+
+            def _batch_prog(
+                done: float,
+                _total: float | None,
+                *,
+                _base=done_repeats,
+                _n=n,
+                _clip=clip_dur,
+            ) -> None:
+                if on_progress is None:
+                    return
+                # Estimate overall seconds from completed repeats + in-batch
+                frac = min(1.0, done / max(0.1, _n * _clip))
+                overall = (_base + frac * _n) * max(
+                    0.1, _clip - xfade_seconds
+                )
+                try:
+                    on_progress(overall, approx_total)
+                except Exception:  # noqa: BLE001
+                    pass
+
             build_xfade_repeated_video(
                 loop_clip=loop_clip,
                 out_path=part,
@@ -519,10 +637,20 @@ def build_xfade_repeated_video(
                 transition=transition,
                 crf=crf,
                 max_inputs=max_inputs,
+                on_progress=_batch_prog if on_progress else None,
             )
             parts.append(part)
+            done_repeats += n
             remaining -= n
             idx += 1
+            if on_progress is not None:
+                try:
+                    on_progress(
+                        min(approx_total, done_repeats * max(0.1, clip_dur - xfade_seconds)),
+                        approx_total,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
         # Soft-join the batches (each batch is already a file)
         result = _xfade_file_chain(
             parts,
@@ -533,6 +661,11 @@ def build_xfade_repeated_video(
         )
         for p in parts:
             p.unlink(missing_ok=True)
+        if on_progress is not None:
+            try:
+                on_progress(approx_total, approx_total)
+            except Exception:  # noqa: BLE001
+                pass
         return result
 
     w = int(width) - (int(width) % 2) if width else None
@@ -582,7 +715,11 @@ def build_xfade_repeated_video(
         "+faststart",
         str(out_path),
     ]
-    run(cmd)
+    run_with_progress(
+        cmd,
+        duration_seconds=approx_total,
+        on_progress=on_progress,
+    )
     return out_path
 
 
@@ -962,4 +1099,71 @@ def extract_thumbnail(video_or_image: Path, out_path: Path) -> Path:
                 str(out_path),
             ]
         )
+    return out_path
+
+
+def _find_drawtext_font() -> str | None:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return None
+
+
+def make_thumbnail_variant(
+    scene: Path,
+    out_path: Path,
+    *,
+    text: str,
+    warmth: float = 0.08,
+    contrast: float = 1.12,
+    saturation: float = 1.18,
+) -> Path:
+    """
+    Creator Titelbild: Szenenbild + Wärme/Kontrast + 2–4 Wörter Text.
+    Local ffmpeg path — same look even without a fresh Higgsfield call.
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Escape drawtext specials
+    safe = (
+        (text or "")
+        .strip()
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+    )
+    filters = [
+        "scale=1280:720:force_original_aspect_ratio=decrease",
+        "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+        f"eq=contrast={contrast}:saturation={saturation}:brightness={warmth}",
+        "colorbalance=rs=0.06:gs=0.02:bs=-0.04",
+    ]
+    font = _find_drawtext_font()
+    if safe:
+        fontfile = f":fontfile={font}" if font else ""
+        filters.append(
+            "drawtext="
+            f"text='{safe}'{fontfile}:"
+            "fontsize=72:fontcolor=white:borderw=4:bordercolor=black@0.65:"
+            "x=(w-text_w)/2:y=h*0.78"
+        )
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(scene),
+            "-frames:v",
+            "1",
+            "-vf",
+            ",".join(filters),
+            str(out_path),
+        ]
+    )
     return out_path

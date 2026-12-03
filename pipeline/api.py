@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
@@ -1233,6 +1233,41 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
     }
 
 
+def _run_list_item(man: RunManifest, path: Path) -> dict[str, Any]:
+    wizard = _wizard(man)
+    raw = path / "raw"
+    job_id = wizard.get("full_job_id")
+    job_status = None
+    if job_id:
+        with _JOBS_LOCK:
+            job = JOBS.get(str(job_id))
+            if job:
+                job_status = job.get("status")
+        if job_status is None:
+            stored = loop_db.get_job(str(job_id))
+            if isinstance(stored, dict):
+                job_status = stored.get("status")
+    return {
+        "run_id": man.run_id,
+        "topic": man.topic,
+        "stage": man.stage.value,
+        "updated_at": man.updated_at,
+        "step": int(wizard.get("step") or 1),
+        "look": wizard.get("look") or "",
+        "duration_minutes": man.duration_minutes,
+        "full_job_id": job_id,
+        "full_job_status": job_status,
+        "has_scene": (raw / "scene_still.png").exists()
+        or any(raw.glob("scene_option_*.png")),
+        "has_loop": (raw / "loop.mp4").exists() or (raw / "loop_1080p.mp4").exists(),
+        "has_music": (raw / "music_bed.wav").exists(),
+        "has_thumbnail": (raw / "thumbnail.png").exists()
+        or (path / "out" / "thumbnail.png").exists()
+        or any(raw.glob("thumb_variant_*.png")),
+        "has_full": bool(man.full_path and Path(man.full_path).exists()),
+    }
+
+
 @app.get("/api/runs")
 def list_runs() -> dict[str, Any]:
     runs_dir = ROOT / "runs"
@@ -1242,14 +1277,7 @@ def list_runs() -> dict[str, Any]:
             if not p.is_dir() or not (p / "meta" / "manifest.json").exists():
                 continue
             man = load_manifest(p)
-            items.append(
-                {
-                    "run_id": man.run_id,
-                    "topic": man.topic,
-                    "stage": man.stage.value,
-                    "updated_at": man.updated_at,
-                }
-            )
+            items.append(_run_list_item(man, p))
     return {"runs": items}
 
 
@@ -1266,7 +1294,7 @@ def get_run(run_id: str) -> dict[str, Any]:
 
 @app.get("/api/runs/latest/preferred")
 def get_preferred_latest_run() -> dict[str, Any]:
-    """Prefer a run that already has music_bed.wav and/or draft_30s.mp4."""
+    """Prefer an active Langvideo job, else a run with music/draft assets."""
     runs_dir = ROOT / "runs"
     if not runs_dir.exists():
         raise HTTPException(404, "Keine Runs")
@@ -1279,9 +1307,20 @@ def get_preferred_latest_run() -> dict[str, Any]:
         raise HTTPException(404, "Keine Runs")
 
     def score(p: Path) -> tuple[int, float]:
+        man = load_manifest(p)
+        wizard = _wizard(man)
+        job_id = wizard.get("full_job_id")
+        active = 0
+        if job_id:
+            with _JOBS_LOCK:
+                job = JOBS.get(str(job_id))
+                if job and job.get("status") in {"queued", "running"}:
+                    active = 3
         music = 1 if (p / "raw" / "music_bed.wav").exists() else 0
         draft = 1 if (p / "preview" / "draft_30s.mp4").exists() else 0
-        return (music + draft, p.stat().st_mtime)
+        step = int(wizard.get("step") or 1)
+        mid = 1 if step >= 3 else 0
+        return (active + music + draft + mid, p.stat().st_mtime)
 
     best = max(candidates, key=score)
     return get_run(best.name)
@@ -2008,6 +2047,84 @@ def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[s
     )
 
 
+def _thumbnail_phrases(topic: str) -> list[str]:
+    """2–4 word Creator phrases for Titelbild variants."""
+    t = (topic or "").strip()
+    base = [
+        "Schnell einschlafen",
+        "Tiefschlaf jetzt",
+        "Ruhige Nacht",
+    ]
+    # Prefer a short topic-derived line when possible
+    words = [w for w in re.split(r"[\s|/–,]+", t) if w]
+    if 2 <= len(words) <= 4:
+        base[0] = " ".join(words[:4])
+    elif len(words) > 4:
+        base[0] = " ".join(words[:3])
+    return base
+
+
+@app.post("/api/runs/{run_id}/thumbnails/generate")
+def generate_thumbnails(run_id: str) -> dict[str, Any]:
+    """
+    Creator Gen-4: Titelbild aus Szenenbild — Wärme hoch, 2–4 Wörter Text,
+    drei Varianten zum Vergleichen (lokal per ffmpeg; prompt bleibt für HF).
+    """
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    raw = run_dir / "raw"
+    scene = raw / "scene_still.png"
+    if not scene.exists():
+        for cand in sorted(raw.glob("scene_option_*.png")):
+            scene = cand
+            break
+    if not scene.exists():
+        raise HTTPException(
+            400,
+            "Kein Szenenbild — zuerst Szene erzeugen oder hochladen.",
+        )
+    phrases = _thumbnail_phrases(manifest.topic or "")
+    variants = [
+        ("A · warm + Text", phrases[0], 0.10, 1.10, 1.22),
+        ("B · Kontrast", phrases[1], 0.04, 1.22, 1.08),
+        ("C · nah + Text", phrases[2], 0.12, 1.15, 1.28),
+    ]
+    thumbs: list[dict[str, Any]] = []
+    for i, (label, text, warmth, contrast, sat) in enumerate(variants, start=1):
+        dest = raw / f"thumb_variant_{i}.png"
+        ffmpeg_ops.make_thumbnail_variant(
+            scene,
+            dest,
+            text=text,
+            warmth=warmth,
+            contrast=contrast,
+            saturation=sat,
+        )
+        thumbs.append(
+            {
+                "id": f"thumb-{i}",
+                "label": f"{label} · „{text}“",
+                "file": f"raw/thumb_variant_{i}.png",
+                "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
+                "text": text,
+                "is_sample": False,
+            }
+        )
+    # Default select first until creator picks
+    shutil.copy2(raw / "thumb_variant_1.png", raw / "thumbnail.png")
+    out_thumb = run_dir / "out" / "thumbnail.png"
+    out_thumb.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(raw / "thumb_variant_1.png", out_thumb)
+    _set_wizard(
+        manifest,
+        thumbnail_options=thumbs,
+        thumbnail_selected="thumb-1",
+        step=max(int(_wizard(manifest).get("step") or 7), 7),
+    )
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
 @app.post("/api/runs/{run_id}/thumbnails/select")
 def select_thumbnail(run_id: str, body: SelectBody) -> dict[str, Any]:
     manifest = _load(run_id)
@@ -2030,6 +2147,75 @@ def select_thumbnail(run_id: str, body: SelectBody) -> dict[str, Any]:
     manifest.description = theme.description_de
     write_package_copy(manifest, theme)
     _set_wizard(manifest, thumbnail_selected=body.option_id, step=7)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/assets/upload")
+async def upload_run_asset(
+    run_id: str,
+    kind: str = Form(...),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """
+    Eigene Daten nutzen: Szene / Loop / Musik / Thumbnail / SFX in den Run legen.
+    kind: scene | loop | music | thumbnail | sfx
+    """
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    raw = run_dir / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    kind_norm = (kind or "").strip().lower()
+    targets = {
+        "scene": ("scene_still.png", {".png", ".jpg", ".jpeg", ".webp"}),
+        "loop": ("loop.mp4", {".mp4", ".mov", ".webm"}),
+        "music": ("music_bed.wav", {".wav", ".mp3", ".m4a", ".aac", ".flac"}),
+        "thumbnail": ("thumbnail.png", {".png", ".jpg", ".jpeg", ".webp"}),
+        "sfx": ("sfx_clip.wav", {".wav", ".mp3", ".m4a"}),
+    }
+    if kind_norm not in targets:
+        raise HTTPException(
+            400,
+            "kind muss scene, loop, music, thumbnail oder sfx sein",
+        )
+    dest_name, allowed = targets[kind_norm]
+    suffix = Path(file.filename or dest_name).suffix.lower() or Path(dest_name).suffix
+    if suffix not in allowed:
+        raise HTTPException(
+            400,
+            f"Dateityp {suffix or '(ohne)'} nicht erlaubt für {kind_norm}",
+        )
+    # Keep canonical names so discover_assets finds them
+    if kind_norm == "music" and suffix != ".wav":
+        dest_name = f"music_bed{suffix}"
+    if kind_norm == "sfx" and suffix != ".wav":
+        dest_name = f"sfx_clip{suffix}"
+    if kind_norm == "loop" and suffix != ".mp4":
+        dest_name = f"loop{suffix}"
+    dest = raw / dest_name
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Leere Datei")
+    dest.write_bytes(data)
+    if kind_norm == "thumbnail":
+        out_thumb = run_dir / "out" / "thumbnail.png"
+        out_thumb.parent.mkdir(parents=True, exist_ok=True)
+        if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
+            shutil.copy2(dest, raw / "thumbnail.png")
+            shutil.copy2(dest, out_thumb)
+            dest = raw / "thumbnail.png"
+    if kind_norm == "scene":
+        # Also seed option-1 so step 3 shows something
+        opt = raw / "scene_option_1.png"
+        if dest.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            shutil.copy2(dest, opt)
+            if dest.name != "scene_still.png":
+                shutil.copy2(dest, raw / "scene_still.png")
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    _seed_options(manifest, theme)
+    notes = list(manifest.notes or [])
+    notes.append(f"upload:{kind_norm}:{dest.name}")
+    manifest.notes = notes[-40:]
     save_manifest(manifest)
     return _run_payload(manifest)
 
