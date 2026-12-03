@@ -379,7 +379,8 @@ class ExamplesGenerateBody(BaseModel):
 
 class LookVariantsBody(BaseModel):
     topic: str
-    count: int = Field(default=5, ge=3, le=8)
+    # UI fragt genau einen Look an (count=1). Mehrere Varianten bleiben möglich.
+    count: int = Field(default=1, ge=1, le=8)
     model: str | None = None
 
 

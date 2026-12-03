@@ -272,7 +272,7 @@ def generate_look_variants_for_topic(
 ) -> dict[str, Any]:
     """Look options for one topic — OpenRouter only, empty on failure."""
     topic = (topic or "").strip()
-    count = max(3, min(8, int(count)))
+    count = max(1, min(8, int(count)))
     if not topic:
         return {
             "ok": False,
@@ -333,7 +333,7 @@ def generate_look_variants_for_topic(
             elif isinstance(item, dict) and item.get("look"):
                 looks.append(re.sub(r"\s+", " ", str(item["look"])).strip())
 
-    if len(looks) < 2:
+    if len(looks) < 1:
         return {
             "ok": False,
             "source": "openrouter",
