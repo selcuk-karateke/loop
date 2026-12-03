@@ -130,7 +130,6 @@ export default function App() {
   } | null>(null);
   const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
   const [nicheCheck, setNicheCheck] = useState<NicheCheck | null>(null);
-  const [allowNicheWarning, setAllowNicheWarning] = useState(false);
   const [topicPreview, setTopicPreview] = useState<ResearchPreview | null>(
     null,
   );
@@ -258,14 +257,12 @@ export default function App() {
     const t = chosenTopic.trim();
     if (!t) {
       setNicheCheck(null);
-      setAllowNicheWarning(false);
-      return null;
+            return null;
     }
     try {
       const check = await api.checkNiche({ topic: t });
       setNicheCheck(check);
-      setAllowNicheWarning(false);
-      if (check.matched_niche_id) {
+            if (check.matched_niche_id) {
         setSelectedNicheId(check.matched_niche_id);
       }
       return check;
@@ -743,8 +740,7 @@ export default function App() {
         allow_niche_warning: true,
       });
       setRun(created);
-      setAllowNicheWarning(false);
-      setStep(3);
+            setStep(3);
     }, "Run starten…");
 
   const doResearch = () =>
@@ -1219,8 +1215,7 @@ export default function App() {
                             (n.default_topic || "").trim() || n.label_de,
                           );
                           setLook(n.default_look || "");
-                          setAllowNicheWarning(false);
-                          setNicheCheck(null);
+                                                    setNicheCheck(null);
                           setTopicAccepted(false);
                           setTopicPreview(null);
                           setLookOptions([]);
@@ -1286,8 +1281,7 @@ export default function App() {
                     onChange={(e) => {
                       setTopic(e.target.value);
                       setSelectedNicheId(null);
-                      setAllowNicheWarning(false);
-                      setNicheCheck(null);
+                                            setNicheCheck(null);
                       setTopicAccepted(false);
                       setTopicPreview(null);
                       setLookOptions([]);
@@ -1450,8 +1444,7 @@ export default function App() {
                           setTopic(ex.topic);
                           setLook(ex.look);
                           setSelectedNicheId(null);
-                          setAllowNicheWarning(false);
-                          setNicheCheck(null);
+                                                    setNicheCheck(null);
                           setTopicAccepted(false);
                           setTopicPreview(null);
                           setLookOptions([]);
