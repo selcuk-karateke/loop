@@ -214,17 +214,6 @@ export default function App() {
       /* health may already carry access */
     });
     api
-      .generateExamples({ topic: "", per_category: 3 })
-      .then((res) => {
-        setExamples(res.examples ?? []);
-        setExamplesSource(res.source ?? "openrouter");
-        setExamplesModel(res.model ?? null);
-        // Soft fail: examples are optional — don't block the wizard with a red banner
-      })
-      .catch(() => {
-        setExamples([]);
-      });
-    api
       .listNiches()
       .then((res) => {
         setNiches(res.niches ?? []);
@@ -232,6 +221,10 @@ export default function App() {
       .catch(() => {
         setNiches([]);
       });
+    // KI-Beispiele nicht beim Öffnen laden — optional per Button, max. 1 pro Kategorie
+    setExamples([]);
+    setExamplesSource("idle");
+    setExamplesModel(null);
     api
       .preferredRun()
       .then((latest) => {
@@ -1150,17 +1143,20 @@ export default function App() {
           </section>
         ) : null}
         {mainPanel === "pipeline" && step === 1 && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
-            <p className="max-w-2xl text-ash">
-              Nische oder freies Thema wählen → Live-Recherche (echte YouTube-
-              Views/Uploads) → Thema nehmen oder verwerfen → erst dann Run starten.
-            </p>
+          <section className="animate-rise space-y-8">
+            <div>
+              <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
+              <p className="mt-2 max-w-xl text-ash">
+                Ein Beispiel wählen oder selbst eintippen, prüfen, dann
+                Live-Recherche — erst danach den Run starten.
+              </p>
+            </div>
+
             <div className="space-y-3">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Guru-Nischen
+                Guru-Nischen · je ein Beispiel
               </span>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {niches.length === 0 ? (
                   <p className="text-sm text-ash">Nischen werden geladen…</p>
                 ) : (
@@ -1169,212 +1165,233 @@ export default function App() {
                       key={n.id}
                       type="button"
                       disabled={busy}
-                      className={`rounded-md border px-3 py-2 text-left text-sm disabled:opacity-40 ${
+                      className={`rounded-md border px-3 py-3 text-left text-sm disabled:opacity-40 ${
                         selectedNicheId === n.id
                           ? "border-ember text-mist"
                           : "border-mist/15 text-mist hover:border-ember/50"
                       }`}
-                      onClick={() =>
-                        wrap(async () => {
-                          setSelectedNicheId(n.id);
-                          setTopic(n.default_topic);
-                          setLook(n.default_look);
-                          setAllowNicheWarning(false);
-                          setTopicAccepted(false);
-                          setTopicPreview(null);
-                          await runNicheCheck(n.default_topic);
-                          await loadLooksForTopic(
-                            n.default_topic,
-                            n.default_look,
-                          );
-                          const preview = await api.researchPreview({
-                            topic: n.default_topic,
-                            force: true,
-                          });
-                          setTopicPreview(preview);
-                        }, "Nische + Live-Recherche…")
-                      }
+                      onClick={() => {
+                        setSelectedNicheId(n.id);
+                        setTopic(n.default_topic);
+                        setLook(n.default_look);
+                        setAllowNicheWarning(false);
+                        setNicheCheck(null);
+                        setTopicAccepted(false);
+                        setTopicPreview(null);
+                        setLookOptions(
+                          n.default_look.trim() ? [n.default_look.trim()] : [],
+                        );
+                        setLooksSource("niche");
+                      }}
                     >
                       <span className="block font-medium">{n.label_de}</span>
-                      <span className="block text-xs text-ash">
-                        {n.hint_competition ?? n.label_en}
+                      <span className="mt-1 block text-xs text-ash">
+                        Beispiel: {n.default_topic}
                       </span>
                     </button>
                   ))
                 )}
               </div>
-              {selectedNicheId ? (
-                <p className="max-w-2xl text-xs text-ash">
-                  {niches.find((n) => n.id === selectedNicheId)?.notes_de}
-                </p>
-              ) : null}
             </div>
-            {nicheCheck ? (
-              <div
-                className={`rounded-md border px-4 py-3 text-sm ${
-                  nicheCheck.ok
-                    ? "border-mist/20 bg-panel text-mist"
-                    : "border-ember/40 bg-ember/10 text-mist"
-                }`}
-              >
-                {nicheCheck.ok ? (
-                  <p>
-                    Nischen-Check ok
-                    {nicheCheck.matched_label_de
-                      ? ` — ${nicheCheck.matched_label_de}`
+
+            <div className="space-y-5">
+              <label className="block space-y-2">
+                <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Dein Thema
+                </span>
+                <p className="text-xs text-ash">
+                  YouTube-Titelidee / Keyword — was Zuschauer suchen sollen.
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                    value={topic}
+                    placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
+                    onChange={(e) => {
+                      setTopic(e.target.value);
+                      setSelectedNicheId(null);
+                      setAllowNicheWarning(false);
+                      setNicheCheck(null);
+                      setTopicAccepted(false);
+                      setTopicPreview(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="niche-check-btn"
+                    disabled={busy || !topic.trim()}
+                    onClick={() =>
+                      wrap(async () => {
+                        await runNicheCheck(topic);
+                        await loadLooksForTopic(topic, look || undefined);
+                      }, "Nische prüfen…")
+                    }
+                    className="shrink-0 rounded-md border border-mist/25 px-4 py-3 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
+                  >
+                    Prüfen
+                  </button>
+                </div>
+              </label>
+
+              {nicheCheck && topic.trim() ? (
+                <div
+                  className={`rounded-md border px-4 py-3 text-sm ${
+                    nicheCheck.ok
+                      ? "border-mist/20 bg-panel text-mist"
+                      : "border-ember/40 bg-ember/10 text-mist"
+                  }`}
+                >
+                  {nicheCheck.ok ? (
+                    <p>
+                      Nischen-Check ok
+                      {nicheCheck.matched_label_de
+                        ? ` — ${nicheCheck.matched_label_de}`
+                        : ""}
+                      .
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="font-medium">Nischen-Check: Warnung</p>
+                      <ul className="list-disc space-y-1 pl-5 text-ash">
+                        {nicheCheck.warnings.map((w) => (
+                          <li key={w}>{w}</li>
+                        ))}
+                      </ul>
+                      <p className="text-xs text-ash">
+                        Empfehlung: {nicheCheck.recommended_label_de} — „
+                        {nicheCheck.recommended_topic}“
+                      </p>
+                      <label className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={allowNicheWarning}
+                          onChange={(e) =>
+                            setAllowNicheWarning(e.target.checked)
+                          }
+                        />
+                        Trotzdem starten (Warnung bestätigen)
+                      </label>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              <label className="block space-y-2">
+                <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Look-Beschreibung
+                </span>
+                <p className="text-xs text-ash">
+                  Bildstimmung für Szene und Prompt — Licht, Ort, Atmosphäre.
+                </p>
+                {lookOptions.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {lookOptions.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
+                          look === opt
+                            ? "border-ember text-mist"
+                            : "border-mist/15 text-ash hover:border-ember/40"
+                        }`}
+                        onClick={() => setLook(opt)}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <textarea
+                  className="min-h-24 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                  value={look}
+                  placeholder="z. B. warme Kabine, Regen am Fenster, sanftes Kaminfeuer"
+                  onChange={(e) => setLook(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={busy || !topic.trim()}
+                  onClick={() =>
+                    wrap(
+                      () => loadLooksForTopic(topic, look || undefined),
+                      "Look-Varianten laden…",
+                    )
+                  }
+                  className="text-xs text-ash underline hover:text-mist disabled:opacity-40"
+                >
+                  Look-Varianten vorschlagen
+                  {looksSource && looksSource !== "idle"
+                    ? ` (${looksSource})`
+                    : ""}
+                </button>
+              </label>
+            </div>
+
+            <details className="rounded-md border border-mist/10 bg-panel/30 px-4 py-3">
+              <summary className="cursor-pointer text-sm text-ash hover:text-mist">
+                Weitere KI-Beispiele (optional, 1 pro Kategorie)
+              </summary>
+              <div className="mt-3 space-y-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    wrap(async () => {
+                      const res = await api.generateExamples({
+                        topic,
+                        per_category: 1,
+                      });
+                      setExamples(res.examples ?? []);
+                      setExamplesSource(res.source ?? "openrouter");
+                      setExamplesModel(res.model ?? null);
+                      if (res.error) setLocalError(res.error);
+                    }, "Beispiele per KI generieren…")
+                  }
+                  className="rounded-md border border-mist/20 px-3 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+                >
+                  {busy && statusLabel?.includes("Beispiele")
+                    ? statusLabel
+                    : "Beispiele laden"}
+                </button>
+                {examples.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {examples.map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        disabled={busy}
+                        className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
+                        onClick={() => {
+                          setTopic(ex.topic);
+                          setLook(ex.look);
+                          setSelectedNicheId(null);
+                          setAllowNicheWarning(false);
+                          setNicheCheck(null);
+                          setTopicAccepted(false);
+                          setTopicPreview(null);
+                          setLookOptions(
+                            ex.look.trim() ? [ex.look.trim()] : [],
+                          );
+                          setLooksSource("example");
+                        }}
+                      >
+                        <span className="text-ash">{ex.category} · </span>
+                        {ex.topic}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-ash">
+                    Noch nicht geladen
+                    {examplesSource !== "idle"
+                      ? ` · ${examplesSource}${
+                          examplesModel ? ` (${examplesModel})` : ""
+                        }`
                       : ""}
                     .
                   </p>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="font-medium">Nischen-Check: Warnung</p>
-                    <ul className="list-disc space-y-1 pl-5 text-ash">
-                      {nicheCheck.warnings.map((w) => (
-                        <li key={w}>{w}</li>
-                      ))}
-                    </ul>
-                    <p className="text-xs text-ash">
-                      Empfehlung: {nicheCheck.recommended_label_de} — „
-                      {nicheCheck.recommended_topic}“
-                    </p>
-                    <label className="flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={allowNicheWarning}
-                        onChange={(e) =>
-                          setAllowNicheWarning(e.target.checked)
-                        }
-                      />
-                      Trotzdem starten (Warnung bestätigen)
-                    </label>
-                  </div>
                 )}
               </div>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  wrap(async () => {
-                    const res = await api.generateExamples({
-                      topic,
-                      per_category: 3,
-                    });
-                    setExamples(res.examples ?? []);
-                    setExamplesSource(res.source ?? "openrouter");
-                    setExamplesModel(res.model ?? null);
-                    if (res.error) setLocalError(res.error);
-                  }, "Beispiele per KI generieren…")
-                }
-                className="inline-flex items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
-              >
-                {busy && statusLabel?.includes("Beispiele") ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    {statusLabel}
-                  </>
-                ) : (
-                  "Beispiele per KI neu"
-                )}
-              </button>
-              <p className="text-xs text-ash">
-                Quelle:{" "}
-                <span className="text-mist">
-                  {examples.length
-                    ? `OpenRouter (${examplesModel ?? examplesSource})`
-                    : "noch keine — bitte generieren"}
-                </span>
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {examples.length === 0 ? (
-                <p className="text-sm text-ash">
-                  Noch keine Beispiele geladen. Button „Beispiele per KI neu“ nutzen.
-                </p>
-              ) : (
-                examples.map((ex) => (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    disabled={busy}
-                    className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
-                    onClick={() =>
-                      wrap(async () => {
-                        setTopic(ex.topic);
-                        setLook(ex.look);
-                        setSelectedNicheId(null);
-                        setAllowNicheWarning(false);
-                        setTopicAccepted(false);
-                        setTopicPreview(null);
-                        await runNicheCheck(ex.topic);
-                        await loadLooksForTopic(ex.topic, ex.look);
-                        const preview = await api.researchPreview({
-                          topic: ex.topic,
-                          force: true,
-                        });
-                        setTopicPreview(preview);
-                      }, "Beispiel + Live-Recherche…")
-                    }
-                  >
-                    <span className="text-ash">{ex.category} · </span>
-                    {ex.topic}
-                  </button>
-                ))
-              )}
-            </div>
-            <label className="block space-y-2">
-              <span className="text-xs uppercase tracking-[0.18em] text-ash">Thema</span>
-              <input
-                className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                value={topic}
-                placeholder="Thema frei eingeben oder Nische wählen"
-                onChange={(e) => {
-                  setTopic(e.target.value);
-                  setAllowNicheWarning(false);
-                  setTopicAccepted(false);
-                  setTopicPreview(null);
-                }}
-                onBlur={() => {
-                  if (topic.trim()) {
-                    void runNicheCheck(topic);
-                    void loadLooksForTopic(topic, look || undefined);
-                  }
-                }}
-              />
-            </label>
-            <label className="block space-y-2">
-              <span className="text-xs uppercase tracking-[0.18em] text-ash">Look</span>
-              {lookOptions.length > 0 ? (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {lookOptions.map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
-                        look === opt
-                          ? "border-ember text-mist"
-                          : "border-mist/15 text-ash hover:border-ember/40"
-                      }`}
-                      onClick={() => setLook(opt)}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="mb-2 text-xs text-ash">
-                  Thema wählen oder tippen — dann werden Look-Varianten per KI geladen
-                  {looksSource ? ` (${looksSource})` : ""}.
-                </p>
-              )}
-              <textarea
-                className="min-h-28 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                value={look}
-                placeholder="Look frei formulieren oder API-Chip wählen"
-                onChange={(e) => setLook(e.target.value)}
-              />
-            </label>
+            </details>
             <label className="block max-w-xs space-y-2">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
                 Ziellänge (Minuten, Full-Render · 90–180)
@@ -1591,7 +1608,7 @@ export default function App() {
                 </>
               ) : (
                 <p className="text-sm text-ash">
-                  Noch keine Live-Daten — Nische wählen oder „Live-Recherche
+                  Noch keine Live-Daten — Thema setzen, dann „Live-Recherche
                   starten“.
                 </p>
               )}
