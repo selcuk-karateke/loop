@@ -1,0 +1,16 @@
+---
+description: Spinner- und Ladeanzeigen brauchen Kontrast — nie gelb auf gelb
+globs: web/src/**/*.{tsx,ts,css}
+alwaysApply: false
+---
+
+# Spinner / Ladeanzeigen — Kontrast
+
+**Hart:** Keine gelben Spinner oder Ladebalken auf gelbem/ember Hintergrund — unlesbar.
+
+- Spinner und Progress brauchen klaren Kontrast zum Untergrund.
+- Auf dunklem Panel/`ink`: heller Spinner (z. B. `mist` / weiß).
+- Auf hellem oder `ember`-Button: dunkler Spinner (z. B. `ink`), nicht `ember` auf `ember`.
+- Progress-Bars auf `bg-ember`-Flächen: Track und Fill nicht beide in derselben Ember-Farbe.
+
+Gilt für alle UI-Änderungen unter `web/src`.

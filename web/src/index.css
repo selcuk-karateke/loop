@@ -85,11 +85,14 @@
   }
 }
 
+/* Kontrast-Regel: nie Ember-Spinner auf Ember-Button (unlesbar).
+   Track dezent, Balken = currentColor → auf text-ink dunkler Spinner,
+   auf text-mist heller Spinner. */
 .spinner {
   width: 1rem;
   height: 1rem;
-  border: 2px solid color-mix(in oklab, var(--color-mist) 25%, transparent);
-  border-top-color: var(--color-ember);
+  border: 2px solid color-mix(in oklab, currentColor 22%, transparent);
+  border-top-color: currentColor;
   border-radius: 9999px;
   animation: spin 0.7s linear infinite;
   flex-shrink: 0;
