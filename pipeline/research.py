@@ -1784,6 +1784,6 @@ def research_preview(
             "absolute_volume": False,
         },
         "decision_hint": (
-            "Creator entscheidet: Thema nehmen und Run starten, oder anderes Keyword."
+            "Thema nehmen und Run starten, oder anderes Keyword wählen."
         ),
     }
