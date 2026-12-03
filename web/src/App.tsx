@@ -704,7 +704,7 @@ export default function App() {
       if (!q) {
         throw new Error("Thema fehlt für die Live-Recherche.");
       }
-      setTopicAccepted(false);
+      // Recherche optional — „Thema nehmen“ bleibt bestehen
       const preview = await api.researchPreview({ topic: q, force: true });
       setTopicPreview(preview);
       if (
