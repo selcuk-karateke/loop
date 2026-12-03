@@ -245,18 +245,36 @@ export type Example = {
   category?: string;
 };
 
+export type NicheLiveScores = {
+  available?: boolean;
+  live?: boolean;
+  from_cache?: boolean;
+  volume_0_100?: number | null;
+  volume_label?: string | null;
+  competition_0_100?: number | null;
+  competition_label?: string | null;
+  growth_0_100?: number | null;
+  growth_label?: string | null;
+  avg_views?: number | null;
+  video_count?: number | null;
+  live_keyword?: string | null;
+  error?: string | null;
+};
+
 export type Niche = {
   id: string;
   priority: number;
   tier?: "recommended" | "caution" | "avoid" | string;
   label_de: string;
   label_en: string;
+  live_keyword?: string;
   default_topic: string;
   default_look: string;
   keywords: string[];
   notes_de: string;
   hint_volume?: string | null;
   hint_competition?: string | null;
+  live?: NicheLiveScores | null;
 };
 
 export type NicheCheck = {
@@ -624,12 +642,28 @@ export const api = {
       { method: "POST", body: JSON.stringify(body) },
       "Look-Varianten laden…",
     ),
-  listNiches: () =>
-    request<{
+  listNiches: (opts?: { live?: boolean; force?: boolean }) => {
+    const live = opts?.live !== false;
+    const force = Boolean(opts?.force);
+    const q = new URLSearchParams({
+      live: live ? "true" : "false",
+      force: force ? "true" : "false",
+    });
+    return request<{
       niches: Niche[];
       default_niche_id: string;
       note?: string;
-    }>("/api/niches", undefined, "Nischen laden…"),
+      live_scores?: {
+        ok?: boolean;
+        live?: boolean;
+        quota_exhausted?: boolean;
+        error_message?: string | null;
+        fetched_at?: string | null;
+        scored_count?: number;
+        note?: string;
+      } | null;
+    }>(`/api/niches?${q}`, undefined, "Nischen laden…");
+  },
   checkNiche: (body: { topic: string }) =>
     request<NicheCheck>(
       "/api/niches/check",

@@ -76,7 +76,7 @@ from .provenance import (
     write_provenance_sidecar,
 )
 from . import niches as niches_mod
-from .research import research_preview, research_topic
+from .research import fetch_live_niche_scores, research_preview, research_topic
 from .upload_defaults import (
     FULL_MINUTES_DEFAULT as _UPLOAD_MINUTES_DEFAULT,
     FULL_MINUTES_MAX,
@@ -582,16 +582,60 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
 
 
 @app.get("/api/niches")
-def api_niches() -> dict[str, Any]:
-    """Empfohlene Nischen — Rain+Fireplace zuerst. Snapshot-Hinweise, keine Live-API."""
-    return {
-        "niches": niches_mod.list_niches(),
+def api_niches(live: bool = False, force: bool = False) -> dict[str, Any]:
+    """
+    Nischen-Katalog. Mit live=true: Volumen/Konkurrenz/Wachstum aus YouTube-Suche.
+    Default live=false (nur Struktur). Keine festen Snapshot-Zahlen.
+    Bei Quota: klarer Fehler, kein Fallback auf Katalog-Snapshots.
+    """
+    catalog = niches_mod.list_niches()
+    payload: dict[str, Any] = {
+        "niches": catalog,
         "default_niche_id": "rain_fireplace",
         "note": (
-            "Vor dem Run Keyword-/Nischen-Check (/api/niches/check). "
-            "Zahlen = Snapshot-Hinweise aus dem Nischenkatalog."
+            "Zahlen nur aus Live-YouTube-Suche (Views). "
+            "Keine festen Snapshot-Zahlen aus dem Katalog."
         ),
+        "live_scores": None,
     }
+    if not live:
+        return payload
+    scores = fetch_live_niche_scores(force_refresh=bool(force))
+    by_id = {row["id"]: row for row in (scores.get("niches") or [])}
+    enriched: list[dict[str, Any]] = []
+    for niche in catalog:
+        row = dict(niche)
+        live_row = by_id.get(niche["id"]) or {}
+        row["live"] = {
+            "available": bool(live_row.get("available")),
+            "live": bool(live_row.get("live")),
+            "from_cache": bool(live_row.get("from_cache")),
+            "volume_0_100": live_row.get("volume_0_100"),
+            "volume_label": live_row.get("volume_label"),
+            "competition_0_100": live_row.get("competition_0_100"),
+            "competition_label": live_row.get("competition_label"),
+            "growth_0_100": live_row.get("growth_0_100"),
+            "growth_label": live_row.get("growth_label"),
+            "avg_views": live_row.get("avg_views"),
+            "video_count": live_row.get("video_count"),
+            "live_keyword": live_row.get("live_keyword") or niche.get("live_keyword"),
+            "error": live_row.get("error"),
+        }
+        # Never surface frozen hints
+        row["hint_volume"] = None
+        row["hint_competition"] = None
+        enriched.append(row)
+    payload["niches"] = enriched
+    payload["live_scores"] = {
+        "ok": scores.get("ok"),
+        "live": scores.get("live"),
+        "quota_exhausted": scores.get("quota_exhausted"),
+        "error_message": scores.get("error_message"),
+        "fetched_at": scores.get("fetched_at"),
+        "scored_count": scores.get("scored_count"),
+        "note": scores.get("note"),
+    }
+    return payload
 
 
 @app.post("/api/niches/check")

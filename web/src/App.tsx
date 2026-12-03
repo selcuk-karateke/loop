@@ -121,6 +121,13 @@ export default function App() {
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState<number | null>(null);
   const [niches, setNiches] = useState<Niche[]>([]);
+  const [nichesLiveMeta, setNichesLiveMeta] = useState<{
+    ok?: boolean;
+    live?: boolean;
+    quota_exhausted?: boolean;
+    error_message?: string | null;
+    scored_count?: number;
+  } | null>(null);
   const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
   const [nicheCheck, setNicheCheck] = useState<NicheCheck | null>(null);
   const [allowNicheWarning, setAllowNicheWarning] = useState(false);
@@ -215,12 +222,17 @@ export default function App() {
       /* health may already carry access */
     });
     api
-      .listNiches()
+      .listNiches({ live: true, force: false })
       .then((res) => {
         setNiches(res.niches ?? []);
+        setNichesLiveMeta(res.live_scores ?? null);
       })
       .catch(() => {
         setNiches([]);
+        setNichesLiveMeta({
+          ok: false,
+          error_message: "Nischen/Live-Scores konnten nicht geladen werden.",
+        });
       });
     // KI-Beispiele nicht beim Öffnen laden — optional per Button, max. 1 pro Kategorie
     setExamples([]);
@@ -1171,10 +1183,7 @@ export default function App() {
               const renderNicheCard = (n: Niche) => {
                 const exampleTopic =
                   (n.default_topic || "").trim() || n.label_de;
-                const snippet = (n.notes_de || "")
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .slice(0, 110);
+                const live = n.live;
                 const tier = n.tier || "recommended";
                 const tierLabel =
                   tier === "avoid"
@@ -1216,12 +1225,54 @@ export default function App() {
                     <span className="mt-2 block text-sm font-medium leading-snug text-mist">
                       {exampleTopic}
                     </span>
-                    {snippet ? (
-                      <span className="mt-2 block text-xs leading-relaxed text-ash">
-                        {snippet}
-                        {(n.notes_de || "").length > 110 ? "…" : ""}
+                    {live?.available ? (
+                      <span className="mt-3 block space-y-1 text-xs text-ash">
+                        <span className="flex flex-wrap gap-x-3 gap-y-1 text-mist/90">
+                          <span>
+                            Vol{" "}
+                            {live.volume_0_100 != null
+                              ? `${live.volume_0_100}`
+                              : "—"}
+                            {live.volume_label ? ` (${live.volume_label})` : ""}
+                          </span>
+                          <span>
+                            Konkurrenz{" "}
+                            {live.competition_0_100 != null
+                              ? `${live.competition_0_100}`
+                              : "—"}
+                            {live.competition_label
+                              ? ` (${live.competition_label})`
+                              : ""}
+                          </span>
+                          <span>
+                            Wachstum{" "}
+                            {live.growth_0_100 != null
+                              ? `${live.growth_0_100}`
+                              : "—"}
+                            {live.growth_label ? ` (${live.growth_label})` : ""}
+                          </span>
+                        </span>
+                        <span className="block text-[11px] text-ash">
+                          {live.avg_views != null
+                            ? `Ø ${live.avg_views.toLocaleString("de-DE")} Views`
+                            : "keine Views"}
+                          {live.video_count != null
+                            ? ` · ${live.video_count} Treffer`
+                            : ""}
+                          {live.live
+                            ? " · Live"
+                            : live.from_cache
+                              ? " · Cache"
+                              : ""}
+                        </span>
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="mt-3 block text-xs text-ember/90">
+                        {live?.error ||
+                          nichesLiveMeta?.error_message ||
+                          "Keine Live-Zahlen"}
+                      </span>
+                    )}
                   </button>
                 );
               };
@@ -1233,29 +1284,62 @@ export default function App() {
               );
               return (
                 <div className="space-y-6">
-                  <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                      Empfohlene Nischen · je ein Themen-Beispiel
+                      Empfohlene Nischen · Live-Bewertung
                     </span>
-                    <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
-                      {niches.length === 0 ? (
-                        <p className="text-sm text-ash">
-                          Nischen werden geladen…
-                        </p>
-                      ) : (
-                        recommended.map(renderNicheCard)
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="niches-live-refresh"
+                      onClick={() =>
+                        wrap(async () => {
+                          const res = await api.listNiches({
+                            live: true,
+                            force: true,
+                          });
+                          setNiches(res.niches ?? []);
+                          setNichesLiveMeta(res.live_scores ?? null);
+                        }, "Nischen live aktualisieren…")
+                      }
+                      className="rounded-md border border-mist/20 px-3 py-1.5 text-xs text-ash hover:text-mist disabled:opacity-40"
+                    >
+                      Live aktualisieren
+                    </button>
+                  </div>
+                  {nichesLiveMeta?.quota_exhausted ||
+                  nichesLiveMeta?.error_message ? (
+                    <p
+                      className="rounded-md border border-ember/40 bg-ember/10 px-3 py-2 text-sm text-mist"
+                      role="status"
+                      data-testid="niches-live-error"
+                    >
+                      {nichesLiveMeta.quota_exhausted
+                        ? "YouTube-Quota aufgebraucht — keine Snapshot-Zahlen als Ersatz. "
+                        : ""}
+                      {nichesLiveMeta.error_message}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-ash">
+                      Volumen, Konkurrenz und Wachstum aus Live-YouTube-Suche
+                      (Views) — keine festen Snapshot-Zahlen.
+                      {nichesLiveMeta?.scored_count != null
+                        ? ` · ${nichesLiveMeta.scored_count} bewertet`
+                        : ""}
+                    </p>
+                  )}
+                  <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
+                    {niches.length === 0 ? (
+                      <p className="text-sm text-ash">Nischen werden geladen…</p>
+                    ) : (
+                      recommended.map(renderNicheCard)
+                    )}
                   </div>
                   {others.length > 0 ? (
                     <div className="space-y-3">
                       <span className="text-xs uppercase tracking-[0.18em] text-ash">
                         Weitere Nischen · Vorsicht / meiden
                       </span>
-                      <p className="text-xs text-ash">
-                        Überhitzte und schwache Keywords aus dem Katalog —
-                        sichtbar zum Abgleich, nicht als Ziel-Nische.
-                      </p>
                       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                         {others.map(renderNicheCard)}
                       </div>
@@ -1885,9 +1969,8 @@ export default function App() {
                     <thead className="text-xs uppercase tracking-wide text-ash">
                       <tr>
                         <th className="py-2 pr-3 font-medium">Keyword</th>
-                        <th className="py-2 pr-3 font-medium">Snapshot</th>
                         <th className="py-2 pr-3 font-medium">Trend 0–100</th>
-                        <th className="py-2 pr-3 font-medium">Cache-Ranking</th>
+                        <th className="py-2 pr-3 font-medium">Live-Volumen</th>
                         <th className="py-2 pr-3 font-medium">Konkurrenz</th>
                         <th className="py-2 font-medium">Datum</th>
                       </tr>
@@ -1930,13 +2013,6 @@ export default function App() {
                                   </span>
                                 ) : null}
                               </td>
-                              <td className="py-2 pr-3 text-ash">
-                                {("snapshot" in row && row.snapshot) ||
-                                rank?.snapshot
-                                  ? (("snapshot" in row && row.snapshot) ||
-                                      rank?.snapshot)
-                                  : "—"}
-                              </td>
                               <td className="py-2 pr-3 tabular-nums">
                                 {"latest" in row && row.latest != null
                                   ? row.latest
@@ -1945,7 +2021,7 @@ export default function App() {
                               <td className="py-2 pr-3 tabular-nums">
                                 {rank?.available &&
                                 rank.score_0_100 != null ? (
-                                  <span title="Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen">
+                                  <span title="Aus YouTube-Views (kein Snapshot)">
                                     {rank.score_0_100}
                                     {rank.result_count != null ? (
                                       <span className="ml-1 text-xs text-ash">
@@ -1954,7 +2030,7 @@ export default function App() {
                                     ) : null}
                                   </span>
                                 ) : (
-                                  <span className="text-ash">kein Cache</span>
+                                  <span className="text-ash">keine Live-Daten</span>
                                 )}
                               </td>
                               <td className="py-2 pr-3">

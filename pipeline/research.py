@@ -652,23 +652,27 @@ _TREND_KEYWORD_BY_NICHE = {
 
 
 def _trend_specs() -> list[dict[str, Any]]:
-    """Winning niches plus overheated keywords, with catalog snapshot hints."""
+    """Winning niches plus overheated keywords — no frozen snapshot numbers."""
     from .niches import NICHE_CATALOG, OVERHEATED_TERMS
 
     specs: list[dict[str, Any]] = []
     for niche in NICHE_CATALOG:
         if (niche.get("tier") or "recommended") != "recommended":
             continue
-        keyword = _TREND_KEYWORD_BY_NICHE.get(str(niche.get("id")))
+        keyword = (
+            _TREND_KEYWORD_BY_NICHE.get(str(niche.get("id")))
+            or niche.get("live_keyword")
+            or niche.get("label_en")
+        )
         if not keyword:
             continue
         specs.append(
             {
-                "keyword": keyword,
+                "keyword": str(keyword),
                 "role": "winner",
                 "niche_id": niche.get("id"),
                 "label": niche.get("label_en") or keyword,
-                "snapshot": niche.get("hint_volume"),
+                "snapshot": None,
             }
         )
     for term in OVERHEATED_TERMS:
@@ -682,6 +686,293 @@ def _trend_specs() -> list[dict[str, Any]]:
             }
         )
     return specs
+
+
+def _score_items_growth(items: list[Any]) -> dict[str, Any] | None:
+    """
+    Growth 0–100 from upload recency in live SERP rows.
+    Recent share (90d) + recent/overall avg-views ratio.
+    """
+    if not items:
+        return None
+    now = datetime.now(timezone.utc)
+    recent_cut = now - timedelta(days=90)
+    ages: list[float] = []
+    recent_views: list[int] = []
+    all_views: list[int] = []
+    n_recent = 0
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            views = int(raw["views"]) if raw.get("views") is not None else None
+        except (TypeError, ValueError, KeyError):
+            views = None
+        uploaded = _parse_iso(raw.get("uploaded"))
+        if views is not None and views >= 0:
+            all_views.append(views)
+        if uploaded is None:
+            continue
+        age_days = max((now - uploaded).total_seconds() / 86400.0, 1.0)
+        ages.append(age_days)
+        if uploaded >= recent_cut:
+            n_recent += 1
+            if views is not None and views >= 0:
+                recent_views.append(views)
+    n = max(len(items), 1)
+    recent_share = float(n_recent) / float(n)
+    avg_all = (sum(all_views) / len(all_views)) if all_views else 0.0
+    avg_recent = (sum(recent_views) / len(recent_views)) if recent_views else 0.0
+    views_ratio = min(2.0, avg_recent / avg_all) if avg_all > 0 else (
+        1.0 if avg_recent > 0 else 0.0
+    )
+    # 0–100: half recency, half relative recent strength
+    raw = 100.0 * (0.55 * recent_share + 0.45 * (views_ratio / 2.0))
+    score = max(0, min(100, int(round(raw))))
+    return {
+        "growth_0_100": score,
+        "growth_label": (
+            "steigend" if score >= 55 else "flach" if score >= 30 else "schwach"
+        ),
+        "recent_upload_share_90d": round(recent_share, 4),
+        "recent_video_count_90d": int(n_recent),
+    }
+
+
+def _volume_0_100_from_metrics(
+    metrics: dict[str, Any], *, peer_raw: list[float]
+) -> int:
+    """Normalize score_raw to 0–100 against peers in this live batch."""
+    raw = float(metrics.get("score_raw") or 0.0)
+    positives = [p for p in peer_raw if p > 0]
+    if not positives:
+        return 0
+    lo = min(positives)
+    hi = max(positives)
+    if hi <= lo:
+        return 50 if raw > 0 else 0
+    return max(0, min(100, int(round(100.0 * (raw - lo) / (hi - lo)))))
+
+
+def fetch_live_niche_scores(*, force_refresh: bool = True) -> dict[str, Any]:
+    """
+    Live YouTube evaluation for every catalog niche.
+    Volume / competition / growth from real search + view counts.
+    On quota exhaustion: stop further calls, return clear error — never
+    fall back to frozen snapshot numbers from the catalog.
+    """
+    from .niches import NICHE_CATALOG
+
+    key = _youtube_api_key()
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    if not key:
+        rows = []
+        for niche in sorted(NICHE_CATALOG, key=lambda x: int(x["priority"])):
+            rows.append(
+                {
+                    "id": niche["id"],
+                    "tier": niche.get("tier") or "recommended",
+                    "label_de": niche["label_de"],
+                    "label_en": niche["label_en"],
+                    "live_keyword": niche.get("live_keyword")
+                    or niche["default_topic"],
+                    "available": False,
+                    "live": False,
+                    "volume_0_100": None,
+                    "competition_0_100": None,
+                    "competition_label": None,
+                    "growth_0_100": None,
+                    "growth_label": None,
+                    "avg_views": None,
+                    "video_count": None,
+                    "error": "YOUTUBE_API_KEY fehlt",
+                }
+            )
+        return {
+            "ok": False,
+            "live": False,
+            "quota_exhausted": False,
+            "error_message": (
+                "YOUTUBE_API_KEY fehlt — keine Live-Bewertung möglich "
+                "(keine Snapshot-Zahlen als Ersatz)."
+            ),
+            "fetched_at": fetched_at,
+            "niches": rows,
+            "absolute_volume": False,
+            "note": (
+                "Volumen/Konkurrenz/Wachstum nur aus Live-YouTube-Suche — "
+                "keine festen Katalog-Zahlen."
+            ),
+        }
+
+    drafts: list[dict[str, Any]] = []
+    quota_exhausted = False
+    quota_message: str | None = None
+    live_ok_count = 0
+
+    for niche in sorted(NICHE_CATALOG, key=lambda x: int(x["priority"])):
+        kw = str(
+            niche.get("live_keyword") or niche.get("default_topic") or ""
+        ).strip()
+        base = {
+            "id": niche["id"],
+            "tier": niche.get("tier") or "recommended",
+            "label_de": niche["label_de"],
+            "label_en": niche["label_en"],
+            "live_keyword": kw,
+            "available": False,
+            "live": False,
+            "volume_0_100": None,
+            "competition_0_100": None,
+            "competition_label": None,
+            "growth_0_100": None,
+            "growth_label": None,
+            "avg_views": None,
+            "median_views": None,
+            "video_count": None,
+            "views_sum": None,
+            "score_raw": None,
+            "error": None,
+        }
+        if quota_exhausted:
+            base["error"] = quota_message or "YouTube-Quota aufgebraucht"
+            drafts.append(base)
+            continue
+
+        # Live pull: force_refresh bypasses file cache for intentional refresh.
+        # On failure we do NOT substitute catalog snapshots.
+        if force_refresh:
+            result = _research_via_api(kw, key)
+            result["from_cache"] = False
+        else:
+            cached = _read_youtube_cache(kw)
+            if cached and (cached.get("items") or []):
+                result = cached
+                result["from_cache"] = True
+            else:
+                result = _research_via_api(kw, key)
+                result["from_cache"] = False
+                if result.get("ok") and (result.get("items") or []):
+                    result["cache_expires_at"] = (
+                        datetime.now(timezone.utc) + _cache_ttl()
+                    ).isoformat()
+                    _write_youtube_cache(kw, result)
+
+        err = str(result.get("error_message") or "").strip()
+        reason = str(result.get("error_reason") or "").casefold()
+        is_quota = (
+            result.get("error_code") in {
+                "quotaExceeded",
+                "dailyLimitExceeded",
+                "rateLimitExceeded",
+            }
+            or "quota" in reason
+            or "quota" in err.casefold()
+            or "rate limit" in err.casefold()
+        )
+        items = [i for i in (result.get("items") or []) if isinstance(i, dict)]
+        if is_quota or (not items and err and "quota" in err.casefold()):
+            quota_exhausted = True
+            quota_message = (
+                err
+                or "YouTube Data API Tagesquota aufgebraucht (HTTP 429). "
+                "Keine Snapshot-Zahlen als Ersatz."
+            )
+            base["error"] = quota_message
+            drafts.append(base)
+            continue
+
+        if not items:
+            base["error"] = err or "Keine YouTube-Treffer"
+            drafts.append(base)
+            continue
+
+        metrics = _score_items_volume_rank(items)
+        competition = _score_items_competition(items)
+        growth = _score_items_growth(items)
+        views: list[int] = []
+        for row in items:
+            try:
+                if row.get("views") is not None:
+                    views.append(int(row["views"]))
+            except (TypeError, ValueError):
+                continue
+        avg_views = int(round(sum(views) / len(views))) if views else None
+        median_views = None
+        if views:
+            ordered = sorted(views)
+            mid = len(ordered) // 2
+            median_views = (
+                ordered[mid]
+                if len(ordered) % 2
+                else int(round((ordered[mid - 1] + ordered[mid]) / 2))
+            )
+
+        base.update(
+            {
+                "available": True,
+                "live": not bool(result.get("from_cache")),
+                "from_cache": bool(result.get("from_cache")),
+                "avg_views": avg_views,
+                "median_views": median_views,
+                "video_count": len(items),
+                "views_sum": (metrics or {}).get("views_sum"),
+                "score_raw": (metrics or {}).get("score_raw"),
+                "competition_0_100": (competition or {}).get("competition_0_100"),
+                "competition_label": (competition or {}).get("competition_label"),
+                "growth_0_100": (growth or {}).get("growth_0_100"),
+                "growth_label": (growth or {}).get("growth_label"),
+                "recent_upload_share_90d": (growth or {}).get(
+                    "recent_upload_share_90d"
+                ),
+                "fetched_at": result.get("fetched_at"),
+            }
+        )
+        if metrics:
+            live_ok_count += 1
+        drafts.append(base)
+
+    peer_raw = [
+        float(r["score_raw"])
+        for r in drafts
+        if r.get("available") and r.get("score_raw") is not None
+    ]
+    for row in drafts:
+        if row.get("available") and row.get("score_raw") is not None:
+            row["volume_0_100"] = _volume_0_100_from_metrics(
+                {"score_raw": row["score_raw"]}, peer_raw=peer_raw
+            )
+            row["volume_label"] = (
+                "hoch"
+                if (row["volume_0_100"] or 0) >= 70
+                else "mittel"
+                if (row["volume_0_100"] or 0) >= 40
+                else "niedrig"
+            )
+
+    error_message = None
+    if quota_exhausted:
+        error_message = quota_message
+    elif live_ok_count == 0:
+        error_message = (
+            "Keine Live-Nischen-Scores verfügbar — "
+            "keine festen Snapshot-Zahlen als Ersatz."
+        )
+
+    return {
+        "ok": live_ok_count > 0 and not quota_exhausted,
+        "live": live_ok_count > 0 and any(r.get("live") for r in drafts),
+        "quota_exhausted": quota_exhausted,
+        "error_message": error_message,
+        "fetched_at": fetched_at,
+        "niches": drafts,
+        "scored_count": live_ok_count,
+        "absolute_volume": False,
+        "note": (
+            "Volumen/Konkurrenz/Wachstum aus Live-YouTube-Suche (Views). "
+            "Keine Katalog-Snapshots."
+        ),
+    }
 
 
 def _trends_failure(message: str) -> dict[str, Any]:
