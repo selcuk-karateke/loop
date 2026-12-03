@@ -2365,9 +2365,9 @@ export default function App() {
               Zuerst denselben freigegebenen Draft in 1080p prüfen (
               {run.wizard.finalize_mode === "higgsfield_same_draft"
                 ? "Higgsfield finalisiert denselben Draft"
-                : "lokal per FFmpeg auf 1080p aus demselben Loop"}
-              ). Genehmigte Tonmischung bleibt erhalten. Erst danach das Langvideo
-              ({run.duration_minutes} Min).
+                : "lokal 1080p mit denselben soft xfade-Übergängen wie der Draft"}
+              ). Musik läuft separat und durchgehend darunter. Erst danach das
+              Langvideo ({run.duration_minutes} Min, ebenfalls weiche Übergänge).
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
