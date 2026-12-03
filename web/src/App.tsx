@@ -160,6 +160,8 @@ export default function App() {
   const [mainPanel, setMainPanel] = useState<"pipeline" | "connections">(
     "pipeline",
   );
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [ytQuotaDismissed, setYtQuotaDismissed] = useState(false);
   const [ytOAuth, setYtOAuth] = useState<{
     configured: boolean;
     authorized: boolean;
@@ -702,6 +704,14 @@ export default function App() {
       setTopicAccepted(false);
       const preview = await api.researchPreview({ topic: q, force: true });
       setTopicPreview(preview);
+      if (
+        /429|quota|rate.?limit/i.test(
+          String(preview.error_message || preview.summary?.missing?.join(" ") || ""),
+        )
+      ) {
+        setYtQuotaDismissed(false);
+        void api.access().then(setAccess).catch(() => undefined);
+      }
       if (preview.error_message && !preview.summary?.ok) {
         setLocalError(preview.error_message);
       }
@@ -862,122 +872,118 @@ export default function App() {
       setRun(updated);
     }, "Thumbnail wählen…");
 
+  const ytQuotaFresh =
+    Boolean(access?.youtube_api && access.youtube_api.ok === false) &&
+    Number(access?.youtube_api?.http_status) === 429 &&
+    !ytQuotaDismissed;
+
   return (
     <div className="min-h-screen bg-ink text-mist">
-      <AccessBar access={access} />
       {busy ? <div className="progress-bar" aria-hidden><i /></div> : null}
-      <div
-        className="border-b border-mist/10 bg-panel/40 px-5 py-2 md:px-10"
-        role="status"
-        aria-live="polite"
-      >
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
-          <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
-            Pipeline
-          </p>
-          <ol className="flex flex-1 flex-wrap gap-1.5">
-            {PIPELINE_MILESTONES.map((m) => {
-              const isDone = milestones.done.has(m.id);
-              const isCurrent = milestones.current === m.id;
-              return (
-                <li
-                  key={m.id}
-                  className={`rounded px-2 py-1 text-[11px] ${
-                    isCurrent
-                      ? "bg-ember/20 text-ember"
-                      : isDone
-                        ? "text-mist"
-                        : "text-ash/70"
-                  }`}
-                >
-                  {isDone && !isCurrent ? "✓ " : isCurrent && busy ? "… " : ""}
-                  {m.label}
-                </li>
-              );
-            })}
-          </ol>
-          {busy && statusLabel ? (
-            <div className="flex items-center gap-2 text-xs text-mist">
-              <span className="spinner" aria-hidden />
-              <span>{statusLabel}</span>
-            </div>
-          ) : (
-            <span className="text-xs text-ash">Bereit</span>
-          )}
-        </div>
-      </div>
-      <header className="border-b border-mist/10 px-5 py-5 md:px-10">
-        <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
-          <div>
-            <p className="font-display text-3xl text-glow">Loop</p>
-            <p className="mt-1 text-sm text-ash">
-              Sieben Schritte · CLI-Backend · kein Upload
-            </p>
-          </div>
-          <div className="flex flex-col items-end gap-2">
-            <div className="flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                data-testid="nav-pipeline"
-                disabled={busy}
-                onClick={() => setMainPanel("pipeline")}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
-                  mainPanel === "pipeline"
-                    ? "bg-ember text-ink"
-                    : "bg-panel text-ash hover:text-mist"
-                }`}
-              >
-                Pipeline
-              </button>
-              <button
-                type="button"
-                data-testid="nav-connections"
-                disabled={busy}
-                onClick={() => setMainPanel("connections")}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
-                  mainPanel === "connections"
-                    ? "bg-ember text-ink"
-                    : "bg-panel text-ash hover:text-mist"
-                }`}
-              >
-                Verbindungen
-              </button>
-            </div>
-            {run ? (
-              <div className="text-right text-xs text-ash">
-                <p>
-                  Run <span className="text-mist">{run.run_id}</span>
-                </p>
-                <p className="mt-1">Status · {run.stage}</p>
-                {run.wizard?.is_sample_run ? (
-                  <p className="mt-1 text-ember">Beispieldaten</p>
-                ) : null}
+      <header className="border-b border-mist/10 px-5 py-4 md:px-10">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+          <div className="min-w-0">
+            <button
+              type="button"
+              data-testid="nav-pipeline"
+              disabled={busy}
+              onClick={() => setMainPanel("pipeline")}
+              className="text-left disabled:opacity-40"
+            >
+              <p className="font-display text-3xl leading-none text-glow">Loop</p>
+            </button>
+            {busy && statusLabel ? (
+              <div className="mt-2 flex items-center gap-2 text-xs text-mist">
+                <span className="spinner" aria-hidden />
+                <span className="truncate">{statusLabel}</span>
               </div>
             ) : null}
           </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ServicesMenu
+              access={access}
+              open={servicesOpen}
+              onToggle={() => setServicesOpen((v) => !v)}
+              ytQuotaFresh={ytQuotaFresh}
+              onDismissYtQuota={() => setYtQuotaDismissed(true)}
+            />
+            <button
+              type="button"
+              data-testid="nav-connections"
+              disabled={busy}
+              onClick={() => {
+                setServicesOpen(false);
+                setMainPanel("connections");
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                mainPanel === "connections"
+                  ? "bg-ember text-ink"
+                  : "bg-panel text-ash hover:text-mist"
+              }`}
+            >
+              Verbindungen
+            </button>
+          </div>
         </div>
-        {mainPanel === "pipeline" ? (
-          <ol className="mx-auto mt-6 flex max-w-6xl gap-2 overflow-x-auto pb-1">
-            {STAGES.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setMainPanel("pipeline");
-                    goToStep(s.id);
-                  }}
-                  className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-                    step === s.id
-                      ? "bg-ember text-ink"
-                      : "bg-panel text-ash hover:text-mist"
-                  }`}
-                >
-                  {s.id}. {s.title}
-                </button>
-              </li>
-            ))}
-          </ol>
+
+        {mainPanel === "pipeline" && run ? (
+          <div className="mx-auto mt-4 max-w-6xl space-y-2 border-t border-mist/10 pt-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-ash">
+                Run-Ablauf
+              </p>
+              <p className="text-xs text-ash">
+                <span className="text-mist">{run.run_id}</span>
+                <span className="mx-1.5 text-ash/50">·</span>
+                {run.stage}
+                {run.wizard?.is_sample_run ? (
+                  <span className="ml-2 text-ember">Beispieldaten</span>
+                ) : null}
+              </p>
+            </div>
+            <ol className="flex gap-2 overflow-x-auto pb-1">
+              {STAGES.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setMainPanel("pipeline");
+                      goToStep(s.id);
+                    }}
+                    className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+                      step === s.id
+                        ? "bg-ember text-ink"
+                        : "bg-panel text-ash hover:text-mist"
+                    }`}
+                  >
+                    {s.id}. {s.title}
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <ol className="flex flex-wrap gap-1.5" aria-label="Meilensteine">
+              {PIPELINE_MILESTONES.map((m) => {
+                const isDone = milestones.done.has(m.id);
+                const isCurrent = milestones.current === m.id;
+                return (
+                  <li
+                    key={m.id}
+                    className={`rounded px-2 py-0.5 text-[11px] ${
+                      isCurrent
+                        ? "bg-ember/20 text-ember"
+                        : isDone
+                          ? "text-mist/80"
+                          : "text-ash/60"
+                    }`}
+                  >
+                    {isDone && !isCurrent ? "✓ " : isCurrent && busy ? "… " : ""}
+                    {m.label}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         ) : null}
       </header>
 
@@ -3095,94 +3101,119 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
 }
 
 
-function AccessBar({ access }: { access: AccessStatus | null }) {
-  if (!access) {
-    return (
-      <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
-        <p className="mx-auto max-w-6xl text-xs text-ash">Zugänge werden geprüft…</p>
-      </div>
-    );
-  }
+function ServicesMenu({
+  access,
+  open,
+  onToggle,
+  ytQuotaFresh,
+  onDismissYtQuota,
+}: {
+  access: AccessStatus | null;
+  open: boolean;
+  onToggle: () => void;
+  ytQuotaFresh: boolean;
+  onDismissYtQuota: () => void;
+}) {
+  const missingRequired = access?.missing_required?.length ?? 0;
+  const ytErr = access?.youtube_api?.ok === false ? access.youtube_api : null;
+  const isQuota =
+    Number(ytErr?.http_status) === 429 ||
+    /quota|rate.?limit/i.test(String(ytErr?.error_reason || ytErr?.message || ""));
 
-  const missing = access.missing;
-  const warnings = access.warnings ?? [];
-  const ytErr = access.youtube_api?.ok === false ? access.youtube_api : null;
-  const hasProblems = missing.length > 0 || warnings.length > 0;
-
-  if (!hasProblems) {
-    return (
-      <div className="border-b border-mist/10 bg-panel/60 px-5 py-2.5 md:px-10">
-        <p className="mx-auto max-w-6xl text-xs text-mist">
-          Zugänge: alle gesetzt (FFmpeg, Higgsfield, YouTube Data API, OpenRouter)
-        </p>
-      </div>
-    );
+  let summary = "Dienste…";
+  let summaryTone = "bg-panel text-ash hover:text-mist";
+  if (access) {
+    if (missingRequired > 0) {
+      summary = `${missingRequired} fehlen`;
+      summaryTone = "bg-ember/15 text-ember hover:bg-ember/25";
+    } else if (ytQuotaFresh) {
+      summary = "YT Quota";
+      summaryTone = "bg-panel text-ash hover:text-mist";
+    } else if (access.all_required_set) {
+      summary = "Dienste ok";
+      summaryTone = "bg-panel text-mist/80 hover:text-mist";
+    } else {
+      summary = "Dienste";
+    }
   }
 
   return (
-    <div
-      className={`border-b px-5 py-3 md:px-10 ${
-        access.missing_required.length > 0 || ytErr
-          ? "border-ember/30 bg-ember/10"
-          : "border-mist/10 bg-panel/60"
-      }`}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="mx-auto max-w-6xl space-y-2">
-        {missing.length > 0 ? (
-          <>
-            <p className="text-xs font-medium text-mist">
-              Fehlende Zugänge{" "}
-              <span className="font-normal text-ash">
-                (keine Key-Werte — nur gesetzt / fehlt)
-              </span>
-            </p>
-            <ul className="flex flex-wrap gap-2">
-              {missing.map((item) => (
-                <li
-                  key={item.id}
-                  className="rounded-md border border-mist/15 bg-ink/40 px-3 py-1.5 text-xs text-mist"
-                  title={item.detail}
-                >
-                  <span className="font-medium">{item.name}</span>
-                  <span className="mx-1.5 text-ash">·</span>
-                  <span className={item.required ? "text-ember" : "text-ash"}>
-                    {item.required_label}
-                  </span>
-                  <span className="ml-1.5 text-ash">fehlt</span>
-                </li>
-              ))}
+    <div className="relative">
+      <button
+        type="button"
+        data-testid="services-menu-toggle"
+        aria-expanded={open}
+        onClick={onToggle}
+        className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${summaryTone}`}
+      >
+        {summary}
+      </button>
+      {open ? (
+        <div
+          className="absolute right-0 z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-mist/15 bg-ink p-3 shadow-lg"
+          role="status"
+          data-testid="services-menu"
+        >
+          {!access ? (
+            <p className="text-xs text-ash">Zugänge werden geprüft…</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {access.items.map((item) => {
+                const isYt = item.id === "youtube_api" || /youtube data/i.test(item.name);
+                const ytSoft =
+                  isYt && ytErr && isQuota
+                    ? ytQuotaFresh
+                      ? "Quota heute"
+                      : "ok*"
+                    : null;
+                const ok = item.set && !(isYt && ytErr && !isQuota);
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 text-xs"
+                    title={item.detail}
+                  >
+                    <span className="text-mist">{item.name}</span>
+                    <span
+                      className={
+                        ytSoft === "Quota heute"
+                          ? "text-ash"
+                          : ok || ytSoft === "ok*"
+                            ? "text-mist/70"
+                            : item.required
+                              ? "text-ember"
+                              : "text-ash"
+                      }
+                    >
+                      {ytSoft ?? (item.set ? "ok" : "fehlt")}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
-          </>
-        ) : null}
-        {ytErr || warnings.length > 0 ? (
-          <div className="space-y-1">
-            <p className="text-xs font-medium text-ember">YouTube Data API — Fehler</p>
-            <p className="text-xs text-mist">
-              {ytErr?.message ||
-                warnings.map((w) => w.message).filter(Boolean).join(" · ") ||
-                "API-Aufruf fehlgeschlagen (kein stilles HTML-Scraping)."}
-            </p>
-            {ytErr?.http_status ? (
+          )}
+          {ytQuotaFresh ? (
+            <div className="mt-3 border-t border-mist/10 pt-2">
               <p className="text-[11px] text-ash">
-                HTTP {ytErr.http_status}
-                {ytErr.error_reason ? ` · ${ytErr.error_reason}` : ""}
-                {ytErr.error_code ? ` · ${ytErr.error_code}` : ""}
+                YouTube Data API: Tagesquota (HTTP 429). Recherche später erneut —
+                Upload-OAuth ist getrennt.
               </p>
-            ) : null}
-          </div>
-        ) : null}
-        {access.items.some((i) => i.set) ? (
-          <p className="text-[11px] text-ash">
-            Gesetzt:{" "}
-            {access.items
-              .filter((i) => i.set)
-              .map((i) => i.name)
-              .join(" · ")}
-          </p>
-        ) : null}
-      </div>
+              <button
+                type="button"
+                className="mt-1.5 text-[11px] text-mist underline"
+                onClick={onDismissYtQuota}
+              >
+                Hinweis ausblenden
+              </button>
+            </div>
+          ) : null}
+          {access && missingRequired > 0 ? (
+            <p className="mt-2 text-[11px] text-ash">
+              Pflichtzugänge fehlen — siehe .env / Verbindungen.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
