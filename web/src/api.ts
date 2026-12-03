@@ -248,6 +248,7 @@ export type Example = {
 export type Niche = {
   id: string;
   priority: number;
+  tier?: "recommended" | "caution" | "avoid" | string;
   label_de: string;
   label_en: string;
   default_topic: string;

@@ -652,11 +652,13 @@ _TREND_KEYWORD_BY_NICHE = {
 
 
 def _trend_specs() -> list[dict[str, Any]]:
-    """Winning niches plus overheated keywords, with Guru snapshot hints."""
+    """Winning niches plus overheated keywords, with catalog snapshot hints."""
     from .niches import NICHE_CATALOG, OVERHEATED_TERMS
 
     specs: list[dict[str, Any]] = []
     for niche in NICHE_CATALOG:
+        if (niche.get("tier") or "recommended") != "recommended":
+            continue
         keyword = _TREND_KEYWORD_BY_NICHE.get(str(niche.get("id")))
         if not keyword:
             continue

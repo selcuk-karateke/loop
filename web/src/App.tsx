@@ -1153,64 +1153,117 @@ export default function App() {
               </p>
             </div>
 
-            <div className="space-y-3">
-              <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Empfohlene Nischen · je ein Themen-Beispiel
-              </span>
-              <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
-                {niches.length === 0 ? (
-                  <p className="text-sm text-ash">Nischen werden geladen…</p>
-                ) : (
-                  niches.map((n) => {
-                    const exampleTopic =
-                      (n.default_topic || "").trim() || n.label_de;
-                    const snippet = (n.notes_de || "")
-                      .replace(/\s+/g, " ")
-                      .trim()
-                      .slice(0, 110);
-                    return (
-                      <button
-                        key={n.id}
-                        type="button"
-                        data-testid={`niche-example-${n.id}`}
-                        disabled={busy}
-                        className={`rounded-md border px-4 py-3.5 text-left disabled:opacity-40 ${
-                          selectedNicheId === n.id
-                            ? "border-ember bg-ember/10"
-                            : "border-mist/15 bg-panel/40 hover:border-ember/50"
-                        }`}
-                        onClick={() => {
-                          setSelectedNicheId(n.id);
-                          setTopic(exampleTopic);
-                          setLook(n.default_look || "");
-                          setAllowNicheWarning(false);
-                          setNicheCheck(null);
-                          setTopicAccepted(false);
-                          setTopicPreview(null);
-                          // Look-Chips bleiben versteckt — nur Textarea füllen
-                          setLookOptions([]);
-                          setLooksSource("niche");
-                          setLookSuggestionsOpen(false);
-                        }}
-                      >
-                        <span className="block text-[11px] uppercase tracking-[0.14em] text-ash">
-                          {n.label_de}
+            {(() => {
+              const pickNiche = (n: Niche) => {
+                const exampleTopic =
+                  (n.default_topic || "").trim() || n.label_de;
+                setSelectedNicheId(n.id);
+                setTopic(exampleTopic);
+                setLook(n.default_look || "");
+                setAllowNicheWarning(false);
+                setNicheCheck(null);
+                setTopicAccepted(false);
+                setTopicPreview(null);
+                setLookOptions([]);
+                setLooksSource("niche");
+                setLookSuggestionsOpen(false);
+              };
+              const renderNicheCard = (n: Niche) => {
+                const exampleTopic =
+                  (n.default_topic || "").trim() || n.label_de;
+                const snippet = (n.notes_de || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, 110);
+                const tier = n.tier || "recommended";
+                const tierLabel =
+                  tier === "avoid"
+                    ? "Meiden"
+                    : tier === "caution"
+                      ? "Vorsicht"
+                      : null;
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    data-testid={`niche-example-${n.id}`}
+                    disabled={busy}
+                    className={`rounded-md border px-4 py-3.5 text-left disabled:opacity-40 ${
+                      selectedNicheId === n.id
+                        ? "border-ember bg-ember/10"
+                        : tier === "recommended"
+                          ? "border-mist/15 bg-panel/40 hover:border-ember/50"
+                          : "border-mist/10 bg-panel/20 hover:border-mist/30"
+                    }`}
+                    onClick={() => pickNiche(n)}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] uppercase tracking-[0.14em] text-ash">
+                        {n.label_de}
+                      </span>
+                      {tierLabel ? (
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${
+                            tier === "avoid"
+                              ? "bg-ember/20 text-ember"
+                              : "bg-mist/10 text-ash"
+                          }`}
+                        >
+                          {tierLabel}
                         </span>
-                        <span className="mt-2 block text-sm font-medium leading-snug text-mist">
-                          {exampleTopic}
-                        </span>
-                        {snippet ? (
-                          <span className="mt-2 block text-xs leading-relaxed text-ash">
-                            {snippet}
-                            {(n.notes_de || "").length > 110 ? "…" : ""}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
+                      ) : null}
+                    </span>
+                    <span className="mt-2 block text-sm font-medium leading-snug text-mist">
+                      {exampleTopic}
+                    </span>
+                    {snippet ? (
+                      <span className="mt-2 block text-xs leading-relaxed text-ash">
+                        {snippet}
+                        {(n.notes_de || "").length > 110 ? "…" : ""}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              };
+              const recommended = niches.filter(
+                (n) => !n.tier || n.tier === "recommended",
+              );
+              const others = niches.filter(
+                (n) => n.tier && n.tier !== "recommended",
+              );
+              return (
+                <div className="space-y-6">
+                  <div className="space-y-3">
+                    <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                      Empfohlene Nischen · je ein Themen-Beispiel
+                    </span>
+                    <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
+                      {niches.length === 0 ? (
+                        <p className="text-sm text-ash">
+                          Nischen werden geladen…
+                        </p>
+                      ) : (
+                        recommended.map(renderNicheCard)
+                      )}
+                    </div>
+                  </div>
+                  {others.length > 0 ? (
+                    <div className="space-y-3">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Weitere Nischen · Vorsicht / meiden
+                      </span>
+                      <p className="text-xs text-ash">
+                        Überhitzte und schwache Keywords aus dem Katalog —
+                        sichtbar zum Abgleich, nicht als Ziel-Nische.
+                      </p>
+                      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                        {others.map(renderNicheCard)}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
 
             <div className="space-y-5">
               <label className="block space-y-2">

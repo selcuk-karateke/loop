@@ -1,6 +1,8 @@
-"""Empfohlene Nischen für Sleep/Ambient — Defaults vor dem Run (kein Live-Keyword-Planner).
+"""Empfohlene und weitere Nischen für Sleep/Ambient — Defaults vor dem Run.
 
-Katalog: Rain+Fireplace / Cozy Jazz / Fantasy Worlds.
+Katalog: Top-Nischen (Rain+Fireplace / Cozy Jazz / Fantasy Worlds) plus
+Vorsichts-/Fallen-Einträge (überhitzt oder schwach), damit die UI den
+vollen Satz zeigt — nicht nur die drei Empfehlungen.
 Zahlen sind Snapshot-Hinweise zum Abgleich, keine Live-API.
 """
 
@@ -23,10 +25,12 @@ def _fold(text: str) -> str:
 
 
 # Reihenfolge = UI-Default (Rain+Fireplace zuerst).
+# tier: recommended | caution | avoid
 NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "rain_fireplace",
         "priority": 1,
+        "tier": "recommended",
         "label_de": "Regen + Kamin",
         "label_en": "Rain + Fireplace",
         "default_topic": "Regen am Fenster und Kaminfeuer zum Schlafen",
@@ -66,6 +70,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "cozy_jazz",
         "priority": 2,
+        "tier": "recommended",
         "label_de": "Cozy Jazz",
         "label_en": "Cozy Jazz",
         "default_topic": "Regnerisches Café mit warmem Jazz zum Entspannen",
@@ -100,6 +105,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "fantasy_worlds",
         "priority": 3,
+        "tier": "recommended",
         "label_de": "Fantasy Worlds",
         "label_en": "Fantasy Worlds",
         "default_topic": "Ruhige Nacht im Mittelalterdorf — Fantasy zum Schlafen",
@@ -133,14 +139,113 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "hint_volume": "fantasy music ~371k (Snapshot)",
         "hint_competition": "mittel (Snapshot ~35)",
     },
+    # --- Weitere Katalog-Einträge: überhitzt (Vorsicht) ---
+    {
+        "id": "white_noise",
+        "priority": 10,
+        "tier": "caution",
+        "label_de": "White Noise",
+        "label_en": "White Noise",
+        "default_topic": "White Noise zum Schlafen",
+        "default_look": (
+            "Abstraktes weiches Rauschen, dunkler Raum, kein Motiv-Fokus, "
+            "keine Personen"
+        ),
+        "keywords": ["white noise", "weißes rauschen", "sleep white noise"],
+        "match_terms": ["white noise", "weisses rauschen", "weißes rauschen"],
+        "avoid_generic": [],
+        "notes_de": (
+            "Überhitzt: sehr hohe Konkurrenz. Eher meiden — "
+            "lieber konkrete Szene (Regen + Kamin)."
+        ),
+        "hint_volume": "hoch (überhitzt)",
+        "hint_competition": "sehr hoch",
+    },
+    {
+        "id": "rain_sounds_generic",
+        "priority": 11,
+        "tier": "caution",
+        "label_de": "Rain Sounds (generisch)",
+        "label_en": "Rain Sounds",
+        "default_topic": "Rain Sounds",
+        "default_look": (
+            "Generischer Regen ohne klaren Ort, flache Atmosphäre, keine Personen"
+        ),
+        "keywords": ["rain sounds", "regen geräusche"],
+        "match_terms": ["rain sounds"],
+        "avoid_generic": [],
+        "notes_de": (
+            "Generisch/überhitzt ohne Sleep- oder Fireplace-Zusatz. "
+            "Besser: „rain sounds for sleeping“ + Kamin-Szene."
+        ),
+        "hint_volume": "hoch (überhitzt)",
+        "hint_competition": "hoch",
+    },
+    {
+        "id": "relaxing_jazz",
+        "priority": 12,
+        "tier": "caution",
+        "label_de": "Relaxing Jazz",
+        "label_en": "Relaxing Jazz",
+        "default_topic": "Relaxing Jazz",
+        "default_look": (
+            "Generische Jazz-Szene ohne klaren Ort, flaches Licht, keine Personen"
+        ),
+        "keywords": ["relaxing jazz"],
+        "match_terms": ["relaxing jazz"],
+        "avoid_generic": [],
+        "notes_de": (
+            "Überhitzt — generisches Keyword. Besser: Cozy Jazz / rainy cafe jazz."
+        ),
+        "hint_volume": "hoch (überhitzt)",
+        "hint_competition": "sehr hoch",
+    },
+    # --- Schwache Fallen (niedrige Konkurrenz, schwaches Volumen) ---
+    {
+        "id": "spaceship_ambience",
+        "priority": 20,
+        "tier": "avoid",
+        "label_de": "Spaceship Ambience",
+        "label_en": "Spaceship Ambience",
+        "default_topic": "Spaceship Ambience zum Schlafen",
+        "default_look": (
+            "Raumschiff-Kajüte, tiefes Motorbrummen, Sterne am Fenster, "
+            "keine Personen"
+        ),
+        "keywords": ["spaceship ambience", "spaceship", "starship bunk"],
+        "match_terms": ["spaceship ambience", "spaceship", "starship"],
+        "avoid_generic": [],
+        "notes_de": (
+            "Schwache Falle: niedrige Konkurrenz, aber schwaches/fallendes Volumen — meiden."
+        ),
+        "hint_volume": "niedrig / fallend",
+        "hint_competition": "niedrig",
+    },
+    {
+        "id": "medieval_tavern_ambience",
+        "priority": 21,
+        "tier": "avoid",
+        "label_de": "Medieval Tavern Ambience",
+        "label_en": "Medieval Tavern Ambience",
+        "default_topic": "Medieval Tavern Ambience",
+        "default_look": (
+            "Mittelalterliche Taverne, Kamin, Holztische, Regen draußen, "
+            "keine Personen"
+        ),
+        "keywords": ["medieval tavern ambience", "tavern ambience"],
+        "match_terms": ["medieval tavern ambience", "medieval tavern"],
+        "avoid_generic": [],
+        "notes_de": (
+            "Schwache Falle: generische Tavern-Ambience ohne Wachstum — "
+            "lieber Fantasy Worlds / mittelalterliches Dorf bei Nacht."
+        ),
+        "hint_volume": "niedrig / fallend",
+        "hint_competition": "niedrig",
+    },
 ]
 
-# Überhitzte / schwache Keywords (Warnung, kein Hard-Block).
-OVERHEATED_TERMS = [
-    "white noise",
-    "rain sounds",  # generisch ohne sleep/fireplace-Zusatz
-    "relaxing jazz",
-]
+# Canonical-Formen für Check + Research-Trends (aus caution/avoid-Einträgen).
+OVERHEATED_TERMS = ["white noise", "rain sounds", "relaxing jazz"]
 WEAK_TRAP_TERMS = [
     "spaceship ambience",
     "spaceship",
@@ -149,13 +254,14 @@ WEAK_TRAP_TERMS = [
 
 
 def list_niches() -> list[dict[str, Any]]:
-    """Public catalog for UI — Rain+Fireplace first."""
+    """Public catalog for UI — recommended first, then caution/avoid."""
     out: list[dict[str, Any]] = []
     for n in sorted(NICHE_CATALOG, key=lambda x: int(x["priority"])):
         out.append(
             {
                 "id": n["id"],
                 "priority": n["priority"],
+                "tier": n.get("tier") or "recommended",
                 "label_de": n["label_de"],
                 "label_en": n["label_en"],
                 "default_topic": n["default_topic"],
@@ -169,7 +275,14 @@ def list_niches() -> list[dict[str, Any]]:
     return out
 
 
+def recommended_niches() -> list[dict[str, Any]]:
+    return [n for n in list_niches() if n.get("tier") == "recommended"]
+
+
 def _score_niche(topic_f: str, niche: dict[str, Any]) -> int:
+    # Nur Top-Nischen für positives Matching (caution/avoid zählen nicht als Treffer).
+    if (niche.get("tier") or "recommended") != "recommended":
+        return 0
     score = 0
     for term in niche.get("match_terms") or []:
         if _fold(term) in topic_f:
@@ -197,7 +310,11 @@ def check_niche(topic: str) -> dict[str, Any]:
         if tf and tf in topic_f:
             # „rain sounds“ allein ohne sleep/fireplace → Warnung
             if term == "rain sounds":
-                if "sleep" not in topic_f and "kamin" not in topic_f and "fireplace" not in topic_f:
+                if (
+                    "sleep" not in topic_f
+                    and "kamin" not in topic_f
+                    and "fireplace" not in topic_f
+                ):
                     traps.append(term)
                     warnings.append(
                         f"„{term}“ ist generisch/überhitzt — lieber Regen+Kamin oder "
@@ -218,13 +335,14 @@ def check_niche(topic: str) -> dict[str, Any]:
                 f"„{term}“: niedrige Konkurrenz, aber schwaches/fallendes Volumen — meiden."
             )
 
+    winners = [n for n in NICHE_CATALOG if (n.get("tier") or "recommended") == "recommended"]
     ranked = sorted(
-        (( _score_niche(topic_f, n), n) for n in NICHE_CATALOG),
+        ((_score_niche(topic_f, n), n) for n in winners),
         key=lambda x: (-x[0], int(x[1]["priority"])),
     )
     best_score, best = ranked[0]
     matched = best if best_score > 0 else None
-    recommended = NICHE_CATALOG[0]  # Rain+Fireplace first
+    recommended = winners[0]  # Rain+Fireplace first
 
     if matched is None:
         warnings.append(
