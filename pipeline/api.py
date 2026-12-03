@@ -759,20 +759,8 @@ def create_run(body: StartBody) -> dict[str, Any]:
     topic = normalize_topic(body.topic)
     body.topic = topic
 
+    # Nischen-Check nur speichern — blockiert create_run nicht mehr.
     niche_check = niches_mod.check_niche(topic)
-    if not niche_check.get("ok") and not body.allow_niche_warning:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "niche_check_warning",
-                "message": (
-                    "Nischen-Check: Thema matched keine empfohlene Nische oder "
-                    "trifft überhitzte/schwache Keywords. "
-                    "Nische wählen oder allow_niche_warning setzen."
-                ),
-                "niche": niche_check,
-            },
-        )
 
     theme = load_theme(theme_id=body.theme_id, topic=topic)
     if body.look.strip():
@@ -839,9 +827,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
         "warnings": niche_check.get("warnings") or [],
         "traps": niche_check.get("traps") or [],
         "source": niche_check.get("source"),
-        "overridden": bool(
-            not niche_check.get("ok") and body.allow_niche_warning
-        ),
+        "overridden": bool(not niche_check.get("ok")),
     }
     manifest.decisions["niche"] = niche_summary
     (run_dir / "meta" / "niche_check.json").write_text(

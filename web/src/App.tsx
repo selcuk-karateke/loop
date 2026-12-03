@@ -733,22 +733,14 @@ export default function App() {
           "Zuerst Live-Recherche und „Thema nehmen“ — dann Run starten.",
         );
       }
-      const check = nicheCheck?.topic === topic.trim()
-        ? nicheCheck
-        : await runNicheCheck(topic);
-      if (check && !check.ok && !allowNicheWarning) {
-        setNicheCheck(check);
-        throw new Error(
-          "Nischen-Check: bitte empfohlene Nische wählen oder „Trotzdem starten“ bestätigen.",
-        );
-      }
+      // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
         topic,
         look,
         minutes,
         // Preview already filled YouTube cache; skip duplicate pull on create
         skip_research: true,
-        allow_niche_warning: Boolean(check && !check.ok && allowNicheWarning),
+        allow_niche_warning: true,
       });
       setRun(created);
       setAllowNicheWarning(false);
@@ -1344,19 +1336,9 @@ export default function App() {
                         ))}
                       </ul>
                       <p className="text-xs text-ash">
-                        Empfehlung: {nicheCheck.recommended_label_de} — „
-                        {nicheCheck.recommended_topic}“
+                        Hinweis: {nicheCheck.recommended_label_de} — „
+                        {nicheCheck.recommended_topic}“ — Run-Start bleibt möglich.
                       </p>
-                      <label className="flex items-center gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={allowNicheWarning}
-                          onChange={(e) =>
-                            setAllowNicheWarning(e.target.checked)
-                          }
-                        />
-                        Trotzdem starten (Warnung bestätigen)
-                      </label>
                     </div>
                   )}
                 </div>
@@ -1725,8 +1707,7 @@ export default function App() {
                   !topic.trim() ||
                   minutes == null ||
                   !topicAccepted ||
-                  !topicPreview ||
-                  Boolean(nicheCheck && !nicheCheck.ok && !allowNicheWarning)
+                  !topicPreview
                 }
                 onClick={startRun}
                 aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
@@ -1737,8 +1718,6 @@ export default function App() {
                     <span className="spinner" aria-hidden />
                     <span>{statusLabel}</span>
                   </>
-                ) : nicheCheck && !nicheCheck.ok && allowNicheWarning ? (
-                  "Trotzdem starten"
                 ) : !topicAccepted ? (
                   "Zuerst Thema nehmen"
                 ) : (
