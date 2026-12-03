@@ -374,7 +374,8 @@ class LookUpdate(BaseModel):
 class ExamplesGenerateBody(BaseModel):
     topic: str = ""
     model: str | None = None
-    per_category: int = Field(default=3, ge=3, le=5)
+    # UI fragt 1 Beispiel pro Kategorie; kurze Themen ohne Mindestlänge 3.
+    per_category: int = Field(default=1, ge=1, le=5)
 
 
 class LookVariantsBody(BaseModel):

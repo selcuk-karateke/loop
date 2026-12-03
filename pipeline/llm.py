@@ -195,7 +195,7 @@ def generate_look_examples(
     per_category: int = 1,
 ) -> dict[str, Any]:
     """Fresh topic/look examples via OpenRouter only — empty list on failure."""
-    per_category = max(3, min(5, int(per_category)))
+    per_category = max(1, min(5, int(per_category)))
 
     if not openrouter_api_key():
         return {
@@ -243,7 +243,7 @@ def generate_look_examples(
         }
 
     examples = _parse_examples_json(result.get("content") or "")
-    if len(examples) < 3:
+    if len(examples) < 1:
         return {
             "ok": False,
             "source": "openrouter",
