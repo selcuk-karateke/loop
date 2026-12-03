@@ -1155,42 +1155,59 @@ export default function App() {
 
             <div className="space-y-3">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Guru-Nischen · je ein Beispiel
+                Guru-Nischen · je ein Themen-Beispiel
               </span>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
                 {niches.length === 0 ? (
                   <p className="text-sm text-ash">Nischen werden geladen…</p>
                 ) : (
-                  niches.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      disabled={busy}
-                      className={`rounded-md border px-3 py-3 text-left text-sm disabled:opacity-40 ${
-                        selectedNicheId === n.id
-                          ? "border-ember text-mist"
-                          : "border-mist/15 text-mist hover:border-ember/50"
-                      }`}
-                      onClick={() => {
-                        setSelectedNicheId(n.id);
-                        setTopic(n.default_topic);
-                        setLook(n.default_look);
-                        setAllowNicheWarning(false);
-                        setNicheCheck(null);
-                        setTopicAccepted(false);
-                        setTopicPreview(null);
-                        // Keine Look-Chip-Liste — nur Textarea mit dem einen Default
-                        setLookOptions([]);
-                        setLooksSource("niche");
-                        setLookSuggestionsOpen(false);
-                      }}
-                    >
-                      <span className="block font-medium">{n.label_de}</span>
-                      <span className="mt-1 block text-xs text-ash">
-                        Beispiel: {n.default_topic}
-                      </span>
-                    </button>
-                  ))
+                  niches.map((n) => {
+                    const exampleTopic =
+                      (n.default_topic || "").trim() || n.label_de;
+                    const snippet = (n.notes_de || "")
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(0, 110);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        data-testid={`niche-example-${n.id}`}
+                        disabled={busy}
+                        className={`rounded-md border px-4 py-3.5 text-left disabled:opacity-40 ${
+                          selectedNicheId === n.id
+                            ? "border-ember bg-ember/10"
+                            : "border-mist/15 bg-panel/40 hover:border-ember/50"
+                        }`}
+                        onClick={() => {
+                          setSelectedNicheId(n.id);
+                          setTopic(exampleTopic);
+                          setLook(n.default_look || "");
+                          setAllowNicheWarning(false);
+                          setNicheCheck(null);
+                          setTopicAccepted(false);
+                          setTopicPreview(null);
+                          // Look-Chips bleiben versteckt — nur Textarea füllen
+                          setLookOptions([]);
+                          setLooksSource("niche");
+                          setLookSuggestionsOpen(false);
+                        }}
+                      >
+                        <span className="block text-[11px] uppercase tracking-[0.14em] text-ash">
+                          {n.label_de}
+                        </span>
+                        <span className="mt-2 block text-sm font-medium leading-snug text-mist">
+                          {exampleTopic}
+                        </span>
+                        {snippet ? (
+                          <span className="mt-2 block text-xs leading-relaxed text-ash">
+                            {snippet}
+                            {(n.notes_de || "").length > 110 ? "…" : ""}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>
