@@ -1165,189 +1165,118 @@ export default function App() {
               </p>
             </div>
 
-            {(() => {
-              const pickNiche = (n: Niche) => {
-                const exampleTopic =
-                  (n.default_topic || "").trim() || n.label_de;
-                setSelectedNicheId(n.id);
-                setTopic(exampleTopic);
-                setLook(n.default_look || "");
-                setAllowNicheWarning(false);
-                setNicheCheck(null);
-                setTopicAccepted(false);
-                setTopicPreview(null);
-                setLookOptions([]);
-                setLooksSource("niche");
-                setLookSuggestionsOpen(false);
-              };
-              const renderNicheCard = (n: Niche) => {
-                const exampleTopic =
-                  (n.default_topic || "").trim() || n.label_de;
-                const live = n.live;
-                const tier = n.tier || "recommended";
-                const tierLabel =
-                  tier === "avoid"
-                    ? "Meiden"
-                    : tier === "caution"
-                      ? "Vorsicht"
-                      : null;
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    data-testid={`niche-example-${n.id}`}
-                    disabled={busy}
-                    className={`rounded-md border px-4 py-3.5 text-left disabled:opacity-40 ${
-                      selectedNicheId === n.id
-                        ? "border-ember bg-ember/10"
-                        : tier === "recommended"
-                          ? "border-mist/15 bg-panel/40 hover:border-ember/50"
-                          : "border-mist/10 bg-panel/20 hover:border-mist/30"
-                    }`}
-                    onClick={() => pickNiche(n)}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] uppercase tracking-[0.14em] text-ash">
-                        {n.label_de}
-                      </span>
-                      {tierLabel ? (
-                        <span
-                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${
-                            tier === "avoid"
-                              ? "bg-ember/20 text-ember"
-                              : "bg-mist/10 text-ash"
-                          }`}
-                        >
-                          {tierLabel}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Nischen
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="niches-live-refresh"
+                  onClick={() =>
+                    wrap(async () => {
+                      const res = await api.listNiches({
+                        live: true,
+                        force: true,
+                      });
+                      setNiches(res.niches ?? []);
+                      setNichesLiveMeta(res.live_scores ?? null);
+                    }, "Nischen live aktualisieren…")
+                  }
+                  className="rounded-md border border-mist/20 px-3 py-1.5 text-xs text-ash hover:text-mist disabled:opacity-40"
+                >
+                  Live aktualisieren
+                </button>
+              </div>
+              {nichesLiveMeta?.quota_exhausted ||
+              nichesLiveMeta?.error_message ? (
+                <p
+                  className="text-xs text-ember"
+                  role="status"
+                  data-testid="niches-live-error"
+                >
+                  {nichesLiveMeta.quota_exhausted ? "Quota · " : ""}
+                  {nichesLiveMeta.error_message}
+                </p>
+              ) : null}
+              <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                {niches.length === 0 ? (
+                  <p className="text-sm text-ash">Nischen werden geladen…</p>
+                ) : (
+                  niches.map((n) => {
+                    const live = n.live;
+                    const oneLine = (n.default_topic || "")
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(0, 56);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        data-testid={`niche-example-${n.id}`}
+                        disabled={busy}
+                        className={`rounded-md border px-3 py-2.5 text-left disabled:opacity-40 ${
+                          selectedNicheId === n.id
+                            ? "border-ember bg-ember/10"
+                            : "border-mist/15 bg-panel/40 hover:border-ember/50"
+                        }`}
+                        onClick={() => {
+                          setSelectedNicheId(n.id);
+                          setTopic(
+                            (n.default_topic || "").trim() || n.label_de,
+                          );
+                          setLook(n.default_look || "");
+                          setAllowNicheWarning(false);
+                          setNicheCheck(null);
+                          setTopicAccepted(false);
+                          setTopicPreview(null);
+                          setLookOptions([]);
+                          setLooksSource("niche");
+                          setLookSuggestionsOpen(false);
+                        }}
+                      >
+                        <span className="block text-sm font-medium text-mist">
+                          {n.label_de}
                         </span>
-                      ) : null}
-                    </span>
-                    <span className="mt-2 block text-sm font-medium leading-snug text-mist">
-                      {exampleTopic}
-                    </span>
-                    {live?.available ? (
-                      <span className="mt-3 block space-y-1 text-xs text-ash">
-                        <span className="flex flex-wrap gap-x-3 gap-y-1 text-mist/90">
+                        <span className="mt-1.5 flex gap-3 font-mono text-[11px] tabular-nums text-ash">
                           <span>
-                            Vol{" "}
-                            {live.volume_0_100 != null
-                              ? `${live.volume_0_100}`
-                              : "—"}
-                            {live.volume_label ? ` (${live.volume_label})` : ""}
+                            V{" "}
+                            <span className="text-mist">
+                              {live?.available && live.volume_0_100 != null
+                                ? live.volume_0_100
+                                : "—"}
+                            </span>
                           </span>
                           <span>
-                            Konkurrenz{" "}
-                            {live.competition_0_100 != null
-                              ? `${live.competition_0_100}`
-                              : "—"}
-                            {live.competition_label
-                              ? ` (${live.competition_label})`
-                              : ""}
+                            K{" "}
+                            <span className="text-mist">
+                              {live?.available && live.competition_0_100 != null
+                                ? live.competition_0_100
+                                : "—"}
+                            </span>
                           </span>
                           <span>
-                            Wachstum{" "}
-                            {live.growth_0_100 != null
-                              ? `${live.growth_0_100}`
-                              : "—"}
-                            {live.growth_label ? ` (${live.growth_label})` : ""}
+                            W{" "}
+                            <span className="text-mist">
+                              {live?.available && live.growth_0_100 != null
+                                ? live.growth_0_100
+                                : "—"}
+                            </span>
                           </span>
                         </span>
-                        <span className="block text-[11px] text-ash">
-                          {live.avg_views != null
-                            ? `Ø ${live.avg_views.toLocaleString("de-DE")} Views`
-                            : "keine Views"}
-                          {live.video_count != null
-                            ? ` · ${live.video_count} Treffer`
-                            : ""}
-                          {live.live
-                            ? " · Live"
-                            : live.from_cache
-                              ? " · Cache"
-                              : ""}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="mt-3 block text-xs text-ember/90">
-                        {live?.error ||
-                          nichesLiveMeta?.error_message ||
-                          "Keine Live-Zahlen"}
-                      </span>
-                    )}
-                  </button>
-                );
-              };
-              const recommended = niches.filter(
-                (n) => !n.tier || n.tier === "recommended",
-              );
-              const others = niches.filter(
-                (n) => n.tier && n.tier !== "recommended",
-              );
-              return (
-                <div className="space-y-6">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                      Empfohlene Nischen · Live-Bewertung
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      data-testid="niches-live-refresh"
-                      onClick={() =>
-                        wrap(async () => {
-                          const res = await api.listNiches({
-                            live: true,
-                            force: true,
-                          });
-                          setNiches(res.niches ?? []);
-                          setNichesLiveMeta(res.live_scores ?? null);
-                        }, "Nischen live aktualisieren…")
-                      }
-                      className="rounded-md border border-mist/20 px-3 py-1.5 text-xs text-ash hover:text-mist disabled:opacity-40"
-                    >
-                      Live aktualisieren
-                    </button>
-                  </div>
-                  {nichesLiveMeta?.quota_exhausted ||
-                  nichesLiveMeta?.error_message ? (
-                    <p
-                      className="rounded-md border border-ember/40 bg-ember/10 px-3 py-2 text-sm text-mist"
-                      role="status"
-                      data-testid="niches-live-error"
-                    >
-                      {nichesLiveMeta.quota_exhausted
-                        ? "YouTube-Quota aufgebraucht — keine Snapshot-Zahlen als Ersatz. "
-                        : ""}
-                      {nichesLiveMeta.error_message}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-ash">
-                      Volumen, Konkurrenz und Wachstum aus Live-YouTube-Suche
-                      (Views) — keine festen Snapshot-Zahlen.
-                      {nichesLiveMeta?.scored_count != null
-                        ? ` · ${nichesLiveMeta.scored_count} bewertet`
-                        : ""}
-                    </p>
-                  )}
-                  <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
-                    {niches.length === 0 ? (
-                      <p className="text-sm text-ash">Nischen werden geladen…</p>
-                    ) : (
-                      recommended.map(renderNicheCard)
-                    )}
-                  </div>
-                  {others.length > 0 ? (
-                    <div className="space-y-3">
-                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                        Weitere Nischen · Vorsicht / meiden
-                      </span>
-                      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-                        {others.map(renderNicheCard)}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })()}
+                        {oneLine ? (
+                          <span className="mt-1 block truncate text-[11px] text-ash">
+                            {oneLine}
+                            {(n.default_topic || "").length > 56 ? "…" : ""}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
 
             <div className="space-y-5">
               <label className="block space-y-2">

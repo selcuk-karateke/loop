@@ -264,7 +264,6 @@ export type NicheLiveScores = {
 export type Niche = {
   id: string;
   priority: number;
-  tier?: "recommended" | "caution" | "avoid" | string;
   label_de: string;
   label_en: string;
   live_keyword?: string;

@@ -657,8 +657,6 @@ def _trend_specs() -> list[dict[str, Any]]:
 
     specs: list[dict[str, Any]] = []
     for niche in NICHE_CATALOG:
-        if (niche.get("tier") or "recommended") != "recommended":
-            continue
         keyword = (
             _TREND_KEYWORD_BY_NICHE.get(str(niche.get("id")))
             or niche.get("live_keyword")
@@ -669,7 +667,7 @@ def _trend_specs() -> list[dict[str, Any]]:
         specs.append(
             {
                 "keyword": str(keyword),
-                "role": "winner",
+                "role": "niche",
                 "niche_id": niche.get("id"),
                 "label": niche.get("label_en") or keyword,
                 "snapshot": None,
@@ -771,7 +769,6 @@ def fetch_live_niche_scores(*, force_refresh: bool = True) -> dict[str, Any]:
             rows.append(
                 {
                     "id": niche["id"],
-                    "tier": niche.get("tier") or "recommended",
                     "label_de": niche["label_de"],
                     "label_en": niche["label_en"],
                     "live_keyword": niche.get("live_keyword")
@@ -816,7 +813,6 @@ def fetch_live_niche_scores(*, force_refresh: bool = True) -> dict[str, Any]:
         ).strip()
         base = {
             "id": niche["id"],
-            "tier": niche.get("tier") or "recommended",
             "label_de": niche["label_de"],
             "label_en": niche["label_en"],
             "live_keyword": kw,

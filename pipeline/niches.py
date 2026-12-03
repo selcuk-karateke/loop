@@ -22,13 +22,12 @@ def _fold(text: str) -> str:
     )
 
 
-# Struktur-Katalog (Labels + Keywords). Keine Volumen-/Konkurrenz-Zahlen.
-# tier: recommended | caution | avoid — organisatorisch; Live-Scores überschreiben die UI.
+# Struktur-Katalog (Labels + Keywords). Keine Volumen-/Konkurrenz-Zahlen,
+# keine Bewertungs-Kategorien (Empfohlen/Vorsicht/Meiden).
 NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "rain_fireplace",
         "priority": 1,
-        "tier": "recommended",
         "label_de": "Regen + Kamin",
         "label_en": "Rain + Fireplace",
         "live_keyword": "rain fireplace sleep",
@@ -65,7 +64,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "cozy_jazz",
         "priority": 2,
-        "tier": "recommended",
         "label_de": "Cozy Jazz",
         "label_en": "Cozy Jazz",
         "live_keyword": "cozy jazz rain",
@@ -97,7 +95,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "fantasy_worlds",
         "priority": 3,
-        "tier": "recommended",
         "label_de": "Fantasy Worlds",
         "label_en": "Fantasy Worlds",
         "live_keyword": "fantasy sleep ambience",
@@ -131,7 +128,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "white_noise",
         "priority": 10,
-        "tier": "caution",
         "label_de": "White Noise",
         "label_en": "White Noise",
         "live_keyword": "white noise sleep",
@@ -147,7 +143,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "rain_sounds_generic",
         "priority": 11,
-        "tier": "caution",
         "label_de": "Rain Sounds (generisch)",
         "label_en": "Rain Sounds",
         "live_keyword": "rain sounds",
@@ -164,7 +159,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "relaxing_jazz",
         "priority": 12,
-        "tier": "caution",
         "label_de": "Relaxing Jazz",
         "label_en": "Relaxing Jazz",
         "live_keyword": "relaxing jazz",
@@ -179,7 +173,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "spaceship_ambience",
         "priority": 20,
-        "tier": "avoid",
         "label_de": "Spaceship Ambience",
         "label_en": "Spaceship Ambience",
         "live_keyword": "spaceship ambience",
@@ -195,7 +188,6 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     {
         "id": "medieval_tavern_ambience",
         "priority": 21,
-        "tier": "avoid",
         "label_de": "Medieval Tavern Ambience",
         "label_en": "Medieval Tavern Ambience",
         "live_keyword": "medieval tavern ambience",
@@ -221,14 +213,13 @@ WEAK_TRAP_TERMS = [
 
 
 def list_niches() -> list[dict[str, Any]]:
-    """Public catalog for UI — no frozen volume/competition numbers."""
+    """Public catalog for UI — flat list, no category labels."""
     out: list[dict[str, Any]] = []
     for n in sorted(NICHE_CATALOG, key=lambda x: int(x["priority"])):
         out.append(
             {
                 "id": n["id"],
                 "priority": n["priority"],
-                "tier": n.get("tier") or "recommended",
                 "label_de": n["label_de"],
                 "label_en": n["label_en"],
                 "live_keyword": n.get("live_keyword") or n["default_topic"],
@@ -236,7 +227,6 @@ def list_niches() -> list[dict[str, Any]]:
                 "default_look": n["default_look"],
                 "keywords": list(n["keywords"]),
                 "notes_de": n["notes_de"],
-                # Explicitly null — UI must use live scores, never snapshots
                 "hint_volume": None,
                 "hint_competition": None,
             }
@@ -244,13 +234,12 @@ def list_niches() -> list[dict[str, Any]]:
     return out
 
 
-def recommended_niches() -> list[dict[str, Any]]:
-    return [n for n in list_niches() if n.get("tier") == "recommended"]
+def default_niche() -> dict[str, Any]:
+    """Priority-1 catalog entry (Regen + Kamin) as structural default."""
+    return sorted(NICHE_CATALOG, key=lambda x: int(x["priority"]))[0]
 
 
 def _score_niche(topic_f: str, niche: dict[str, Any]) -> int:
-    if (niche.get("tier") or "recommended") != "recommended":
-        return 0
     score = 0
     for term in niche.get("match_terms") or []:
         if _fold(term) in topic_f:
@@ -290,7 +279,7 @@ def check_niche(topic: str) -> dict[str, Any]:
             else:
                 traps.append(term)
                 warnings.append(
-                    f"„{term}“ oft überhitzt — empfohlene Nische wählen und "
+                    f"„{term}“ oft überhitzt — anderes Keyword wählen und "
                     "Live-Konkurrenz prüfen."
                 )
 
@@ -302,37 +291,33 @@ def check_niche(topic: str) -> dict[str, Any]:
                 f"„{term}“: oft schwaches Volumen — Live-Bewertung prüfen."
             )
 
-    winners = [
-        n for n in NICHE_CATALOG if (n.get("tier") or "recommended") == "recommended"
-    ]
     ranked = sorted(
-        ((_score_niche(topic_f, n), n) for n in winners),
+        ((_score_niche(topic_f, n), n) for n in NICHE_CATALOG),
         key=lambda x: (-x[0], int(x[1]["priority"])),
     )
     best_score, best = ranked[0]
     matched = best if best_score > 0 else None
-    recommended = winners[0]
+    fallback = default_niche()
 
     if matched is None:
         warnings.append(
-            "Keine empfohlene Nische erkannt — Default „Regen + Kamin“ empfohlen. "
+            "Kein Katalog-Match — Default „Regen + Kamin“. "
             "Live-Bewertung vor dem Run prüfen."
         )
 
     ok = matched is not None and not traps
+    pick = matched or fallback
     return {
         "ok": ok,
         "topic": topic_n,
         "matched_niche_id": matched["id"] if matched else None,
         "matched_label_de": matched["label_de"] if matched else None,
         "match_score": best_score if matched else 0,
-        "recommended_niche_id": recommended["id"],
-        "recommended_label_de": recommended["label_de"],
-        "recommended_topic": recommended["default_topic"],
-        "recommended_look": recommended["default_look"],
-        "keywords_suggested": list(
-            (matched or recommended).get("keywords") or []
-        )[:6],
+        "recommended_niche_id": pick["id"],
+        "recommended_label_de": pick["label_de"],
+        "recommended_topic": pick["default_topic"],
+        "recommended_look": pick["default_look"],
+        "keywords_suggested": list(pick.get("keywords") or [])[:6],
         "warnings": warnings,
         "traps": traps,
         "source": "niche_catalog_v1",
