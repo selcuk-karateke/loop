@@ -68,7 +68,7 @@ Bei Quota-Erschöpfung: Upload schlägt mit klarer API-Fehlermeldung fehl; Reche
 
 `pipeline/research.py` → `fetch_google_trends_proxy` holt über **pytrends** das relative Interesse (Skala **0–100**) für die Gewinner-Nischen Rain+Fireplace, Cozy Jazz, Fantasy Worlds und die überhitzten Keywords white noise, rain sounds, relaxing jazz. Filter `gprop=youtube`, solange Google dort ein Signal liefert; sonst Web-Suche.
 
-Das ist **kein** Suchvolumen und **keine** Keyword-Planner-Zahl. 100 ist nur der Peak in diesem Vergleichsset im Fenster `today 3-m`. Die Guru-Snapshot-Zahlen in der UI bleiben getrennt daneben stehen.
+Das ist **kein** Suchvolumen und **keine** Keyword-Planner-Zahl. 100 ist nur der Peak in diesem Vergleichsset im Fenster `today 3-m`. Die Snapshot-Zahlen der empfohlenen Nischen in der UI bleiben getrennt daneben stehen.
 
 Punkte liegen pro Keyword und Datum in Postgres (`google_trends_proxy`) und unter `cache/google_trends/proxy.json` (TTL 7 Tage, wie der YouTube-Suchcache). Die Recherche-UI kennzeichnet die Spalte ausdrücklich als relativen Proxy.
 

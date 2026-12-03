@@ -727,7 +727,7 @@ export default function App() {
       if (check && !check.ok && !allowNicheWarning) {
         setNicheCheck(check);
         throw new Error(
-          "Nischen-Check: bitte Guru-Nische wählen oder „Trotzdem starten“ bestätigen.",
+          "Nischen-Check: bitte empfohlene Nische wählen oder „Trotzdem starten“ bestätigen.",
         );
       }
       const created = await api.createRun({
@@ -1155,7 +1155,7 @@ export default function App() {
 
             <div className="space-y-3">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Guru-Nischen · je ein Themen-Beispiel
+                Empfohlene Nischen · je ein Themen-Beispiel
               </span>
               <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-3">
                 {niches.length === 0 ? (

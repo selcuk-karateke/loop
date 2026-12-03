@@ -583,20 +583,20 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
 
 @app.get("/api/niches")
 def api_niches() -> dict[str, Any]:
-    """Guru-Nischen-Katalog — Rain+Fireplace zuerst. Snapshot-Hinweise, keine Live-API."""
+    """Empfohlene Nischen — Rain+Fireplace zuerst. Snapshot-Hinweise, keine Live-API."""
     return {
         "niches": niches_mod.list_niches(),
         "default_niche_id": "rain_fireplace",
         "note": (
             "Vor dem Run Keyword-/Nischen-Check (/api/niches/check). "
-            "Zahlen = Snapshot aus der Guru-Formel."
+            "Zahlen = Snapshot-Hinweise aus dem Nischenkatalog."
         ),
     }
 
 
 @app.post("/api/niches/check")
 def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
-    """Keyword-/Nischen-Check vor Run — matched Guru-Nische oder empfiehlt Regen+Kamin."""
+    """Keyword-/Nischen-Check vor Run — matched empfohlene Nische oder empfiehlt Regen+Kamin."""
     topic = str(body.topic or "").strip()
     if not topic:
         raise HTTPException(400, "Thema fehlt")
@@ -720,7 +720,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
             detail={
                 "code": "niche_check_warning",
                 "message": (
-                    "Nischen-Check: Thema matched keine Guru-Nische oder "
+                    "Nischen-Check: Thema matched keine empfohlene Nische oder "
                     "trifft überhitzte/schwache Keywords. "
                     "Nische wählen oder allow_niche_warning setzen."
                 ),

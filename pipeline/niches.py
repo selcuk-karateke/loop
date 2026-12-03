@@ -1,6 +1,6 @@
-"""Guru-Nischen für Sleep/Ambient — Defaults vor dem Run (kein Live-Keyword-Planner).
+"""Empfohlene Nischen für Sleep/Ambient — Defaults vor dem Run (kein Live-Keyword-Planner).
 
-Quellenangabe: Creator-Formel (Rain+Fireplace / Cozy Jazz / Fantasy Worlds).
+Katalog: Rain+Fireplace / Cozy Jazz / Fantasy Worlds.
 Zahlen sind Snapshot-Hinweise zum Abgleich, keine Live-API.
 """
 
@@ -135,7 +135,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
-# Überhitzte / schwache Keywords aus der Guru-Formel (Warnung, kein Hard-Block).
+# Überhitzte / schwache Keywords (Warnung, kein Hard-Block).
 OVERHEATED_TERMS = [
     "white noise",
     "rain sounds",  # generisch ohne sleep/fireplace-Zusatz
@@ -184,8 +184,8 @@ def _score_niche(topic_f: str, niche: dict[str, Any]) -> int:
 def check_niche(topic: str) -> dict[str, Any]:
     """
     Keyword-/Nischen-Check vor Run.
-    ok=True wenn eine Guru-Nische matched und keine Falle.
-    warnungen bei überhitzt/schwach; recommended = Rain+Fireplace wenn nichts matcht.
+    ok=True wenn eine empfohlene Nische matched und keine Falle.
+    Warnungen bei überhitzt/schwach; recommended = Rain+Fireplace wenn nichts matcht.
     """
     topic_n = normalize_topic(topic)
     topic_f = _fold(topic_n)
@@ -206,7 +206,8 @@ def check_niche(topic: str) -> dict[str, Any]:
             else:
                 traps.append(term)
                 warnings.append(
-                    f"„{term}“ gilt als überhitzt (hohe Konkurrenz) — Guru-Nische wählen."
+                    f"„{term}“ gilt als überhitzt (hohe Konkurrenz) — "
+                    "empfohlene Nische wählen."
                 )
 
     for term in WEAK_TRAP_TERMS:
@@ -227,7 +228,7 @@ def check_niche(topic: str) -> dict[str, Any]:
 
     if matched is None:
         warnings.append(
-            "Keine Guru-Nische erkannt — Default „Regen + Kamin“ empfohlen "
+            "Keine empfohlene Nische erkannt — Default „Regen + Kamin“ empfohlen "
             "(hohes Volumen, niedrigere Konkurrenz, Saison)."
         )
 
@@ -247,5 +248,5 @@ def check_niche(topic: str) -> dict[str, Any]:
         )[:6],
         "warnings": warnings,
         "traps": traps,
-        "source": "guru_niche_catalog_v1",
+        "source": "niche_catalog_v1",
     }
