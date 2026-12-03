@@ -131,6 +131,8 @@ export default function App() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<string | null>(null);
+  const [jobProgress, setJobProgress] = useState<number | null>(null);
+  const [jobProgressStep, setJobProgressStep] = useState<string | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
   /** Immediate UI label — set with flushSync on click, before any await. */
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -321,7 +323,18 @@ export default function App() {
         if (cancelled) return;
         transientFails = 0;
         setJobStatus(job.status);
+        const pct =
+          typeof job.progress_percent === "number"
+            ? job.progress_percent
+            : typeof job.progress === "number"
+              ? job.progress
+              : null;
+        if (pct != null) setJobProgress(Math.max(0, Math.min(100, pct)));
+        const stepLabel = job.progress_step || job.step || null;
+        if (stepLabel) setJobProgressStep(stepLabel);
         if (job.status === "completed") {
+          setJobProgress(100);
+          setJobProgressStep(stepLabel || "Langvideo fertig");
           const fresh = await api.getRun(run!.run_id);
           setRun(fresh);
           const out = await api.output(fresh.run_id);
@@ -359,6 +372,38 @@ export default function App() {
       cancelled = true;
     };
   }, [jobId, run]);
+
+  // Resume Langvideo progress if the run already has a full_job_id
+  useEffect(() => {
+    if (step !== 6 || !run?.run_id) return;
+    const existing = run.wizard?.full_job_id;
+    if (!existing || jobId) return;
+    let cancelled = false;
+    void api
+      .job(existing)
+      .then((job) => {
+        if (cancelled) return;
+        if (job.status === "queued" || job.status === "running") {
+          setJobId(job.id);
+          setJobStatus(job.status);
+          setJobBusy(true);
+          const pct =
+            typeof job.progress_percent === "number"
+              ? job.progress_percent
+              : typeof job.progress === "number"
+                ? job.progress
+                : 60;
+          setJobProgress(pct);
+          setJobProgressStep(
+            job.progress_step || job.step || "Final-Mix läuft",
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [step, run?.run_id, run?.wizard?.full_job_id, jobId]);
 
   // Step 7: load export + OAuth status (OAuth panel is always shown; output may be gated)
   useEffect(() => {
@@ -800,6 +845,14 @@ export default function App() {
       setJobId(res.job.id);
       setJobStatus(res.job.status);
       setJobBusy(true);
+      const pct =
+        typeof res.job.progress_percent === "number"
+          ? res.job.progress_percent
+          : typeof res.job.progress === "number"
+            ? res.job.progress
+            : 60;
+      setJobProgress(pct);
+      setJobProgressStep(res.job.progress_step || "Final-Mix vorbereiten");
     }, "Langvideo starten…");
 
   const pickThumb = (id: string) =>
@@ -2346,6 +2399,49 @@ export default function App() {
                 />
               </div>
             ) : null}
+            {(jobBusy || jobId || (jobProgress != null && jobProgress > 0)) &&
+            (jobStatus === "queued" ||
+              jobStatus === "running" ||
+              jobBusy) ? (
+              <div
+                className="space-y-3 rounded-md border border-ember/40 bg-ember/10 px-5 py-6"
+                data-testid="full-job-progress"
+                role="status"
+                aria-live="polite"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={jobProgress ?? 0}
+              >
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-ember">
+                      Langvideo-Fortschritt
+                    </p>
+                    <p className="mt-1 text-sm text-mist">
+                      {jobProgressStep ||
+                        (jobStatus === "queued"
+                          ? "In Warteschlange"
+                          : "Final-Mix läuft")}
+                    </p>
+                  </div>
+                  <p className="font-display text-4xl text-glow">
+                    {Math.round(jobProgress ?? 0)}%
+                  </p>
+                </div>
+                <div className="h-4 w-full overflow-hidden rounded-full bg-ink/60">
+                  <div
+                    className="h-full rounded-full bg-ember transition-[width] duration-500 ease-out"
+                    style={{
+                      width: `${Math.max(2, Math.min(100, jobProgress ?? 0))}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-xs text-ash">
+                  Status: {jobStatus ?? "…"}
+                  {jobId ? ` · Job ${jobId.slice(0, 8)}…` : ""}
+                </p>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2367,25 +2463,18 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || run.wizard.loop_final_approved !== true}
+                disabled={
+                  busy ||
+                  jobBusy ||
+                  run.wizard.loop_final_approved !== true
+                }
                 onClick={startFull}
                 aria-busy={busy && Boolean(statusLabel?.includes("Langvideo"))}
                 className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                {busy &&
-                (statusLabel?.includes("Langvideo") || jobBusy) ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel ?? `Langvideo… (${jobStatus})`}</span>
-                  </>
-                ) : (
-                  "Langvideo starten"
-                )}
+                Langvideo starten
               </button>
             </div>
-            {jobStatus ? (
-              <p className="text-sm text-ash">Job-Status: {jobStatus}</p>
-            ) : null}
             <Nav busy={busy} onBack={() => setStep(5)} hideNext />
           </section>
         )}

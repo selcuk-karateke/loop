@@ -802,7 +802,14 @@ export const api = {
     ),
   full: (runId: string) =>
     request<{
-      job: { id: string; status: string; minutes: number };
+      job: {
+        id: string;
+        status: string;
+        minutes: number;
+        progress?: number;
+        progress_percent?: number;
+        progress_step?: string;
+      };
       run: RunPayload;
     }>(`/api/runs/${runId}/full`, { method: "POST" }, "Langvideo starten…"),
   /** Quiet poll — no activity error spam on transient Failed to fetch. */
@@ -813,6 +820,11 @@ export const api = {
       error?: string;
       result?: unknown;
       run_id?: string;
+      kind?: string;
+      progress?: number;
+      progress_percent?: number;
+      progress_step?: string;
+      step?: string;
     }>(`/api/jobs/${jobId}`),
   output: (runId: string, allowSample = false) =>
     request<{

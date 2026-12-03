@@ -199,6 +199,56 @@ def _persist_job(job_id: str) -> None:
         loop_db.upsert_job(snapshot)
 
 
+def _set_job_progress(
+    job_id: str,
+    percent: int,
+    *,
+    step: str | None = None,
+) -> None:
+    """Update coarse job progress (0–100) for UI polling."""
+    pct = max(0, min(100, int(percent)))
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return
+        job["progress"] = pct
+        job["progress_percent"] = pct
+        if step:
+            job["progress_step"] = step
+            job["step"] = step
+    _persist_job(job_id)
+
+
+def _pipeline_base_progress(manifest: RunManifest) -> tuple[int, str]:
+    """
+    Coarse percent from finished pipeline gates before/during Langvideo.
+    Scene → Audio → Loop/Final → Full mix.
+    """
+    wizard = _wizard(manifest)
+    run_dir = Path(manifest.run_dir)
+    if wizard.get("scene_selected"):
+        base, label = 20, "Szene fertig"
+    else:
+        return 5, "Szene ausstehend"
+    if wizard.get("audio_approved") is True:
+        base, label = 40, "Audio fertig"
+    else:
+        return base, label
+    has_loop = (run_dir / "raw" / "loop.mp4").exists() or (
+        run_dir / "raw" / "loop_1080p.mp4"
+    ).exists()
+    has_final = (run_dir / "preview" / "final_loop_1080p.mp4").exists() or bool(
+        wizard.get("loop_final_approved")
+    )
+    if has_loop or has_final:
+        base, label = 55, "Loop fertig"
+    else:
+        return base, label
+    if wizard.get("loop_final_approved") is True:
+        base, label = 60, "Final-Loop freigegeben — Final-Mix vorbereiten"
+    return base, label
+
+
 def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     """
     Run long work in a daemon thread; return immediately with a pollable job.
@@ -1968,11 +2018,26 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
     _persist_job(job_id)
     try:
         manifest = load_manifest(ROOT / "runs" / run_id)
+        base_pct, base_label = _pipeline_base_progress(manifest)
+        _set_job_progress(job_id, max(base_pct, 60), step=base_label)
+
+        def on_progress(percent: int, step: str) -> None:
+            # Keep pipeline gates as floor; map build_full 0–100 into 60–99
+            mapped = 60 + int(round(max(0, min(100, percent)) * 0.39))
+            _set_job_progress(job_id, mapped, step=step)
+
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-        result = build_full(manifest, theme, minutes=minutes)
+        _set_job_progress(job_id, 65, step="Final-Mix läuft — Audio-Bett")
+        result = build_full(
+            manifest, theme, minutes=minutes, on_progress=on_progress
+        )
+        _set_job_progress(job_id, 100, step="Langvideo fertig")
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "completed"
             JOBS[job_id]["result"] = result
+            JOBS[job_id]["progress"] = 100
+            JOBS[job_id]["progress_percent"] = 100
+            JOBS[job_id]["progress_step"] = "Langvideo fertig"
         manifest = load_manifest(ROOT / "runs" / run_id)
         # Ensure package copy (title/description from topic) after full
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
@@ -1985,6 +2050,8 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "failed"
             JOBS[job_id]["error"] = _redact_error(str(exc))
+            if JOBS[job_id].get("progress") is None:
+                JOBS[job_id]["progress"] = JOBS[job_id].get("progress_percent") or 0
     with _JOBS_LOCK:
         JOBS[job_id]["finished_at"] = _now()
     _persist_job(job_id)
@@ -2025,6 +2092,7 @@ def make_full(run_id: str) -> dict[str, Any]:
         )
     minutes = manifest.duration_minutes or FULL_MINUTES_DEFAULT
     job_id = str(uuid.uuid4())
+    base_pct, base_label = _pipeline_base_progress(manifest)
     with _JOBS_LOCK:
         JOBS[job_id] = {
             "id": job_id,
@@ -2033,6 +2101,10 @@ def make_full(run_id: str) -> dict[str, Any]:
             "status": "queued",
             "minutes": minutes,
             "created_at": _now(),
+            "progress": base_pct,
+            "progress_percent": base_pct,
+            "progress_step": base_label,
+            "step": base_label,
         }
         job_view = dict(JOBS[job_id])
     _persist_job(job_id)
@@ -2060,6 +2132,51 @@ def get_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(404, "Job not found")
     if isinstance(out.get("error"), str):
         out["error"] = _redact_error(out["error"])
+
+    # Coarse fallback percent when workers did not write progress yet
+    status = str(out.get("status") or "")
+    pct = out.get("progress_percent")
+    if pct is None:
+        pct = out.get("progress")
+    if pct is None:
+        if status == "queued":
+            pct = 5
+            step = out.get("progress_step") or "In Warteschlange"
+        elif status == "running":
+            pct = 70
+            step = out.get("progress_step") or "Final-Mix läuft"
+        elif status == "completed":
+            pct = 100
+            step = out.get("progress_step") or "Fertig"
+        elif status == "failed":
+            pct = int(out.get("progress") or 0)
+            step = out.get("progress_step") or "Fehlgeschlagen"
+        else:
+            pct = 0
+            step = out.get("progress_step") or status
+        out["progress"] = pct
+        out["progress_percent"] = pct
+        out["progress_step"] = step
+    else:
+        out["progress"] = int(pct)
+        out["progress_percent"] = int(pct)
+        if not out.get("progress_step"):
+            out["progress_step"] = out.get("step") or status
+
+    # For Langvideo: blend in pipeline gates from the run when progress is low
+    if out.get("kind") == "full" and out.get("run_id") and status in {
+        "queued",
+        "running",
+    }:
+        try:
+            manifest = _load(str(out["run_id"]))
+            base_pct, base_label = _pipeline_base_progress(manifest)
+            if int(out.get("progress_percent") or 0) < base_pct:
+                out["progress"] = base_pct
+                out["progress_percent"] = base_pct
+                out["progress_step"] = base_label
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

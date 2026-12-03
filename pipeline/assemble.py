@@ -647,18 +647,34 @@ def build_final_loop(
     }
 
 
-def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) -> dict[str, Any]:
+def build_full(
+    manifest: RunManifest,
+    theme: Theme,
+    minutes: int | None = None,
+    on_progress: Any | None = None,
+) -> dict[str, Any]:
     """
     Extend the approved short 1080p unit without re-encoding video.
     Music is mixed on its own bed length (separate takt), then muxed.
+    Optional on_progress(percent: int, step: str) for UI job polling.
     """
+    def _progress(percent: int, step: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(int(percent), str(step))
+        except Exception:  # noqa: BLE001 — progress must never break render
+            pass
+
     run_dir = Path(manifest.run_dir)
+    _progress(5, "Assets prüfen")
     assets = discover_assets(run_dir)
     gaps = asset_gaps(assets)
     if gaps:
         raise FileNotFoundError("Missing raw assets for full render:\n- " + "\n- ".join(gaps))
 
     if bool((theme.music or {}).get("enabled", True)):
+        _progress(15, "Musik-Bett sicherstellen")
         ensure_music_bed(
             run_dir, theme, topic=manifest.topic, seed=manifest.run_id
         )
@@ -678,6 +694,7 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     )
 
     # Audio bed: ambience + music (music loops on its own file period inside mix)
+    _progress(35, "Final-Mix — Ambiente + Musik mischen")
     bed_path = run_dir / "full" / "ambient_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -688,6 +705,7 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     )
 
     # Prefer approved final unit (encoded once); else build unit now
+    _progress(55, "1080p-Loop-Einheit vorbereiten")
     unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
     if not unit.exists():
         loop_src = assets["loop"]
@@ -696,11 +714,13 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
             loop_src = hf_1080
         ffmpeg_ops.encode_unit_1080p_video_only(loop_src, unit, crf=18)
 
+    _progress(70, "Langvideo aneinanderreihen (stream copy)")
     unit_dur = ffmpeg_ops.media_duration(unit)
     times = max(1, int(target_seconds / max(unit_dur, 0.1)) + 1)
     video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
     ffmpeg_ops.concat_stream_copy(unit, video_long, times=times)
 
+    _progress(85, "Final-Mix — Video + Audio muxen")
     full_path = run_dir / "full" / f"full_{minutes}min_1080p.mp4"
     ffmpeg_ops.mux_video_copy_with_audio(
         video=video_long,
@@ -709,6 +729,7 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
         duration_seconds=float(target_seconds),
     )
 
+    _progress(95, "Thumbnail + Ausgabe speichern")
     thumb_src = assets.get("thumbnail") or assets["scene"]
     thumb_out = run_dir / "out" / "thumbnail.png"
     ffmpeg_ops.extract_thumbnail(thumb_src, thumb_out)
@@ -719,6 +740,7 @@ def build_full(manifest: RunManifest, theme: Theme, minutes: int | None = None) 
     manifest.stage = Stage.full
     write_package_copy(manifest, theme)
     save_manifest(manifest)
+    _progress(100, "Langvideo fertig")
     return {
         "full": str(full_path),
         "minutes": minutes,
