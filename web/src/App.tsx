@@ -16,7 +16,6 @@ import {
   subscribeActivity,
   type AccessStatus,
   type AudioOption,
-  type Example,
   type Niche,
   type NicheCheck,
   type ResearchPreview,
@@ -113,7 +112,6 @@ function LiveGainAudio({
 export default function App() {
   const activity = useSyncExternalStore(subscribeActivity, getActivity, getActivity);
   const [step, setStep] = useState(1);
-  const [examples, setExamples] = useState<Example[]>([]);
   const [lookOptions, setLookOptions] = useState<string[]>([]);
   const [looksSource, setLooksSource] = useState<string | null>(null);
   const [lookSuggestionsOpen, setLookSuggestionsOpen] = useState(false);
@@ -161,8 +159,6 @@ export default function App() {
   } | null>(null);
   const [musicGainDb, setMusicGainDb] = useState<number | null>(null);
   const [access, setAccess] = useState<AccessStatus | null>(null);
-  const [examplesSource, setExamplesSource] = useState<string>("openrouter");
-  const [examplesModel, setExamplesModel] = useState<string | null>(null);
   const [testMode, setTestMode] = useState(false);
   const [mainPanel, setMainPanel] = useState<"pipeline" | "connections">(
     "pipeline",
@@ -220,8 +216,9 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
+    // Struktur zuerst (kein YouTube-Quota-Hang) — Live-Scores nur auf Knopfdruck
     api
-      .listNiches({ live: true, force: false })
+      .listNiches({ live: false, force: false })
       .then((res) => {
         setNiches(res.niches ?? []);
         setNichesLiveMeta(res.live_scores ?? null);
@@ -230,13 +227,9 @@ export default function App() {
         setNiches([]);
         setNichesLiveMeta({
           ok: false,
-          error_message: "Nischen/Live-Scores konnten nicht geladen werden.",
+          error_message: "Nischen konnten nicht geladen werden.",
         });
       });
-    // KI-Beispiele nicht beim Öffnen laden — optional per Button, max. 1 pro Kategorie
-    setExamples([]);
-    setExamplesSource("idle");
-    setExamplesModel(null);
     api
       .preferredRun()
       .then((latest) => {
@@ -1305,8 +1298,12 @@ export default function App() {
                   <button
                     type="button"
                     data-testid="accept-topic-btn"
-                    disabled={busy || !topic.trim()}
-                    onClick={() => setTopicAccepted(true)}
+                    disabled={!topic.trim()}
+                    onClick={() => {
+                      setTopicAccepted(true);
+                      setLocalError(null);
+                      clearActivityError();
+                    }}
                     className={`rounded-md border px-4 py-2 text-sm ${
                       topicAccepted
                         ? "border-ember/60 bg-ember/20 text-ember"
@@ -1426,70 +1423,6 @@ export default function App() {
               </details>
             </div>
 
-            <details className="rounded-md border border-mist/10 bg-panel/30 px-4 py-3">
-              <summary className="cursor-pointer text-sm text-ash hover:text-mist">
-                Weitere KI-Beispiele (optional, 1 pro Kategorie)
-              </summary>
-              <div className="mt-3 space-y-3">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    wrap(async () => {
-                      const res = await api.generateExamples({
-                        topic,
-                        per_category: 1,
-                      });
-                      setExamples(res.examples ?? []);
-                      setExamplesSource(res.source ?? "openrouter");
-                      setExamplesModel(res.model ?? null);
-                      if (res.error) setLocalError(res.error);
-                    }, "Beispiele per KI generieren…")
-                  }
-                  className="rounded-md border border-mist/20 px-3 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
-                >
-                  {busy && statusLabel?.includes("Beispiele")
-                    ? statusLabel
-                    : "Beispiele laden"}
-                </button>
-                {examples.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {examples.map((ex) => (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        disabled={busy}
-                        className="rounded-md border border-mist/15 px-3 py-2 text-sm text-mist hover:border-ember/50 disabled:opacity-40"
-                        onClick={() => {
-                          setTopic(ex.topic);
-                          setLook(ex.look);
-                          setSelectedNicheId(null);
-                                                    setNicheCheck(null);
-                          setTopicAccepted(false);
-                          setTopicPreview(null);
-                          setLookOptions([]);
-                          setLooksSource("example");
-                          setLookSuggestionsOpen(false);
-                        }}
-                      >
-                        <span className="text-ash">{ex.category} · </span>
-                        {ex.topic}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-ash">
-                    Noch nicht geladen
-                    {examplesSource !== "idle"
-                      ? ` · ${examplesSource}${
-                          examplesModel ? ` (${examplesModel})` : ""
-                        }`
-                      : ""}
-                    .
-                  </p>
-                )}
-              </div>
-            </details>
             <label className="block max-w-xs space-y-2">
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
                 Ziellänge (Minuten, Full-Render · 90–180)
