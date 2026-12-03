@@ -443,6 +443,266 @@ def concat_play_twice(clip: Path, out_path: Path) -> Path:
     return concat_stream_copy(clip, out_path, times=2)
 
 
+def build_xfade_repeated_video(
+    *,
+    loop_clip: Path,
+    out_path: Path,
+    repeats: int,
+    xfade_seconds: float = 0.5,
+    width: int | None = 1920,
+    height: int | None = 1080,
+    transition: str = "fade",
+    crf: int = 18,
+    max_inputs: int = 12,
+) -> Path:
+    """
+    Repeat a Seedance loop with soft xfade seams (video only).
+    Creator: first/last frame loop + soft joins — no hard cut.
+    Batches when repeats > max_inputs so long targets stay feasible.
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if repeats < 1:
+        raise FFmpegError("repeats must be >= 1")
+    if repeats == 1:
+        if width and height:
+            if int(width) == 1920 and int(height) == 1080:
+                return encode_unit_1080p_video_only(loop_clip, out_path, crf=crf)
+            return _scale_video_only(
+                loop_clip, out_path, width=width, height=height, crf=crf
+            )
+        __import__("shutil").copy2(loop_clip, out_path)
+        return out_path
+
+    allowed = {
+        "fade",
+        "fadeblack",
+        "fadewhite",
+        "dissolve",
+        "smoothleft",
+        "smoothright",
+    }
+    if transition not in allowed:
+        transition = "fade"
+
+    clip_dur = media_duration(loop_clip)
+    if clip_dur <= xfade_seconds + 0.2:
+        # Too short for xfade — fall back to hard concat of video-only encodes
+        unit = out_path.with_name(out_path.stem + "_unit.mp4")
+        if width and height:
+            if int(width) == 1920 and int(height) == 1080:
+                encode_unit_1080p_video_only(loop_clip, unit, crf=crf)
+            else:
+                _scale_video_only(
+                    loop_clip, unit, width=width, height=height, crf=crf
+                )
+        else:
+            __import__("shutil").copy2(loop_clip, unit)
+        return concat_stream_copy(unit, out_path, times=repeats)
+
+    # Recursive batching for long chains
+    if repeats > max_inputs:
+        batch = max_inputs
+        parts: list[Path] = []
+        remaining = repeats
+        idx = 0
+        while remaining > 0:
+            n = min(batch, remaining)
+            part = out_path.with_name(f"{out_path.stem}_xf{idx}.mp4")
+            build_xfade_repeated_video(
+                loop_clip=loop_clip,
+                out_path=part,
+                repeats=n,
+                xfade_seconds=xfade_seconds,
+                width=width,
+                height=height,
+                transition=transition,
+                crf=crf,
+                max_inputs=max_inputs,
+            )
+            parts.append(part)
+            remaining -= n
+            idx += 1
+        # Soft-join the batches (each batch is already a file)
+        result = _xfade_file_chain(
+            parts,
+            out_path,
+            xfade_seconds=xfade_seconds,
+            transition=transition,
+            crf=crf,
+        )
+        for p in parts:
+            p.unlink(missing_ok=True)
+        return result
+
+    w = int(width) - (int(width) % 2) if width else None
+    h = int(height) - (int(height) % 2) if height else None
+
+    cmd: list[str] = [ffmpeg, "-y"]
+    for _ in range(repeats):
+        cmd += ["-i", str(loop_clip)]
+
+    filters: list[str] = []
+    for i in range(repeats):
+        if w and h:
+            filters.append(
+                f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p,"
+                f"setpts=PTS-STARTPTS[v{i}]"
+            )
+        else:
+            filters.append(
+                f"[{i}:v]fps=24,format=yuv420p,setpts=PTS-STARTPTS[v{i}]"
+            )
+
+    current = "v0"
+    offset = clip_dur - xfade_seconds
+    for i in range(1, repeats):
+        out_label = f"vx{i}"
+        filters.append(
+            f"[{current}][v{i}]xfade=transition={transition}:"
+            f"duration={xfade_seconds}:offset={offset:.3f}[{out_label}]"
+        )
+        current = out_label
+        offset += clip_dur - xfade_seconds
+
+    cmd += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{current}]",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        str(crf),
+        "-movflags",
+        "+faststart",
+        str(out_path),
+    ]
+    run(cmd)
+    return out_path
+
+
+def _scale_video_only(
+    loop_clip: Path,
+    out_path: Path,
+    *,
+    width: int,
+    height: int,
+    crf: int = 18,
+) -> Path:
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    w = int(width) - (int(width) % 2)
+    h = int(height) - (int(height) % 2)
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(loop_clip),
+            "-an",
+            "-vf",
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            str(crf),
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def _xfade_file_chain(
+    parts: list[Path],
+    out_path: Path,
+    *,
+    xfade_seconds: float,
+    transition: str,
+    crf: int,
+) -> Path:
+    """Soft-join already-rendered video-only files with xfade."""
+    if not parts:
+        raise FFmpegError("no parts to xfade")
+    if len(parts) == 1:
+        __import__("shutil").copy2(parts[0], out_path)
+        return out_path
+
+    ffmpeg, _ = require_ffmpeg()
+    current = parts[0]
+    tmp_paths: list[Path] = []
+    for i, nxt in enumerate(parts[1:], start=1):
+        dest = out_path if i == len(parts) - 1 else out_path.with_name(
+            f"{out_path.stem}_chain{i}.mp4"
+        )
+        d0 = media_duration(current)
+        if d0 <= xfade_seconds + 0.2:
+            # Degenerate — hard concat fallback for this pair
+            list_path = dest.with_suffix(".concat.txt")
+            list_path.write_text(
+                f"file '{current.resolve()}'\nfile '{nxt.resolve()}'\n",
+                encoding="utf-8",
+            )
+            run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(list_path),
+                    "-c",
+                    "copy",
+                    str(dest),
+                ]
+            )
+            list_path.unlink(missing_ok=True)
+        else:
+            offset = d0 - xfade_seconds
+            run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(current),
+                    "-i",
+                    str(nxt),
+                    "-filter_complex",
+                    f"[0:v][1:v]xfade=transition={transition}:"
+                    f"duration={xfade_seconds}:offset={offset:.3f}[v]",
+                    "-map",
+                    "[v]",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-crf",
+                    str(crf),
+                    "-movflags",
+                    "+faststart",
+                    str(dest),
+                ]
+            )
+        if current not in parts and current != dest:
+            tmp_paths.append(current)
+        current = dest
+    for p in tmp_paths:
+        p.unlink(missing_ok=True)
+    return out_path
+
+
 def concat_stream_copy(clip: Path, out_path: Path, *, times: int) -> Path:
     """
     Repeat a finished short clip N times without re-encoding (video+audio copy).

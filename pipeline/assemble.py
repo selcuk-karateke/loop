@@ -528,10 +528,11 @@ def build_final_loop(
     finalize_mode: str = "local_ffmpeg_1080p",
 ) -> dict[str, Any]:
     """
-    Short 1080p loop check using the approved mix, before the long render.
+    Short 1080p loop check — same soft xfade seams as the 480p draft.
+    Creator: Seedance first+last frame loop, soft joins, separate continuous music.
     finalize_mode:
       - higgsfield_same_draft: same Seedance draft finalized to 1080p at Higgsfield
-      - local_ffmpeg_1080p: local re-encode/upscale of the same loop + approved bed
+      - local_ffmpeg_1080p: local 1080p encode of the same loop + approved bed
     """
     run_dir = Path(manifest.run_dir)
     assets = discover_assets(run_dir)
@@ -563,6 +564,23 @@ def build_final_loop(
     sources = collect_mix_sources(
         assets, theme, music_gain_db=gain, clip_gain_db=clip_gain
     )
+
+    # Prefer Higgsfield-finalized 1080p raw loop when present
+    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
+    loop_src = hf_1080 if hf_1080.exists() else assets["loop"]
+    if finalize_mode == "higgsfield_same_draft" and not hf_1080.exists():
+        loop_src = assets["loop"]
+
+    # Same short unit idea as draft → ≥2 visible soft seams in ~30s
+    loop_unit, unit_dur = _draft_loop_unit(run_dir, loop_src)
+    unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    ffmpeg_ops.encode_unit_1080p_video_only(loop_unit, unit_video, crf=18)
+    unit_dur = ffmpeg_ops.media_duration(unit_video)
+
+    xfade = 0.5
+    repeats = _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=xfade)
+    seam_repeats = DRAFT_MIN_REPEATS
+
     bed_path = run_dir / "preview" / "final_loop_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -572,28 +590,25 @@ def build_final_loop(
         true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
     )
 
-    # Prefer Higgsfield-finalized 1080p raw loop when present; else encode unit once
-    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
-    loop_src = hf_1080 if hf_1080.exists() else assets["loop"]
-    if finalize_mode == "higgsfield_same_draft" and not hf_1080.exists():
-        # Caller may have replaced raw/loop.mp4 with finalized file
-        loop_src = assets["loop"]
-
-    unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
-    ffmpeg_ops.encode_unit_1080p_video_only(loop_src, unit_video, crf=18)
-    unit_mux = run_dir / "preview" / "final_unit_1080p.mp4"
-    unit_dur = ffmpeg_ops.media_duration(unit_video)
-    ffmpeg_ops.mux_video_copy_with_audio(
-        video=unit_video,
-        audio=bed_path,
-        out_path=unit_mux,
-        duration_seconds=min(unit_dur, DRAFT_SECONDS),
+    # Soft xfade video (Creator: no hard cut) + separate continuous music bed
+    video_xfade = run_dir / "preview" / "final_loop_1080p_video.mp4"
+    ffmpeg_ops.build_xfade_repeated_video(
+        loop_clip=unit_video,
+        out_path=video_xfade,
+        repeats=repeats,
+        xfade_seconds=xfade,
+        width=1920,
+        height=1080,
+        transition="fade",
+        crf=18,
     )
-
-    # Short 1080p check: play unit ≥2× via stream-copy (no second video encode)
     out_path = run_dir / "preview" / "final_loop_1080p.mp4"
-    repeats = max(2, _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=0.0))
-    ffmpeg_ops.concat_stream_copy(unit_mux, out_path, times=repeats)
+    ffmpeg_ops.mux_video_copy_with_audio(
+        video=video_xfade,
+        audio=bed_path,
+        out_path=out_path,
+        duration_seconds=DRAFT_SECONDS,
+    )
     trimmed = run_dir / "preview" / "final_loop_1080p_trim.mp4"
     ffmpeg_ops.run(
         [
@@ -609,12 +624,52 @@ def build_final_loop(
         ]
     )
     trimmed.replace(out_path)
+
+    # Seam-Check like draft: fadeblack, ≥2 soft transitions
+    seam_bed = run_dir / "preview" / "final_loop_seam_bed.wav"
+    seam_dur = unit_dur * seam_repeats - xfade * (seam_repeats - 1) + 0.5
+    ffmpeg_ops.mix_ambient_audio(
+        sources=sources,
+        out_path=seam_bed,
+        duration_seconds=seam_dur,
+        target_lufs=float(theme.mix.get("target_lufs", -16)),
+        true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
+    )
+    seam_video = run_dir / "preview" / "final_loop_seam_video.mp4"
+    ffmpeg_ops.build_xfade_repeated_video(
+        loop_clip=unit_video,
+        out_path=seam_video,
+        repeats=seam_repeats,
+        xfade_seconds=0.4,
+        width=1920,
+        height=1080,
+        transition="fadeblack",
+        crf=18,
+    )
     seam = run_dir / "preview" / "final_loop_seam_check.mp4"
-    ffmpeg_ops.concat_play_twice(out_path, seam)
+    ffmpeg_ops.mux_video_copy_with_audio(
+        video=seam_video,
+        audio=seam_bed,
+        out_path=seam,
+        duration_seconds=seam_dur,
+    )
+
+    unit_mux = run_dir / "preview" / "final_unit_1080p.mp4"
+    ffmpeg_ops.mux_video_copy_with_audio(
+        video=unit_video,
+        audio=bed_path,
+        out_path=unit_mux,
+        duration_seconds=min(unit_dur, DRAFT_SECONDS),
+    )
     shutil.copy2(out_path, run_dir / "out" / "final_loop_1080p.mp4")
     shutil.copy2(unit_mux, run_dir / "out" / "final_unit_1080p.mp4")
+    shutil.copy2(seam, run_dir / "out" / "final_loop_seam_check.mp4")
 
     qc = ffmpeg_ops.qc_preview(seam)
+    qc["loop_transitions"] = seam_repeats - 1
+    qc["extend_method"] = "xfade"
+    qc["width"] = 1920
+    qc["height"] = 1080
     (run_dir / "meta" / "qc_final_loop.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
@@ -639,11 +694,15 @@ def build_final_loop(
         "finalize_mode": finalize_mode,
         "qc": qc,
         "mix_preserved": True,
-        "video_reencoded": "once_for_unit",
-        "extend_method": "stream_copy",
+        "video_reencoded": "xfade_1080p",
+        "extend_method": "xfade",
+        "loop_transitions": seam_repeats - 1,
         "width": 1920,
         "height": 1080,
-        "note": "xfade is video-only; this check uses hard concat + separate audio bed",
+        "note": (
+            "Creator: Seedance-Loop mit softem xfade (wie Draft), "
+            "Musik separat durchgehend unter dem Video"
+        ),
     }
 
 
@@ -654,8 +713,8 @@ def build_full(
     on_progress: Any | None = None,
 ) -> dict[str, Any]:
     """
-    Extend the approved short 1080p unit without re-encoding video.
-    Music is mixed on its own bed length (separate takt), then muxed.
+    Creator Langvideo: soft xfade Seedance-Loop, separate continuous music under video.
+    Builds a 2–3 min soft-loop block, then extends with soft joins to 1.5–3h.
     Optional on_progress(percent: int, step: str) for UI job polling.
     """
     def _progress(percent: int, step: str) -> None:
@@ -674,7 +733,7 @@ def build_full(
         raise FileNotFoundError("Missing raw assets for full render:\n- " + "\n- ".join(gaps))
 
     if bool((theme.music or {}).get("enabled", True)):
-        _progress(15, "Musik-Bett sicherstellen")
+        _progress(15, "Musik-Bett sicherstellen (separat, durchgehend)")
         ensure_music_bed(
             run_dir, theme, topic=manifest.topic, seed=manifest.run_id
         )
@@ -682,6 +741,7 @@ def build_full(
 
     minutes = minutes or manifest.duration_minutes or int(theme.full.get("default_minutes", 60))
     target_seconds = minutes * 60
+    xfade = 0.5
 
     wizard = (manifest.research or {}).get("wizard") or {}
     music_gain = wizard.get("music_gain_db")
@@ -693,8 +753,8 @@ def build_full(
         clip_gain_db=float(clip_gain) if clip_gain is not None else None,
     )
 
-    # Audio bed: ambience + music (music loops on its own file period inside mix)
-    _progress(35, "Final-Mix — Ambiente + Musik mischen")
+    # Continuous separate bed for the whole runtime (Ambient + Piano under video)
+    _progress(30, "Final-Mix — Ambiente + Musik durchgehend mischen")
     bed_path = run_dir / "full" / "ambient_bed.wav"
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
@@ -704,23 +764,53 @@ def build_full(
         true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
     )
 
-    # Prefer approved final unit (encoded once); else build unit now
-    _progress(55, "1080p-Loop-Einheit vorbereiten")
+    _progress(45, "1080p-Loop-Einheit vorbereiten")
     unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
     if not unit.exists():
         loop_src = assets["loop"]
         hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
         if hf_1080.exists():
             loop_src = hf_1080
-        ffmpeg_ops.encode_unit_1080p_video_only(loop_src, unit, crf=18)
+        # Prefer short unit for multiple soft seams (same as Draft/Final-Loop)
+        loop_unit, _ = _draft_loop_unit(run_dir, loop_src)
+        ffmpeg_ops.encode_unit_1080p_video_only(loop_unit, unit, crf=18)
 
-    _progress(70, "Langvideo aneinanderreihen (stream copy)")
     unit_dur = ffmpeg_ops.media_duration(unit)
-    times = max(1, int(target_seconds / max(unit_dur, 0.1)) + 1)
-    video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
-    ffmpeg_ops.concat_stream_copy(unit, video_long, times=times)
+    # Creator: zwei- bis dreiminütigen Loop mit weichen Übergängen
+    block_target = float(MUSIC_SECONDS)
+    block_repeats = _repeats_for_duration(unit_dur, block_target, xfade=xfade)
+    _progress(60, "Creator-Loop-Block (2–3 Min, xfade)")
+    block = run_dir / "full" / "creator_loop_block_1080p.mp4"
+    ffmpeg_ops.build_xfade_repeated_video(
+        loop_clip=unit,
+        out_path=block,
+        repeats=block_repeats,
+        xfade_seconds=xfade,
+        width=None,  # already 1080p unit
+        height=None,
+        transition="fade",
+        crf=18,
+    )
+    block_dur = ffmpeg_ops.media_duration(block)
+    full_repeats = max(
+        1, _repeats_for_duration(block_dur, float(target_seconds), xfade=xfade)
+    )
 
-    _progress(85, "Final-Mix — Video + Audio muxen")
+    _progress(75, "Langvideo mit weichen Übergängen erweitern")
+    video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
+    ffmpeg_ops.build_xfade_repeated_video(
+        loop_clip=block,
+        out_path=video_long,
+        repeats=full_repeats,
+        xfade_seconds=xfade,
+        width=None,
+        height=None,
+        transition="fade",
+        crf=18,
+        max_inputs=8,
+    )
+
+    _progress(88, "Final-Mix — Video + durchgehende Musik muxen")
     full_path = run_dir / "full" / f"full_{minutes}min_1080p.mp4"
     ffmpeg_ops.mux_video_copy_with_audio(
         video=video_long,
@@ -745,7 +835,11 @@ def build_full(
         "full": str(full_path),
         "minutes": minutes,
         "has_music": "music" in assets,
-        "extend_method": "stream_copy_unit",
+        "extend_method": "xfade_creator_block",
         "unit": str(unit),
-        "video_reencode": False,
+        "creator_block": str(block),
+        "block_seconds": block_dur,
+        "video_reencode": True,
+        "music_continuous_separate": True,
+        "xfade_seconds": xfade,
     }
