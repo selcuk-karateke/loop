@@ -760,28 +760,39 @@ def build_full(
         return f"{prefix} · Minute {done_m} von {total_m}"
 
     # Continuous separate bed for the whole runtime (Ambient + Piano under video)
-    _progress(
-        30,
-        _minute_label(
-            "Audio-Mix (Ambiente + Musik)", 0.0, float(target_seconds)
-        ),
-    )
     bed_path = run_dir / "full" / "ambient_bed.wav"
+    bed_ok = False
+    if bed_path.exists():
+        try:
+            bed_ok = ffmpeg_ops.media_duration(bed_path) >= float(target_seconds) - 1.0
+        except Exception:  # noqa: BLE001
+            bed_ok = False
+    if bed_ok:
+        _progress(44, "Audio-Bett vorhanden — überspringen")
+    else:
+        _progress(
+            30,
+            _minute_label(
+                "Audio-Mix (Ambiente + Musik)", 0.0, float(target_seconds)
+            ),
+        )
 
-    def _audio_prog(done: float, total: float | None) -> None:
-        tot = float(total or target_seconds)
-        frac = min(1.0, max(0.0, done / max(1.0, tot)))
-        pct = 30 + int(round(frac * 14))  # 30→44
-        _progress(pct, _minute_label("Audio-Mix (Ambiente + Musik)", done, tot))
+        def _audio_prog(done: float, total: float | None) -> None:
+            tot = float(total or target_seconds)
+            frac = min(1.0, max(0.0, done / max(1.0, tot)))
+            pct = 30 + int(round(frac * 14))  # 30→44
+            _progress(
+                pct, _minute_label("Audio-Mix (Ambiente + Musik)", done, tot)
+            )
 
-    ffmpeg_ops.mix_ambient_audio(
-        sources=sources,
-        out_path=bed_path,
-        duration_seconds=float(target_seconds),
-        target_lufs=float(theme.mix.get("target_lufs", -16)),
-        true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
-        on_progress=_audio_prog,
-    )
+        ffmpeg_ops.mix_ambient_audio(
+            sources=sources,
+            out_path=bed_path,
+            duration_seconds=float(target_seconds),
+            target_lufs=float(theme.mix.get("target_lufs", -16)),
+            true_peak_db=float(theme.mix.get("true_peak_db", -1.5)),
+            on_progress=_audio_prog,
+        )
 
     _progress(45, "1080p-Loop-Einheit vorbereiten")
     unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
@@ -798,61 +809,65 @@ def build_full(
     # Creator: zwei- bis dreiminütigen Loop mit weichen Übergängen
     block_target = float(MUSIC_SECONDS)
     block_repeats = _repeats_for_duration(unit_dur, block_target, xfade=xfade)
-    _progress(60, "Creator-Loop-Block (2–3 Min, xfade)")
     block = run_dir / "full" / "creator_loop_block_1080p.mp4"
+    block_ok = False
+    if block.exists():
+        try:
+            block_ok = ffmpeg_ops.media_duration(block) >= block_target * 0.85
+        except Exception:  # noqa: BLE001
+            block_ok = False
+    if block_ok:
+        _progress(74, "Creator-Loop-Block vorhanden — überspringen")
+    else:
+        _progress(60, "Creator-Loop-Block (2–3 Min, xfade)")
 
-    def _block_prog(done: float, total: float | None) -> None:
-        tot = float(total or block_target)
-        frac = min(1.0, max(0.0, done / max(1.0, tot)))
-        pct = 60 + int(round(frac * 14))  # 60→74
-        _progress(pct, _minute_label("Creator-Loop-Block", done, tot))
+        def _block_prog(done: float, total: float | None) -> None:
+            tot = float(total or block_target)
+            frac = min(1.0, max(0.0, done / max(1.0, tot)))
+            pct = 60 + int(round(frac * 14))  # 60→74
+            _progress(pct, _minute_label("Creator-Loop-Block", done, tot))
 
-    ffmpeg_ops.build_xfade_repeated_video(
-        loop_clip=unit,
-        out_path=block,
-        repeats=block_repeats,
-        xfade_seconds=xfade,
-        width=None,  # already 1080p unit
-        height=None,
-        transition="fade",
-        crf=18,
-        on_progress=_block_prog,
-    )
+        ffmpeg_ops.build_xfade_repeated_video(
+            loop_clip=unit,
+            out_path=block,
+            repeats=block_repeats,
+            xfade_seconds=xfade,
+            width=None,  # already 1080p unit
+            height=None,
+            transition="fade",
+            crf=18,
+            on_progress=_block_prog,
+        )
     block_dur = ffmpeg_ops.media_duration(block)
+    # Creator: soft seams live INSIDE the 2–3 min block. Extending to 1.5–3h is
+    # timeline duplication — stream-copy concat (seconds), not another xfade
+    # re-encode of the whole Langvideo (was multi-hour).
     full_repeats = max(
-        1, _repeats_for_duration(block_dur, float(target_seconds), xfade=xfade)
+        1, int(math.ceil(float(target_seconds) / max(block_dur, 0.1)))
     )
 
     _progress(
         75,
         _minute_label(
-            "Langvideo erweitern", 0.0, float(target_seconds)
+            "Langvideo erweitern (Kopie)", 0.0, float(target_seconds)
         ),
     )
     video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
-
-    def _long_prog(done: float, total: float | None) -> None:
-        # Fraction against encoder estimate; label against creator target minutes
-        tot_enc = float(total or target_seconds)
-        frac = min(1.0, max(0.0, done / max(1.0, tot_enc)))
-        pct = 75 + int(round(frac * 12))  # 75→87
-        shown = min(float(target_seconds), float(done))
-        _progress(
-            pct,
-            _minute_label("Langvideo erweitern", shown, float(target_seconds)),
-        )
-
-    ffmpeg_ops.build_xfade_repeated_video(
-        loop_clip=block,
-        out_path=video_long,
-        repeats=full_repeats,
-        xfade_seconds=xfade,
-        width=None,
-        height=None,
-        transition="fade",
-        crf=18,
-        max_inputs=8,
-        on_progress=_long_prog,
+    # Drop leftover slow xfade/chain temps from older runs
+    for stale in (run_dir / "full").glob(f"full_{minutes}min_video_only_*.mp4"):
+        stale.unlink(missing_ok=True)
+    _progress(
+        80,
+        f"Langvideo erweitern — {full_repeats}× Block per Stream-Copy",
+    )
+    ffmpeg_ops.concat_stream_copy(block, video_long, times=full_repeats)
+    _progress(
+        87,
+        _minute_label(
+            "Langvideo erweitern",
+            float(target_seconds),
+            float(target_seconds),
+        ),
     )
 
     _progress(88, "Final-Mix — Video + durchgehende Musik muxen")
@@ -880,11 +895,11 @@ def build_full(
         "full": str(full_path),
         "minutes": minutes,
         "has_music": "music" in assets,
-        "extend_method": "xfade_creator_block",
+        "extend_method": "stream_copy_creator_block",
         "unit": str(unit),
         "creator_block": str(block),
         "block_seconds": block_dur,
-        "video_reencode": True,
+        "video_reencode": False,
         "music_continuous_separate": True,
         "xfade_seconds": xfade,
     }
