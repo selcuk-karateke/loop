@@ -139,6 +139,8 @@ export default function App() {
   const [jobProgress, setJobProgress] = useState<number | null>(null);
   const [jobProgressStep, setJobProgressStep] = useState<string | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
+  /** AbortController for the active Langvideo job poll — button can stop it. */
+  const jobPollAbortRef = useRef<AbortController | null>(null);
   /** Immediate UI label — set with flushSync on click, before any await. */
   const [pendingAction, setPendingAction] = useState<string | null>(null);
 
@@ -367,6 +369,7 @@ export default function App() {
   useEffect(() => {
     if (!jobId) return;
     const ac = new AbortController();
+    jobPollAbortRef.current = ac;
     let cancelled = false;
     let timeoutId: number | null = null;
     let transientFails = 0;
@@ -456,8 +459,18 @@ export default function App() {
       cancelled = true;
       clearPollTimeout();
       ac.abort();
+      if (jobPollAbortRef.current === ac) jobPollAbortRef.current = null;
     };
   }, [jobId, run]);
+
+  const abortFullJobPoll = () => {
+    jobPollAbortRef.current?.abort();
+    jobPollAbortRef.current = null;
+    setJobBusy(false);
+    setJobId(null);
+    setJobStatus(null);
+    setJobProgressStep("Abgebrochen");
+  };
 
   // Resume Langvideo progress if the run already has a full_job_id
   useEffect(() => {
@@ -2765,13 +2778,23 @@ export default function App() {
                     }}
                   />
                 </div>
-                <p className="text-xs text-ash">
-                  Status: {jobStatus ?? "…"}
-                  {jobId ? ` · Job ${jobId.slice(0, 8)}…` : ""}
-                  {" · "}
-                  Lange Schritte melden jetzt die Minute (Audio-Mix /
-                  Langvideo) — nicht nur Prozent.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-ash">
+                    Status: {jobStatus ?? "…"}
+                    {jobId ? ` · Job ${jobId.slice(0, 8)}…` : ""}
+                    {" · "}
+                    Lange Schritte melden jetzt die Minute (Audio-Mix /
+                    Langvideo) — nicht nur Prozent.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="full-job-abort"
+                    onClick={abortFullJobPoll}
+                    className="rounded-md border border-mist/30 bg-ink/40 px-4 py-2 text-sm text-mist hover:border-ember/60 hover:text-ember"
+                  >
+                    Abbrechen
+                  </button>
+                </div>
               </div>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
