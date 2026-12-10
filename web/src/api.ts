@@ -137,8 +137,30 @@ async function rawRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+function isAbortError(err: unknown): boolean {
+  if (err == null || typeof err !== "object") return false;
+  const name = (err as { name?: string }).name;
+  if (name === "AbortError") return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /aborted|abgebrochen/i.test(msg);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Abgebrochen", "AbortError"));
+      return;
+    }
+    const id = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(id);
+      reject(new DOMException("Abgebrochen", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 type JobEnvelope = {
@@ -150,12 +172,14 @@ type JobEnvelope = {
 /**
  * Start a long backend job (returns immediately) and poll until done.
  * Keeps one activity span open so the UI spinner stays visible.
+ * Pass init.signal (AbortSignal) to cancel polling cleanly.
  */
 async function requestRunJob(
   path: string,
   init: RequestInit | undefined,
   label: string,
 ): Promise<RunPayload> {
+  const signal = init?.signal;
   beginActivity(label);
   try {
     const started = await rawRequest<JobEnvelope & RunPayload>(path, init);
@@ -172,7 +196,10 @@ async function requestRunJob(
     let transientFails = 0;
 
     for (;;) {
-      await sleep(1500);
+      if (signal?.aborted) {
+        throw new DOMException("Abgebrochen", "AbortError");
+      }
+      await sleep(1500, signal);
       try {
         const job = await rawRequest<{
           id: string;
@@ -180,14 +207,16 @@ async function requestRunJob(
           error?: string;
           result?: { run?: RunPayload };
           run_id?: string;
-        }>(`/api/jobs/${jobId}`);
+        }>(`/api/jobs/${jobId}`, { signal });
         transientFails = 0;
 
         if (job.status === "completed") {
           // Always refresh via GET so disk re-seed (URLs/options) is current
           const id =
             runId ?? job.run_id ?? job.result?.run?.run_id ?? undefined;
-          if (id) return await rawRequest<RunPayload>(`/api/runs/${id}`);
+          if (id) {
+            return await rawRequest<RunPayload>(`/api/runs/${id}`, { signal });
+          }
           if (job.result?.run) return job.result.run;
           throw new Error("Job fertig, aber kein Run in der Antwort");
         }
@@ -196,6 +225,11 @@ async function requestRunJob(
         }
         // still queued/running — keep polling under the same activity label
       } catch (pollErr) {
+        if (isAbortError(pollErr) || signal?.aborted) {
+          throw pollErr instanceof Error
+            ? pollErr
+            : new DOMException("Abgebrochen", "AbortError");
+        }
         const msg =
           pollErr instanceof Error ? pollErr.message : String(pollErr);
         // Tolerate short network blips while the job is still running
@@ -207,6 +241,12 @@ async function requestRunJob(
       }
     }
   } catch (e) {
+    // User / effect abort — end quietly, do not paint as network failure
+    if (isAbortError(e) || signal?.aborted) {
+      throw e instanceof Error
+        ? e
+        : new DOMException("Abgebrochen", "AbortError");
+    }
     const raw = e instanceof Error ? e.message : String(e);
     const friendly = friendlyNetworkError(raw);
     if (!activity.lastError) {
@@ -891,7 +931,7 @@ export const api = {
       run: RunPayload;
     }>(`/api/runs/${runId}/full`, { method: "POST" }, "Langvideo starten…"),
   /** Quiet poll — no activity error spam on transient Failed to fetch. */
-  job: (jobId: string) =>
+  job: (jobId: string, init?: { signal?: AbortSignal }) =>
     rawRequest<{
       id: string;
       status: string;
@@ -903,7 +943,7 @@ export const api = {
       progress_percent?: number;
       progress_step?: string;
       step?: string;
-    }>(`/api/jobs/${jobId}`),
+    }>(`/api/jobs/${jobId}`, { signal: init?.signal }),
   output: (runId: string, allowSample = false) =>
     request<{
       title: string;

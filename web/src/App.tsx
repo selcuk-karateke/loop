@@ -366,13 +366,37 @@ export default function App() {
 
   useEffect(() => {
     if (!jobId) return;
+    const ac = new AbortController();
     let cancelled = false;
+    let timeoutId: number | null = null;
     let transientFails = 0;
     setJobBusy(true);
+
+    const clearPollTimeout = () => {
+      if (timeoutId != null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const schedule = () => {
+      clearPollTimeout();
+      timeoutId = window.setTimeout(() => {
+        timeoutId = null;
+        void tick();
+      }, 2000);
+    };
+
+    const stopPoll = () => {
+      setJobBusy(false);
+      setJobId(null);
+    };
+
     const tick = async () => {
+      if (cancelled || ac.signal.aborted) return;
       try {
-        const job = await api.job(jobId);
-        if (cancelled) return;
+        const job = await api.job(jobId, { signal: ac.signal });
+        if (cancelled || ac.signal.aborted) return;
         transientFails = 0;
         setJobStatus(job.status);
         const pct =
@@ -388,23 +412,31 @@ export default function App() {
           setJobProgress(100);
           setJobProgressStep(stepLabel || "Langvideo fertig");
           const fresh = await api.getRun(run!.run_id);
+          if (cancelled || ac.signal.aborted) return;
           setRun(fresh);
           const out = await api.output(fresh.run_id);
+          if (cancelled || ac.signal.aborted) return;
           setOutput(out);
           setStep(7);
-          setJobBusy(false);
-          setJobId(null);
+          stopPoll();
           return;
         }
         if (job.status === "failed") {
           setLocalError(job.error ?? "Full-Render fehlgeschlagen");
-          setJobBusy(false);
+          stopPoll();
           return;
         }
-        window.setTimeout(tick, 2000);
+        schedule();
       } catch (e) {
-        if (cancelled) return;
+        if (cancelled || ac.signal.aborted) return;
         const msg = e instanceof Error ? e.message : String(e);
+        if (
+          (e instanceof DOMException && e.name === "AbortError") ||
+          (e instanceof Error && e.name === "AbortError") ||
+          /aborted|abgebrochen/i.test(msg)
+        ) {
+          return;
+        }
         const blip =
           msg.includes("Failed to fetch") ||
           msg.includes("Keine Verbindung") ||
@@ -412,16 +444,18 @@ export default function App() {
           msg.includes("Load failed");
         if (blip && transientFails < 20) {
           transientFails += 1;
-          window.setTimeout(tick, 2000);
+          schedule();
           return;
         }
         setLocalError(msg);
-        setJobBusy(false);
+        stopPoll();
       }
     };
     void tick();
     return () => {
       cancelled = true;
+      clearPollTimeout();
+      ac.abort();
     };
   }, [jobId, run]);
 
@@ -734,7 +768,12 @@ export default function App() {
     try {
       await fn();
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      const aborted =
+        (e instanceof DOMException && e.name === "AbortError") ||
+        (e instanceof Error && e.name === "AbortError") ||
+        /aborted|abgebrochen/i.test(msg);
+      if (!aborted) setLocalError(msg);
     } finally {
       setPendingAction(null);
     }
