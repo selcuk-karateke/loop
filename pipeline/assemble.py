@@ -754,8 +754,9 @@ def build_full(
     )
 
     def _minute_label(prefix: str, done_s: float, total_s: float) -> str:
-        done_m = max(0, int(done_s // 60))
-        total_m = max(1, int(round(total_s / 60.0)))
+        # Same rounding for both sides — avoids "181 von 182" when done==total
+        total_m = max(1, int(round(float(total_s) / 60.0)))
+        done_m = max(0, min(total_m, int(round(float(done_s) / 60.0))))
         return f"{prefix} · Minute {done_m} von {total_m}"
 
     # Continuous separate bed for the whole runtime (Ambient + Piano under video)
@@ -831,10 +832,15 @@ def build_full(
     video_long = run_dir / "full" / f"full_{minutes}min_video_only.mp4"
 
     def _long_prog(done: float, total: float | None) -> None:
-        tot = float(total or target_seconds)
-        frac = min(1.0, max(0.0, done / max(1.0, tot)))
+        # Fraction against encoder estimate; label against creator target minutes
+        tot_enc = float(total or target_seconds)
+        frac = min(1.0, max(0.0, done / max(1.0, tot_enc)))
         pct = 75 + int(round(frac * 12))  # 75→87
-        _progress(pct, _minute_label("Langvideo erweitern", done, tot))
+        shown = min(float(target_seconds), float(done))
+        _progress(
+            pct,
+            _minute_label("Langvideo erweitern", shown, float(target_seconds)),
+        )
 
     ffmpeg_ops.build_xfade_repeated_video(
         loop_clip=block,

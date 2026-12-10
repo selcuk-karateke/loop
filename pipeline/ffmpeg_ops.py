@@ -651,13 +651,16 @@ def build_xfade_repeated_video(
                     )
                 except Exception:  # noqa: BLE001
                     pass
-        # Soft-join the batches (each batch is already a file)
+        # Soft-join the batches (each batch is already a file).
+        # This re-encode is long — keep progress moving (was stuck at last batch %).
         result = _xfade_file_chain(
             parts,
             out_path,
             xfade_seconds=xfade_seconds,
             transition=transition,
             crf=crf,
+            on_progress=on_progress,
+            progress_total_seconds=approx_total,
         )
         for p in parts:
             p.unlink(missing_ok=True)
@@ -766,6 +769,8 @@ def _xfade_file_chain(
     xfade_seconds: float,
     transition: str,
     crf: int,
+    on_progress: ProgressCb | None = None,
+    progress_total_seconds: float | None = None,
 ) -> Path:
     """Soft-join already-rendered video-only files with xfade."""
     if not parts:
@@ -775,6 +780,12 @@ def _xfade_file_chain(
         return out_path
 
     ffmpeg, _ = require_ffmpeg()
+    n_joins = len(parts) - 1
+    total_s = float(
+        progress_total_seconds
+        if progress_total_seconds and progress_total_seconds > 0
+        else sum(media_duration(p) for p in parts)
+    )
     current = parts[0]
     tmp_paths: list[Path] = []
     for i, nxt in enumerate(parts[1:], start=1):
@@ -782,6 +793,8 @@ def _xfade_file_chain(
             f"{out_path.stem}_chain{i}.mp4"
         )
         d0 = media_duration(current)
+        d1 = media_duration(nxt)
+        join_out = max(d0 + 0.1, d0 + d1 - xfade_seconds)
         if d0 <= xfade_seconds + 0.2:
             # Degenerate — hard concat fallback for this pair
             list_path = dest.with_suffix(".concat.txt")
@@ -807,7 +820,30 @@ def _xfade_file_chain(
             list_path.unlink(missing_ok=True)
         else:
             offset = d0 - xfade_seconds
-            run(
+
+            def _join_prog(
+                done: float,
+                _tot: float | None,
+                *,
+                _i=i,
+                _join_out=join_out,
+            ) -> None:
+                if on_progress is None:
+                    return
+                # Batches already ~90%; map chain joins across the last 10%
+                join_frac = min(1.0, done / max(0.1, _join_out))
+                overall_frac = 0.9 + 0.1 * ((_i - 1 + join_frac) / max(1, n_joins))
+                try:
+                    on_progress(total_s * overall_frac, total_s)
+                except Exception:  # noqa: BLE001
+                    pass
+
+            if on_progress is not None:
+                try:
+                    on_progress(total_s * (0.9 + 0.1 * ((i - 1) / max(1, n_joins))), total_s)
+                except Exception:  # noqa: BLE001
+                    pass
+            run_with_progress(
                 [
                     ffmpeg,
                     "-y",
@@ -830,7 +866,9 @@ def _xfade_file_chain(
                     "-movflags",
                     "+faststart",
                     str(dest),
-                ]
+                ],
+                duration_seconds=join_out,
+                on_progress=_join_prog if on_progress else None,
             )
         if current not in parts and current != dest:
             tmp_paths.append(current)
