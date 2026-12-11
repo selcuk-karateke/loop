@@ -1,45 +1,20 @@
-# Nachtloop — lokal oder Coolify (Docker Compose)
+# Nachtloop — Coolify / App-only (Docker Compose)
 #
-# Nur DB:     docker compose up -d postgres
-# Vollstack:  docker compose up -d --build
+# Coolify: managed Postgres + DATABASE_URL (interne URL).
+# Dieses File startet nur `app` — kein lokaler Postgres-Service.
 #
-# Coolify: Repo verbinden, Compose-Datei docker-compose.yml,
-# Service „app“ als Haupt-App, Domain auf Port 8787.
-#
-# Postgres publiziert KEINE Host-Ports (Coolify: 5432 oft schon belegt).
-# App erreicht DB über Compose-Netz: postgres:5432 / DATABASE_URL=@postgres:5432/…
-# Lokal Host-Zugriff (psql): siehe docker-compose.postgres-publish.yml
+# Lokal mit Postgres:
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+# Host-psql (Port publishen):
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml \
+#     -f docker-compose.postgres-publish.yml up -d
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-loop}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-loop}
-      POSTGRES_DB: ${POSTGRES_DB:-loop}
-    volumes:
-      - loop_pg_data:/var/lib/postgresql/data
-      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-loop} -d ${POSTGRES_DB:-loop}",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    # Kein ports: — nur Compose-Netz (Service-Name postgres).
-
   app:
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
     ports:
       - "${LOOP_PUBLISH_PORT:-8787}:8787"
     environment:
@@ -47,7 +22,9 @@ services:
       LOOP_API_PORT: "8787"
       LOOP_WEB_DIST: /app/web/dist
       LOOP_DB_MIGRATE_ON_START: ${LOOP_DB_MIGRATE_ON_START:-1}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://loop:loop@postgres:5432/loop}
+      # Pflicht in Coolify: interne URL der managed Postgres-Instanz.
+      # Kein Default auf @postgres — Compose enthält keinen DB-Service.
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Coolify managed Postgres internal URL)}
       LOOP_CORS_ORIGINS: ${LOOP_CORS_ORIGINS:-}
       LOOP_PUBLIC_URL: ${LOOP_PUBLIC_URL:-}
       YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
@@ -78,6 +55,5 @@ services:
       retries: 3
 
 volumes:
-  loop_pg_data:
   loop_runs:
   loop_cache:

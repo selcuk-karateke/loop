@@ -6,7 +6,7 @@
 - Lange Schritte (Szenen, Seedance/Audio, Draft, Final-Loop) laufen als Hintergrund-Jobs (`POST` → `GET /api/jobs/{id}`); die UI pollt, statt Minuten-lange Requests offen zu halten (vermeidet „Failed to fetch“)
 - Statusleiste oben: fehlende Zugänge/API-Keys (Higgsfield, YouTube Data API, OpenRouter, FFmpeg) mit Pflicht/Optional — ohne Key-Werte, nur gesetzt/fehlt (`GET /api/access`)
 - Secrets lokal in Repo-Root `.env` (gitignore); API/CLI laden sie beim Start via `python-dotenv` (`YOUTUBE_API_KEY`, `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `HIGGSFIELD_API_KEY`, `OPENROUTER_API_KEY`, `DATABASE_URL`)
-- **Postgres** (optional, QualiFi/Manager-Muster): `docker compose up -d` oder lokaler Postgres + `DATABASE_URL` in `.env`. Speichert Metadaten (Runs, Jobs, Prompts, QC, Upload-Pakete, Asset-**Pfade**) — keine Media-Blobs. Ohne URL bleibt alles dateibasiert. API spiegelt beim Start (`LOOP_DB_MIGRATE_ON_START=1`) vorhandene `runs/*/meta` → DB; manuell: `sleep-video db-migrate`
+- **Postgres** (optional, QualiFi/Manager-Muster): lokal `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d` oder eigener Postgres + `DATABASE_URL` in `.env`. Coolify: managed DB + `DATABASE_URL` (kein Compose-Postgres). Speichert Metadaten (Runs, Jobs, Prompts, QC, Upload-Pakete, Asset-**Pfade**) — keine Media-Blobs. Ohne URL bleibt alles dateibasiert. API spiegelt beim Start (`LOOP_DB_MIGRATE_ON_START=1`) vorhandene `runs/*/meta` → DB; manuell: `sleep-video db-migrate`
 - OpenRouter (`pipeline/llm.py`, Default-Modell `openai/gpt-4o-mini`): Themen-/Look-Beispiele und Prompt-Slots — ohne Key keine festen Listen
 - Schritt 1: Thema und Look eingeben (frei) plus Beispiel-Chips nur aus OpenRouter
 - Schritt 2: Recherche — mit `YOUTUBE_API_KEY` über **YouTube Data API v3** (`search` + `videos.list`: Titel, Kanal, Upload, Views); bei 403 klare Fehlermeldung in Statusleiste (kein stilles HTML-Scraping); ohne Key optionaler HTML-Scrape; Produktion läuft auch ohne Recherche. Daneben ein **Google-Trends-Proxy** (0–100, kein absolutes Suchvolumen) — siehe unten.
@@ -75,8 +75,8 @@ Punkte liegen pro Keyword und Datum in Postgres (`google_trends_proxy`) und unte
 ## Postgres
 
 ```bash
-# Variante A — Docker (compose + Dockerfile.postgres)
-docker compose up -d
+# Variante A — optionaler Compose-Postgres (lokal, nicht Coolify)
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 
 # Variante B — lokaler Postgres
 # CREATE USER loop WITH PASSWORD 'loop'; CREATE DATABASE loop OWNER loop;
@@ -93,7 +93,7 @@ Nur Metadaten und Storage-Pfade — keine Media-Blobs.
 
 ## Coolify / GitHub
 
-Produktives Hosting: **Coolify** (nicht Cursor). Ein Image = UI + API + ffmpeg, Postgres daneben.
+Produktives Hosting: **Coolify** (nicht Cursor). Compose nur **`app`**; Postgres = Coolify managed DB + `DATABASE_URL`.
 
 → Schritt-für-Schritt: [docs/coolify.md](./docs/coolify.md)
 

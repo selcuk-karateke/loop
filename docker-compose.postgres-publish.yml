@@ -1,9 +1,10 @@
 # Optional: Postgres auf dem Host publishen (lokales psql/Debug).
 # Nicht für Coolify — Host-5432 ist dort oft schon belegt.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.postgres-publish.yml up -d postgres
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml \
+#     -f docker-compose.postgres-publish.yml up -d
 #
-# Port per Env: POSTGRES_PUBLISH_PORT=5433 docker compose -f … -f … up -d postgres
+# Port per Env: POSTGRES_PUBLISH_PORT=5433 …
 
 services:
   postgres:
