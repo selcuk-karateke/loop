@@ -55,6 +55,18 @@ def format_youtube_title(
     if len(title) > TITLE_MAX:
         # Drop scene first if too long
         title = " | ".join([promise, "Ohne Midroll", purpose_s])
+    # SEO autofix: soft-shorten while keeping calm/topic keywords
+    try:
+        from .publish.youtube_metadata import shorten_youtube_title
+
+        title, _ = shorten_youtube_title(
+            title[:TITLE_MAX],
+            topic=promise,
+            soft_max=min(70, TITLE_MAX),
+            hard_max=TITLE_MAX,
+        )
+    except Exception:  # noqa: BLE001
+        title = title[:TITLE_MAX]
     return title[:TITLE_MAX]
 
 
@@ -62,8 +74,9 @@ def format_youtube_description(
     *,
     topic: str,
     base_description: str = "",
+    duration_minutes: int | None = None,
 ) -> str:
-    """Description: Midroll aus, Pre-Roll an (Creator-Absicht)."""
+    """Description: Midroll aus, Pre-Roll an (Creator-Absicht) + SEO lead/chapters."""
     base = (base_description or "").strip()
     lines = [
         base or f"Loop-Video: {topic.strip() or 'Ambient'}.",
@@ -72,7 +85,20 @@ def format_youtube_description(
         "Pre-Roll an (Creator-Einstellung) · Midroll aus.",
         "Sanfte Bewegung, keine Stimme, keine harten Schnitte.",
     ]
-    return "\n".join(lines).strip() + "\n"
+    text = "\n".join(lines).strip() + "\n"
+    try:
+        from .publish.youtube_metadata import ensure_description_seo
+
+        text, _ = ensure_description_seo(
+            text,
+            topic=topic,
+            duration_minutes=duration_minutes,
+        )
+        if not text.endswith("\n"):
+            text += "\n"
+    except Exception:  # noqa: BLE001
+        pass
+    return text
 
 
 def youtube_ads_defaults() -> dict[str, Any]:

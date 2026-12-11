@@ -465,8 +465,12 @@ def prepare_publish_package(
     description: str = "",
     tags: list[str] | None = None,
     allow_low_quality: bool = False,
+    topic: str = "",
+    duration_minutes: int | None = None,
 ) -> dict[str, Any]:
     """UI + publish shared snapshot of what will go to YouTube."""
+    from .publish.youtube_metadata import autofix_youtube_metadata
+
     warnings: list[str] = []
     candidates = list_publish_candidates(run_dir)
     video_path: Path | None = None
@@ -493,6 +497,36 @@ def prepare_publish_package(
                 if ln.strip()
             ]
 
+    minutes = duration_minutes
+    if minutes is None:
+        try:
+            from .manifest import load_manifest
+
+            minutes = load_manifest(run_dir).duration_minutes
+        except Exception:  # noqa: BLE001
+            minutes = None
+    topic_s = (topic or "").strip()
+    if not topic_s:
+        try:
+            from .manifest import load_manifest
+
+            topic_s = load_manifest(run_dir).topic or ""
+        except Exception:  # noqa: BLE001
+            topic_s = title or ""
+
+    fixed = autofix_youtube_metadata(
+        title=(title or "Loop Video").strip(),
+        description=description,
+        tags=list(tags or []),
+        topic=topic_s,
+        duration_minutes=minutes,
+    )
+    title = str(fixed["title"])
+    description = clean_youtube_description(str(fixed["description"]))
+    tags = list(fixed["tags"])
+    if fixed.get("fixes"):
+        warnings.append("Metadata autofix: " + ", ".join(fixed["fixes"]))
+
     thumb = resolve_thumbnail(run_dir)
     if not thumb:
         warnings.append(
@@ -507,7 +541,7 @@ def prepare_publish_package(
         )
 
     return {
-        "title": (title or "Loop Video").strip()[:100],
+        "title": title[:100],
         "description": description,
         "tags": tags[:15],
         "category_id": "10",
@@ -517,6 +551,8 @@ def prepare_publish_package(
         "midroll_seconds": 0,
         "ads": {"preroll": "on", "midroll": "off"},
         "title_formula": "versprechen | ohne Midroll | szene | zweck",
+        "metadata_fixes": list(fixed.get("fixes") or []),
+        "metadata_score": fixed.get("score") or {},
         "video": video_meta,
         "video_rel": video_meta.get("rel") if video_meta else None,
         "candidates": candidates,

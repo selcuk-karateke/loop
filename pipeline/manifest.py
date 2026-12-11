@@ -194,12 +194,18 @@ def find_latest_run(topic: str | None = None) -> Path | None:
 
 
 def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
+    from .publish.youtube_metadata import autofix_youtube_metadata
     from .upload_defaults import format_youtube_description, format_youtube_title
 
     out = Path(manifest.run_dir) / "out"
     out.mkdir(parents=True, exist_ok=True)
     wizard = (manifest.research or {}).get("wizard") or {}
     look = str(wizard.get("look") or "").strip()
+    topic = manifest.topic or theme.title_de
+    # Avoid repeating the topic as scene_hint (duplicates pipe segments).
+    scene_hint = look
+    if not scene_hint:
+        scene_hint = "Ruhige Szene"
     # Prefer Guru title formula unless the user already set a custom title
     # that already contains the midroll marker.
     raw_title = (manifest.title or theme.title_de or "").strip()
@@ -207,26 +213,43 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         title = raw_title
     else:
         title = format_youtube_title(
-            topic=manifest.topic or theme.title_de,
-            scene_hint=look or theme.title_de,
+            topic=topic,
+            scene_hint=scene_hint,
             purpose="Zum Schlafen",
         )
         manifest.title = title
     description = format_youtube_description(
-        topic=manifest.topic or theme.title_de,
+        topic=topic,
         base_description=manifest.description or theme.description_de,
-    )
-    (out / "title.txt").write_text(title + "\n", encoding="utf-8")
-    (out / "description.txt").write_text(
-        description.strip()
-        + ("\n\nTags: " + ", ".join(theme.tags) if theme.tags else "")
-        + "\n",
-        encoding="utf-8",
+        duration_minutes=manifest.duration_minutes,
     )
     tags = list(theme.tags or [])
     for extra in ("ohne midroll", "sleep", "ambient", "loop"):
         if extra not in {t.casefold() for t in tags}:
             tags.append(extra)
+    fixed = autofix_youtube_metadata(
+        title=title,
+        description=description,
+        tags=tags,
+        topic=topic,
+        duration_minutes=manifest.duration_minutes,
+    )
+    title = str(fixed["title"])
+    description = str(fixed["description"])
+    tags = list(fixed["tags"])
+    manifest.title = title
+    if fixed.get("fixes"):
+        manifest.notes = list(manifest.notes or [])
+        note = "YouTube metadata autofix: " + ", ".join(fixed["fixes"])
+        if note not in manifest.notes:
+            manifest.notes.append(note)
+    (out / "title.txt").write_text(title + "\n", encoding="utf-8")
+    (out / "description.txt").write_text(
+        description.strip()
+        + ("\n\nTags: " + ", ".join(tags) if tags else "")
+        + "\n",
+        encoding="utf-8",
+    )
     (out / "tags.txt").write_text("\n".join(tags) + "\n", encoding="utf-8")
     try:
         from . import db as loop_db
