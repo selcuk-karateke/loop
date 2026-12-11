@@ -60,7 +60,17 @@ docker compose up -d --build
 # App: http://127.0.0.1:8787
 ```
 
-Nur DB (Dev mit `loop-api` lokal):
+Postgres bleibt **ohne** Host-Port (wie auf Coolify). Die App spricht `postgres:5432` im Compose-Netz.
+
+Nur DB (Dev mit `loop-api` lokal auf dem Host):
+
+```bash
+# Host-Port publishen (Default 5432), dann DATABASE_URL=@127.0.0.1:5432/…
+docker compose -f docker-compose.yml -f docker-compose.postgres-publish.yml up -d postgres
+# Anderer Host-Port: POSTGRES_PUBLISH_PORT=5433 …
+```
+
+Ohne Publish-Override (nur Container-zu-Container):
 
 ```bash
 docker compose up -d postgres

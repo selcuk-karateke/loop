@@ -5,6 +5,10 @@
 #
 # Coolify: Repo verbinden, Compose-Datei docker-compose.yml,
 # Service „app“ als Haupt-App, Domain auf Port 8787.
+#
+# Postgres publiziert KEINE Host-Ports (Coolify: 5432 oft schon belegt).
+# App erreicht DB über Compose-Netz: postgres:5432 / DATABASE_URL=@postgres:5432/…
+# Lokal Host-Zugriff (psql): siehe docker-compose.postgres-publish.yml
 
 services:
   postgres:
@@ -26,10 +30,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    # Coolify: Port nicht öffentlich exposen, nur internes Netz
-    # Lokal zum Debug:
-    ports:
-      - "${POSTGRES_PUBLISH_PORT:-5432}:5432"
+    # Kein ports: — nur Compose-Netz (Service-Name postgres).
 
   app:
     build:
