@@ -14,7 +14,12 @@ git push -u github main
 
 Origin (Cursor) kann parallel bleiben. Coolify zieht von GitHub.
 
-`.env` und `runs/*/raw|preview|full|out` sind gitignored — Secrets nur in Coolify.
+### Public Repo — aufpassen
+
+- `.env`, OAuth-Token-Caches und Media sind gitignored — **nie** `git add -f .env`.
+- Secrets **nur** in Coolify Env (oder lokal `.env`), nicht in Issues/PRs/Screenshots.
+- `Dockerfile.postgres` / Compose-Defaults (`loop`/`loop`) sind Demo-Passwörter — in Coolify eigene `POSTGRES_PASSWORD` setzen.
+- Higgsfield auf dem Server: MCP-Inbox von Cursor greift dort nicht; HTTP-Key oder Bearer nur als Env.
 
 ## 2. Coolify
 
