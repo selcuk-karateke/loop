@@ -179,7 +179,8 @@ async function requestRunJob(
   init: RequestInit | undefined,
   label: string,
 ): Promise<RunPayload> {
-  const signal = init?.signal;
+  // RequestInit.signal is AbortSignal | null; sleep/fetch helpers want undefined not null
+  const signal = init?.signal ?? undefined;
   beginActivity(label);
   try {
     const started = await rawRequest<JobEnvelope & RunPayload>(path, init);
