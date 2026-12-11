@@ -254,6 +254,62 @@ def _pipeline_base_progress(manifest: RunManifest) -> tuple[int, str]:
     return base, label
 
 
+# Coarse UI labels for async pipeline jobs (polled via GET /api/jobs/{id}).
+_JOB_KIND_LABELS: dict[str, tuple[str, str, str]] = {
+    # queued label, running label, completed label
+    "create_run": ("Run vorbereiten", "Prompt & Run anlegen", "Run bereit"),
+    "scenes_generate": (
+        "Szene in Warteschlange",
+        "Szene / Higgsfield erzeugen",
+        "Szene fertig",
+    ),
+    "audio_generate": (
+        "Audio in Warteschlange",
+        "Ambiente-Audio erzeugen",
+        "Audio fertig",
+    ),
+    "audio_approve_draft": (
+        "Draft in Warteschlange",
+        "30s-Draft rendern",
+        "Draft fertig",
+    ),
+    "draft": ("Draft in Warteschlange", "30s-Draft rendern", "Draft fertig"),
+    "preview": ("Vorschau in Warteschlange", "Vorschau rendern", "Vorschau fertig"),
+    "final_loop": (
+        "Final-Loop in Warteschlange",
+        "Final-Loop 1080p rendern",
+        "Final-Loop fertig",
+    ),
+    "higgsfield_generate": (
+        "Higgsfield in Warteschlange",
+        "Higgsfield (Bild + Seedance)",
+        "Higgsfield fertig",
+    ),
+    "youtube_publish": (
+        "Upload in Warteschlange",
+        "YouTube-Upload läuft",
+        "YouTube fertig",
+    ),
+}
+
+
+def _job_kind_steps(kind: str, status: str) -> tuple[int, str]:
+    """Default percent + step label for a job kind/status (UI polling)."""
+    queued_l, running_l, done_l = _JOB_KIND_LABELS.get(
+        kind,
+        ("In Warteschlange", "Läuft…", "Fertig"),
+    )
+    if status == "queued":
+        return 8, queued_l
+    if status == "running":
+        return 45, running_l
+    if status == "completed":
+        return 100, done_l
+    if status == "failed":
+        return 0, "Fehlgeschlagen"
+    return 5, status or "…"
+
+
 def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     """
     Run long work in a daemon thread; return immediately with a pollable job.
@@ -261,6 +317,7 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     """
     _prune_jobs()
     job_id = str(uuid.uuid4())
+    pct, step = _job_kind_steps(kind, "queued")
     with _JOBS_LOCK:
         JOBS[job_id] = {
             "id": job_id,
@@ -268,13 +325,22 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
             "kind": kind,
             "status": "queued",
             "created_at": _now(),
+            "progress": pct,
+            "progress_percent": pct,
+            "progress_step": step,
+            "step": step,
         }
     _persist_job(job_id)
 
     def runner() -> None:
+        run_pct, run_step = _job_kind_steps(kind, "running")
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "running"
             JOBS[job_id]["started_at"] = _now()
+            JOBS[job_id]["progress"] = run_pct
+            JOBS[job_id]["progress_percent"] = run_pct
+            JOBS[job_id]["progress_step"] = run_step
+            JOBS[job_id]["step"] = run_step
         _persist_job(job_id)
         try:
             payload = fn()
@@ -288,19 +354,28 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
                 payload = _run_payload(_load(rid))
             except Exception:  # noqa: BLE001
                 pass
+            done_pct, done_step = _job_kind_steps(kind, "completed")
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "completed"
                 JOBS[job_id]["result"] = {"run": payload}
+                JOBS[job_id]["progress"] = done_pct
+                JOBS[job_id]["progress_percent"] = done_pct
+                JOBS[job_id]["progress_step"] = done_step
+                JOBS[job_id]["step"] = done_step
         except HTTPException as exc:
             detail = exc.detail
             err = detail if isinstance(detail, str) else str(detail)
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "failed"
                 JOBS[job_id]["error"] = _redact_error(err)
+                JOBS[job_id]["progress_step"] = f"Fehler · {run_step}"
+                JOBS[job_id]["step"] = JOBS[job_id]["progress_step"]
         except Exception as exc:  # noqa: BLE001
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "failed"
                 JOBS[job_id]["error"] = _redact_error(str(exc))
+                JOBS[job_id]["progress_step"] = f"Fehler · {run_step}"
+                JOBS[job_id]["step"] = JOBS[job_id]["progress_step"]
         with _JOBS_LOCK:
             JOBS[job_id]["finished_at"] = _now()
         _persist_job(job_id)
@@ -2358,25 +2433,18 @@ def get_job(job_id: str) -> dict[str, Any]:
 
     # Coarse fallback percent when workers did not write progress yet
     status = str(out.get("status") or "")
+    kind = str(out.get("kind") or "")
     pct = out.get("progress_percent")
     if pct is None:
         pct = out.get("progress")
     if pct is None:
-        if status == "queued":
-            pct = 5
-            step = out.get("progress_step") or "In Warteschlange"
-        elif status == "running":
-            pct = 70
-            step = out.get("progress_step") or "Final-Mix läuft"
-        elif status == "completed":
-            pct = 100
-            step = out.get("progress_step") or "Fertig"
-        elif status == "failed":
+        kind_pct, kind_step = _job_kind_steps(kind, status)
+        if status == "failed":
             pct = int(out.get("progress") or 0)
-            step = out.get("progress_step") or "Fehlgeschlagen"
+            step = out.get("progress_step") or out.get("step") or kind_step
         else:
-            pct = 0
-            step = out.get("progress_step") or status
+            pct = kind_pct
+            step = out.get("progress_step") or out.get("step") or kind_step
         out["progress"] = pct
         out["progress_percent"] = pct
         out["progress_step"] = step
@@ -2384,7 +2452,8 @@ def get_job(job_id: str) -> dict[str, Any]:
         out["progress"] = int(pct)
         out["progress_percent"] = int(pct)
         if not out.get("progress_step"):
-            out["progress_step"] = out.get("step") or status
+            _, kind_step = _job_kind_steps(kind, status)
+            out["progress_step"] = out.get("step") or kind_step or status
 
     # For Langvideo: blend in pipeline gates from the run when progress is low
     if out.get("kind") == "full" and out.get("run_id") and status in {

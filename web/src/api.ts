@@ -8,6 +8,17 @@ export type ActivityState = {
   lastError: string | null;
   /** ISO time of last error */
   lastErrorAt: string | null;
+  /** Step/label where last error occurred */
+  lastErrorStep: string | null;
+  /** Elapsed ms at error time */
+  lastErrorElapsedMs: number | null;
+  /** Client clock when current top activity began */
+  startedAt: number | null;
+  jobId: string | null;
+  jobKind: string | null;
+  jobStatus: string | null;
+  progressPercent: number | null;
+  progressStep: string | null;
 };
 
 type Listener = () => void;
@@ -18,16 +29,28 @@ let activity: ActivityState = {
   label: null,
   lastError: null,
   lastErrorAt: null,
+  lastErrorStep: null,
+  lastErrorElapsedMs: null,
+  startedAt: null,
+  jobId: null,
+  jobKind: null,
+  jobStatus: null,
+  progressPercent: null,
+  progressStep: null,
 };
 
 const listeners = new Set<Listener>();
 const labelStack: string[] = [];
+const startedAtStack: number[] = [];
 
 function emit() {
   activity = {
     ...activity,
     busy: activity.pending > 0,
     label: labelStack.length ? labelStack[labelStack.length - 1]! : null,
+    startedAt: startedAtStack.length
+      ? startedAtStack[startedAtStack.length - 1]!
+      : null,
   };
   listeners.forEach((l) => l());
 }
@@ -35,12 +58,29 @@ function emit() {
 function beginActivity(label: string) {
   activity.pending += 1;
   labelStack.push(label);
+  startedAtStack.push(Date.now());
   emit();
 }
 
 function endActivity() {
   activity.pending = Math.max(0, activity.pending - 1);
   labelStack.pop();
+  startedAtStack.pop();
+  if (activity.pending === 0) {
+    activity = {
+      ...activity,
+      jobId: null,
+      jobKind: null,
+      jobStatus: null,
+      progressPercent: null,
+      progressStep: null,
+    };
+  }
+  emit();
+}
+
+function patchActivity(partial: Partial<ActivityState>) {
+  activity = { ...activity, ...partial };
   emit();
 }
 
@@ -54,17 +94,147 @@ export function subscribeActivity(listener: Listener): () => void {
 }
 
 export function clearActivityError() {
-  activity = { ...activity, lastError: null, lastErrorAt: null };
+  activity = {
+    ...activity,
+    lastError: null,
+    lastErrorAt: null,
+    lastErrorStep: null,
+    lastErrorElapsedMs: null,
+  };
   emit();
 }
 
-export function setActivityError(message: string) {
+export function setActivityError(message: string, step?: string | null) {
+  const started = activity.startedAt;
   activity = {
     ...activity,
     lastError: message,
     lastErrorAt: new Date().toISOString(),
+    lastErrorStep:
+      step ??
+      activity.progressStep ??
+      activity.label ??
+      null,
+    lastErrorElapsedMs: started != null ? Math.max(0, Date.now() - started) : null,
   };
   emit();
+}
+
+/** Format elapsed milliseconds as m:ss or h:mm:ss. */
+export function formatElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** Known pipeline phases for a job kind or activity label — UI checklist. */
+export function jobPhasesFor(
+  kindOrLabel: string | null | undefined,
+): { id: string; label: string }[] {
+  const key = (kindOrLabel || "").toLowerCase();
+  if (/full|langvideo|final-mix/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "bed", label: "Audio-Bett" },
+      { id: "mix", label: "Langvideo-Mix" },
+      { id: "export", label: "Export" },
+    ];
+  }
+  if (/scene|option|higgsfield|seedance/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "prompt", label: "Prompts" },
+      { id: "gen", label: "Erzeugen" },
+      { id: "save", label: "Speichern" },
+    ];
+  }
+  if (/audio|ambiente/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "gen", label: "Audio erzeugen" },
+      { id: "save", label: "Speichern" },
+    ];
+  }
+  if (/draft|vorschau|preview|freigeben & draft/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "render", label: "Rendern" },
+      { id: "qc", label: "Prüfen" },
+      { id: "save", label: "Speichern" },
+    ];
+  }
+  if (/final-loop|1080/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "render", label: "1080p rendern" },
+      { id: "seam", label: "Seam-Check" },
+      { id: "save", label: "Speichern" },
+    ];
+  }
+  if (/run starten|create_run|prompt/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "prompt", label: "Prompt bauen" },
+      { id: "ready", label: "Run bereit" },
+    ];
+  }
+  if (/youtube|upload|publish/.test(key)) {
+    return [
+      { id: "queue", label: "Warteschlange" },
+      { id: "upload", label: "Upload" },
+      { id: "meta", label: "Metadaten" },
+      { id: "done", label: "Fertig" },
+    ];
+  }
+  if (/recherche|research|niche|look|zugang|laden/.test(key)) {
+    return [
+      { id: "start", label: "Start" },
+      { id: "work", label: "Läuft" },
+      { id: "done", label: "Fertig" },
+    ];
+  }
+  return [
+    { id: "start", label: "Start" },
+    { id: "work", label: "Läuft" },
+    { id: "done", label: "Fertig" },
+  ];
+}
+
+/** Soft phase index from percent / status when backend has no fine steps. */
+export function activePhaseIndex(
+  phases: { id: string; label: string }[],
+  opts: {
+    percent: number | null;
+    status: string | null;
+    stepLabel: string | null;
+    elapsedMs: number;
+  },
+): number {
+  const n = Math.max(1, phases.length);
+  if (opts.status === "completed" || (opts.percent != null && opts.percent >= 100)) {
+    return n - 1;
+  }
+  if (opts.status === "failed") {
+    return Math.min(n - 1, Math.max(0, Math.floor(((opts.percent ?? 30) / 100) * (n - 1))));
+  }
+  if (opts.status === "queued" || (opts.percent != null && opts.percent < 15)) {
+    return 0;
+  }
+  if (opts.percent != null) {
+    return Math.min(n - 1, Math.max(0, Math.floor((opts.percent / 100) * (n - 1))));
+  }
+  // Time heuristic for silent jobs (no percent yet)
+  const buckets = [0, 8_000, 45_000, 120_000];
+  let idx = 0;
+  for (let i = 0; i < buckets.length && i < n - 1; i++) {
+    if (opts.elapsedMs >= buckets[i]!) idx = Math.min(n - 2, i);
+  }
+  return idx;
 }
 
 function friendlyNetworkError(raw: string): string {
@@ -183,7 +353,21 @@ async function requestRunJob(
   const signal = init?.signal ?? undefined;
   beginActivity(label);
   try {
-    const started = await rawRequest<JobEnvelope & RunPayload>(path, init);
+    const started = await rawRequest<
+      JobEnvelope &
+        RunPayload & {
+          job?: {
+            id: string;
+            status: string;
+            error?: string;
+            kind?: string;
+            progress?: number;
+            progress_percent?: number;
+            progress_step?: string;
+            step?: string;
+          };
+        }
+    >(path, init);
 
     // Sync reject / legacy plain RunPayload
     if (!started.job?.id) {
@@ -196,6 +380,34 @@ async function requestRunJob(
     const runId = started.run?.run_id;
     let transientFails = 0;
 
+    const syncJobProgress = (job: {
+      id?: string;
+      status?: string;
+      kind?: string;
+      error?: string;
+      progress?: number;
+      progress_percent?: number;
+      progress_step?: string;
+      step?: string;
+    }) => {
+      const pct =
+        typeof job.progress_percent === "number"
+          ? job.progress_percent
+          : typeof job.progress === "number"
+            ? job.progress
+            : null;
+      patchActivity({
+        jobId: job.id ?? jobId,
+        jobKind: job.kind ?? started.job?.kind ?? null,
+        jobStatus: job.status ?? null,
+        progressPercent:
+          pct != null ? Math.max(0, Math.min(100, pct)) : activity.progressPercent,
+        progressStep: job.progress_step || job.step || activity.progressStep,
+      });
+    };
+
+    syncJobProgress(started.job);
+
     for (;;) {
       if (signal?.aborted) {
         throw new DOMException("Abgebrochen", "AbortError");
@@ -206,10 +418,16 @@ async function requestRunJob(
           id: string;
           status: string;
           error?: string;
+          kind?: string;
           result?: { run?: RunPayload };
           run_id?: string;
+          progress?: number;
+          progress_percent?: number;
+          progress_step?: string;
+          step?: string;
         }>(`/api/jobs/${jobId}`, { signal });
         transientFails = 0;
+        syncJobProgress(job);
 
         if (job.status === "completed") {
           // Always refresh via GET so disk re-seed (URLs/options) is current
@@ -222,7 +440,10 @@ async function requestRunJob(
           throw new Error("Job fertig, aber kein Run in der Antwort");
         }
         if (job.status === "failed") {
-          throw new Error(job.error || "Job fehlgeschlagen");
+          const failStep = job.progress_step || job.step || label;
+          throw Object.assign(new Error(job.error || "Job fehlgeschlagen"), {
+            step: failStep,
+          });
         }
         // still queued/running — keep polling under the same activity label
       } catch (pollErr) {
@@ -250,8 +471,12 @@ async function requestRunJob(
     }
     const raw = e instanceof Error ? e.message : String(e);
     const friendly = friendlyNetworkError(raw);
+    const step =
+      e && typeof e === "object" && "step" in e
+        ? String((e as { step?: unknown }).step ?? "")
+        : activity.progressStep;
     if (!activity.lastError) {
-      setActivityError(friendly);
+      setActivityError(friendly, step || null);
     }
     if (e instanceof Error) {
       e.message = friendly;
