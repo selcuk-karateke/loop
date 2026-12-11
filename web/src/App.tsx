@@ -11,8 +11,8 @@ import {
   clearActivityError,
   getActivity,
   mediaUrl,
-  PIPELINE_MILESTONES,
   pipelineProgress,
+  setActivityError,
   subscribeActivity,
   type AccessStatus,
   type AudioOption,
@@ -25,6 +25,7 @@ import {
   type YouTubePrepare,
   type YouTubePublishResult,
 } from "./api";
+import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
   { id: 1, title: "Thema & Look" },
@@ -139,6 +140,7 @@ export default function App() {
   const [jobProgress, setJobProgress] = useState<number | null>(null);
   const [jobProgressStep, setJobProgressStep] = useState<string | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
+  const [jobStartedAt, setJobStartedAt] = useState<number | null>(null);
   /** AbortController for the active Langvideo job poll — button can stop it. */
   const jobPollAbortRef = useRef<AbortController | null>(null);
   /** Immediate UI label — set with flushSync on click, before any await. */
@@ -146,9 +148,15 @@ export default function App() {
 
   const busy = Boolean(pendingAction) || activity.busy || jobBusy;
   const error = localError || activity.lastError;
+  const errorStep = activity.lastErrorStep;
+  const errorElapsedMs = activity.lastErrorElapsedMs;
   const statusLabel =
     pendingAction ||
-    (jobBusy && jobStatus ? `Langvideo… (${jobStatus})` : null) ||
+    (jobBusy
+      ? jobProgressStep ||
+        (jobStatus ? `Langvideo… (${jobStatus})` : "Langvideo…")
+      : null) ||
+    activity.progressStep ||
     activity.label;
   const [output, setOutput] = useState<{
     title: string;
@@ -275,6 +283,7 @@ export default function App() {
               setJobId(job.id);
               setJobStatus(job.status);
               setJobBusy(true);
+              setJobStartedAt((prev) => prev ?? Date.now());
               const pct =
                 typeof job.progress_percent === "number"
                   ? job.progress_percent
@@ -374,6 +383,7 @@ export default function App() {
     let timeoutId: number | null = null;
     let transientFails = 0;
     setJobBusy(true);
+    setJobStartedAt((prev) => prev ?? Date.now());
 
     const clearPollTimeout = () => {
       if (timeoutId != null) {
@@ -393,6 +403,7 @@ export default function App() {
     const stopPoll = () => {
       setJobBusy(false);
       setJobId(null);
+      setJobStartedAt(null);
     };
 
     const tick = async () => {
@@ -425,7 +436,12 @@ export default function App() {
           return;
         }
         if (job.status === "failed") {
-          setLocalError(job.error ?? "Full-Render fehlgeschlagen");
+          const failStep =
+            job.progress_step || job.step || "Langvideo fehlgeschlagen";
+          setJobProgressStep(failStep);
+          const msg = job.error ?? "Full-Render fehlgeschlagen";
+          setLocalError(msg);
+          setActivityError(msg, failStep);
           stopPoll();
           return;
         }
@@ -469,6 +485,7 @@ export default function App() {
     setJobBusy(false);
     setJobId(null);
     setJobStatus(null);
+    setJobStartedAt(null);
     setJobProgressStep("Abgebrochen");
   };
 
@@ -486,6 +503,7 @@ export default function App() {
           setJobId(job.id);
           setJobStatus(job.status);
           setJobBusy(true);
+          setJobStartedAt((prev) => prev ?? Date.now());
           const pct =
             typeof job.progress_percent === "number"
               ? job.progress_percent
@@ -786,7 +804,14 @@ export default function App() {
         (e instanceof DOMException && e.name === "AbortError") ||
         (e instanceof Error && e.name === "AbortError") ||
         /aborted|abgebrochen/i.test(msg);
-      if (!aborted) setLocalError(msg);
+      if (!aborted) {
+        const step =
+          e && typeof e === "object" && "step" in e
+            ? String((e as { step?: unknown }).step ?? label)
+            : label;
+        setLocalError(msg);
+        setActivityError(msg, step);
+      }
     } finally {
       setPendingAction(null);
     }
@@ -999,6 +1024,7 @@ export default function App() {
       setJobId(res.job.id);
       setJobStatus(res.job.status);
       setJobBusy(true);
+      setJobStartedAt(Date.now());
       const pct =
         typeof res.job.progress_percent === "number"
           ? res.job.progress_percent
@@ -1055,7 +1081,9 @@ export default function App() {
     !ytQuotaDismissed;
 
   return (
-    <div className="min-h-screen bg-ink text-mist">
+    <div
+      className={`min-h-screen bg-ink text-mist ${busy ? "app-job-focus" : ""}`}
+    >
       {busy ? <div className="progress-bar" aria-hidden><i /></div> : null}
       <header className="border-b border-mist/10 px-5 py-4 md:px-10">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
@@ -1070,11 +1098,12 @@ export default function App() {
               <p className="font-display text-3xl leading-none text-glow">Loop</p>
             </button>
             {busy && statusLabel ? (
-              <div className="mt-2 flex items-center gap-2 text-xs text-mist">
-                <span className="spinner" aria-hidden />
-                <span className="truncate">{statusLabel}</span>
-              </div>
-            ) : null}
+              <p className="mt-2 truncate text-xs text-ash">
+                Fokus: <span className="text-mist">{statusLabel}</span>
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-ash">Ein Job · klarer Fortschritt</p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ServicesMenu
@@ -1107,7 +1136,7 @@ export default function App() {
           <div className="mx-auto mt-4 max-w-6xl space-y-2 border-t border-mist/10 pt-4">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <p className="text-[11px] uppercase tracking-[0.14em] text-ash">
-                Run-Ablauf
+                {busy ? "Aktueller Schritt" : "Run-Ablauf"}
               </p>
               <p className="text-xs text-ash">
                 <span className="text-mist">{run.run_id}</span>
@@ -1118,44 +1147,40 @@ export default function App() {
                 ) : null}
               </p>
             </div>
-            <ol className="flex gap-2 overflow-x-auto pb-1">
-              {STAGES.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setMainPanel("pipeline");
-                      goToStep(s.id);
-                    }}
-                    className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-                      step === s.id
-                        ? "bg-ember text-ink"
-                        : "bg-panel text-ash hover:text-mist"
-                    }`}
-                  >
-                    {s.id}. {s.title}
-                  </button>
-                </li>
-              ))}
-            </ol>
-            <ol className="flex flex-wrap gap-1.5" aria-label="Meilensteine">
-              {PIPELINE_MILESTONES.map((m) => {
-                const isDone = milestones.done.has(m.id);
-                const isCurrent = milestones.current === m.id;
+            <ol className="stage-rail flex gap-2 overflow-x-auto pb-1">
+              {STAGES.map((s) => {
+                const isCurrent = step === s.id;
+                const gateDone =
+                  (s.id === 1 && milestones.done.has("topic")) ||
+                  (s.id === 2 && milestones.done.has("research")) ||
+                  (s.id === 3 && milestones.done.has("scene")) ||
+                  (s.id === 4 && milestones.done.has("audio")) ||
+                  (s.id === 5 && milestones.done.has("preview")) ||
+                  (s.id === 6 && milestones.done.has("render")) ||
+                  (s.id === 7 && Boolean(run.urls?.full || run.wizard?.thumbnail_selected));
                 return (
                   <li
-                    key={m.id}
-                    className={`rounded px-2 py-0.5 text-[11px] ${
-                      isCurrent
-                        ? "bg-ember/20 text-ember"
-                        : isDone
-                          ? "text-mist/80"
-                          : "text-ash/60"
-                    }`}
+                    key={s.id}
+                    className={isCurrent ? "stage-rail-current" : undefined}
                   >
-                    {isDone && !isCurrent ? "✓ " : isCurrent && busy ? "… " : ""}
-                    {m.label}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setMainPanel("pipeline");
+                        goToStep(s.id);
+                      }}
+                      className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+                        isCurrent
+                          ? "bg-ember text-ink"
+                          : gateDone
+                            ? "bg-panel text-mist/80 hover:text-mist"
+                            : "bg-panel text-ash hover:text-mist"
+                      }`}
+                    >
+                      {gateDone && !isCurrent ? "✓ " : ""}
+                      {s.id}. {s.title}
+                    </button>
                   </li>
                 );
               })}
@@ -1165,24 +1190,27 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-5 py-10 md:px-10">
-        {error ? (
-          <div
-            className="mb-6 flex items-start justify-between gap-3 rounded-md border border-red-500/50 bg-red-950/50 px-4 py-3 text-sm text-red-100"
-            role="alert"
-          >
-            <div>
-              <p className="font-medium text-red-50">Fehler</p>
-              <p className="mt-1 whitespace-pre-wrap">{error}</p>
-            </div>
-            <button
-              type="button"
-              className="shrink-0 text-xs text-red-200 underline"
-              onClick={dismissError}
-            >
-              Schließen
-            </button>
-          </div>
-        ) : null}
+        <JobProgressPanel
+          activity={activity}
+          pendingAction={pendingAction}
+          fullJob={
+            jobBusy || jobId
+              ? {
+                  busy: jobBusy,
+                  status: jobStatus,
+                  progress: jobProgress,
+                  step: jobProgressStep,
+                  jobId,
+                  startedAt: jobStartedAt,
+                  onAbort: abortFullJobPoll,
+                }
+              : null
+          }
+          error={error}
+          errorStep={errorStep}
+          errorElapsedMs={errorElapsedMs}
+          onDismissError={dismissError}
+        />
         {mainPanel === "connections" ? (
           <section
             className="animate-rise space-y-8"
@@ -2741,61 +2769,11 @@ export default function App() {
                 />
               </div>
             ) : null}
-            {(jobBusy || jobId || (jobProgress != null && jobProgress > 0)) &&
-            (jobStatus === "queued" ||
-              jobStatus === "running" ||
-              jobBusy) ? (
-              <div
-                className="space-y-3 rounded-md border border-ember/40 bg-ember/10 px-5 py-6"
-                data-testid="full-job-progress"
-                role="status"
-                aria-live="polite"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={jobProgress ?? 0}
-              >
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.18em] text-ember">
-                      Langvideo-Fortschritt
-                    </p>
-                    <p className="mt-1 text-sm text-mist">
-                      {jobProgressStep ||
-                        (jobStatus === "queued"
-                          ? "In Warteschlange"
-                          : "Final-Mix läuft")}
-                    </p>
-                  </div>
-                  <p className="font-display text-4xl text-glow">
-                    {Math.round(jobProgress ?? 0)}%
-                  </p>
-                </div>
-                <div className="h-4 w-full overflow-hidden rounded-full bg-ink/60">
-                  <div
-                    className="h-full rounded-full bg-ember transition-[width] duration-500 ease-out"
-                    style={{
-                      width: `${Math.max(2, Math.min(100, jobProgress ?? 0))}%`,
-                    }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-ash">
-                    Status: {jobStatus ?? "…"}
-                    {jobId ? ` · Job ${jobId.slice(0, 8)}…` : ""}
-                    {" · "}
-                    Lange Schritte melden jetzt die Minute (Audio-Mix /
-                    Langvideo) — nicht nur Prozent.
-                  </p>
-                  <button
-                    type="button"
-                    data-testid="full-job-abort"
-                    onClick={abortFullJobPoll}
-                    className="rounded-md border border-mist/30 bg-ink/40 px-4 py-2 text-sm text-mist hover:border-ember/60 hover:text-ember"
-                  >
-                    Abbrechen
-                  </button>
-                </div>
-              </div>
+            {jobBusy ? (
+              <p className="text-sm text-ash" data-testid="full-job-progress">
+                Fortschritt oben im Job-Panel — Prozent, Schritte und Zeit
+                laufen mit.
+              </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
