@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .access import access_status, load_project_env
@@ -87,15 +88,19 @@ from .upload_defaults import (
 )
 
 # Local Vite UI by default — override with LOOP_CORS_ORIGINS=comma,separated
+# Coolify: set LOOP_PUBLIC_URL (and optionally LOOP_CORS_ORIGINS).
 _CORS_DEFAULT = (
     "http://127.0.0.1:4317,http://localhost:4317,"
     "http://127.0.0.1:8787,http://localhost:8787"
 )
-_CORS_ORIGINS = [
-    o.strip()
-    for o in (os.environ.get("LOOP_CORS_ORIGINS") or _CORS_DEFAULT).split(",")
-    if o.strip()
-]
+_cors_env = (os.environ.get("LOOP_CORS_ORIGINS") or "").strip()
+_public = (os.environ.get("LOOP_PUBLIC_URL") or "").strip().rstrip("/")
+if _cors_env:
+    _CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()]
+elif _public:
+    _CORS_ORIGINS = [_public]
+else:
+    _CORS_ORIGINS = [o.strip() for o in _CORS_DEFAULT.split(",") if o.strip()]
 
 
 @asynccontextmanager
@@ -3283,6 +3288,39 @@ def get_file(run_id: str, file_path: str) -> FileResponse:
     )
 
 
+def _mount_web_ui() -> None:
+    """Serve Vite production build (Coolify / single-container)."""
+    raw = (os.environ.get("LOOP_WEB_DIST") or "").strip()
+    dist = Path(raw) if raw else (ROOT / "web" / "dist")
+    if not dist.is_dir() or not (dist / "index.html").is_file():
+        return
+    assets = dist / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets)), name="web_assets")
+    index = dist / "index.html"
+
+    @app.get("/")
+    def spa_index() -> FileResponse:
+        return FileResponse(index)
+
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str) -> FileResponse:
+        # API + docs stay on their own routes (registered earlier).
+        if full_path.startswith("api") or full_path in {"docs", "openapi.json", "redoc"}:
+            raise HTTPException(404, "Not found")
+        candidate = (dist / full_path).resolve()
+        try:
+            candidate.relative_to(dist.resolve())
+        except ValueError as exc:
+            raise HTTPException(404, "Not found") from exc
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index)
+
+
+_mount_web_ui()
+
+
 def main() -> None:
     import uvicorn
 
@@ -3292,9 +3330,10 @@ def main() -> None:
             os.environ.get("SCHLAFVIDEO_API_PORT", os.environ.get("NACHTLOOP_API_PORT", "8787")),
         )
     )
+    host = (os.environ.get("LOOP_HOST") or "127.0.0.1").strip() or "127.0.0.1"
     uvicorn.run(
         "pipeline.api:app",
-        host="127.0.0.1",
+        host=host,
         port=port,
         reload=False,
     )

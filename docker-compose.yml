@@ -1,25 +1,82 @@
-# Loop Postgres — QualiFi/Manager-Muster: DB-Service + DATABASE_URL in .env
-# Start:  docker compose up -d
-# Stop:   docker compose down
+# Nachtloop — lokal oder Coolify (Docker Compose)
+#
+# Nur DB:     docker compose up -d postgres
+# Vollstack:  docker compose up -d --build
+#
+# Coolify: Repo verbinden, Compose-Datei docker-compose.yml,
+# Service „app“ als Haupt-App, Domain auf Port 8787.
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: loop-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: loop
-      POSTGRES_PASSWORD: loop
-      POSTGRES_DB: loop
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-loop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-loop}
+      POSTGRES_DB: ${POSTGRES_DB:-loop}
     volumes:
       - loop_pg_data:/var/lib/postgresql/data
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U loop -d loop"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-loop} -d ${POSTGRES_DB:-loop}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
+    # Coolify: Port nicht öffentlich exposen, nur internes Netz
+    # Lokal zum Debug:
+    ports:
+      - "${POSTGRES_PUBLISH_PORT:-5432}:5432"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${LOOP_PUBLISH_PORT:-8787}:8787"
+    environment:
+      LOOP_HOST: "0.0.0.0"
+      LOOP_API_PORT: "8787"
+      LOOP_WEB_DIST: /app/web/dist
+      LOOP_DB_MIGRATE_ON_START: ${LOOP_DB_MIGRATE_ON_START:-1}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://loop:loop@postgres:5432/loop}
+      LOOP_CORS_ORIGINS: ${LOOP_CORS_ORIGINS:-}
+      LOOP_PUBLIC_URL: ${LOOP_PUBLIC_URL:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      YOUTUBE_OAUTH_CLIENT_ID: ${YOUTUBE_OAUTH_CLIENT_ID:-}
+      YOUTUBE_OAUTH_CLIENT_SECRET: ${YOUTUBE_OAUTH_CLIENT_SECRET:-}
+      YOUTUBE_OAUTH_REDIRECT_URI: ${YOUTUBE_OAUTH_REDIRECT_URI:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      HIGGSFIELD_ALLOW_HTTP: ${HIGGSFIELD_ALLOW_HTTP:-0}
+      HIGGSFIELD_API_KEY: ${HIGGSFIELD_API_KEY:-}
+      HIGGSFIELD_MCP_BEARER: ${HIGGSFIELD_MCP_BEARER:-}
+      HIGGSFIELD_MCP_OAUTH_REDIRECT_URI: ${HIGGSFIELD_MCP_OAUTH_REDIRECT_URI:-}
+      SLEEP_VIDEO_FULL_MINUTES: ${SLEEP_VIDEO_FULL_MINUTES:-180}
+    volumes:
+      - loop_runs:/app/runs
+      - loop_cache:/app/cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
 
 volumes:
   loop_pg_data:
+  loop_runs:
+  loop_cache:

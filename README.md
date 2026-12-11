@@ -91,7 +91,19 @@ sleep-video db-migrate
 Tabellen: `runs`, `jobs`, `prompts`, `qc_results`, `upload_packages`, `assets`, `youtube_research_cache`, `google_trends_proxy`, `schema_migrations`.  
 Nur Metadaten und Storage-Pfade — keine Media-Blobs.
 
-## Start
+## Coolify / GitHub
+
+Produktives Hosting: **Coolify** (nicht Cursor). Ein Image = UI + API + ffmpeg, Postgres daneben.
+
+→ Schritt-für-Schritt: [docs/coolify.md](./docs/coolify.md)
+
+```bash
+# Lokal wie Coolify
+docker compose up -d --build
+# → http://127.0.0.1:8787
+```
+
+## Start (Dev)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
