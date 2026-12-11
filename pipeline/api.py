@@ -3288,6 +3288,41 @@ def get_file(run_id: str, file_path: str) -> FileResponse:
     )
 
 
+# Client paths that should receive index.html (SPA shell).
+# Loop has no react-router deep links today — only "/". Extend when routes appear.
+_SPA_CLIENT_ROUTES: frozenset[str] = frozenset({""})
+
+
+def _is_spa_client_route(full_path: str) -> bool:
+    """True only for known UI paths — never for probe/scanner/file-looking URLs.
+
+    Exact match only: do not strip slashes (``////`` must not collapse to root).
+    """
+    return full_path in _SPA_CLIENT_ROUTES
+
+
+def _resolve_spa_fallback(full_path: str, dist: Path) -> str | Path:
+    """Decide SPA catch-all outcome.
+
+    Returns:
+      Path — existing file under dist to serve
+      \"index\" — known SPA client route → index.html
+      \"missing\" — 404 (probes, unknown paths, path escape)
+    """
+    if full_path.startswith("api") or full_path in {"docs", "openapi.json", "redoc"}:
+        return "missing"
+    candidate = (dist / full_path).resolve()
+    try:
+        candidate.relative_to(dist.resolve())
+    except ValueError:
+        return "missing"
+    if candidate.is_file():
+        return candidate
+    if _is_spa_client_route(full_path):
+        return "index"
+    return "missing"
+
+
 def _mount_web_ui() -> None:
     """Serve Vite production build (Coolify / single-container)."""
     raw = (os.environ.get("LOOP_WEB_DIST") or "").strip()
@@ -3306,16 +3341,12 @@ def _mount_web_ui() -> None:
     @app.get("/{full_path:path}")
     def spa_fallback(full_path: str) -> FileResponse:
         # API + docs stay on their own routes (registered earlier).
-        if full_path.startswith("api") or full_path in {"docs", "openapi.json", "redoc"}:
+        decision = _resolve_spa_fallback(full_path, dist)
+        if decision == "missing":
             raise HTTPException(404, "Not found")
-        candidate = (dist / full_path).resolve()
-        try:
-            candidate.relative_to(dist.resolve())
-        except ValueError as exc:
-            raise HTTPException(404, "Not found") from exc
-        if candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(index)
+        if decision == "index":
+            return FileResponse(index)
+        return FileResponse(decision)
 
 
 _mount_web_ui()
