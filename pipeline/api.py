@@ -2708,6 +2708,8 @@ def youtube_prepare(
         description=manifest.description or "",
         tags=list(theme.tags or []),
         allow_low_quality=allow_low_quality,
+        topic=manifest.topic or theme.title_de or "",
+        duration_minutes=manifest.duration_minutes,
     )
     if pkg.get("thumbnail_rel"):
         pkg["thumbnail_url"] = _media_url(run_id, pkg["thumbnail_rel"])
@@ -2742,6 +2744,7 @@ def youtube_publish(
     Default privacy: private. Draft only with allow_low_quality.
     """
     from .publish import CanonicalPublishPackage, get_publish_port
+    from .publish.youtube_metadata import autofix_youtube_metadata
     from .youtube_upload import (
         SETUP_HELP,
         clean_youtube_description,
@@ -2810,6 +2813,17 @@ def youtube_publish(
                 for ln in (out / "tags.txt").read_text(encoding="utf-8").splitlines()
                 if ln.strip()
             ][:15]
+
+    fixed = autofix_youtube_metadata(
+        title=title,
+        description=description,
+        tags=tags,
+        topic=manifest.topic or theme.title_de or "",
+        duration_minutes=manifest.duration_minutes,
+    )
+    title = str(fixed["title"])
+    description = clean_youtube_description(str(fixed["description"]))
+    tags = list(fixed["tags"])[:15]
 
     thumb = resolve_thumbnail(run_dir)
     privacy = body.privacy_status or "private"

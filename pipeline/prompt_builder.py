@@ -23,7 +23,8 @@ Feste Creator-Regeln (verbindlich, nicht abschwächen):
 6) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
 7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
 8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-9) Thumbnail: Wärme hoch; Text optional (wenn Text: 2–4 Wörter, gut lesbar).
+9) Thumbnail: enger Ausschnitt, ruhigere/gedämpfte Farben, klares Anker-Fokus;
+    Wärme ja ohne Neon; Text optional (wenn Text: 2–4 Wörter, gut lesbar).
 10) Umgebungston: nur weiches, durchgehendes Ambient (Regenprasseln, sanftes Kamin-
     knistern). Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
     Türknallen, metallische Hits — gleichmäßiger Pegel ohne abrupte Transienten.
@@ -97,14 +98,15 @@ SEEDANCE_TEMPLATE = (
 THUMBNAIL_TEMPLATE = (
     "Verwende das ausgewählte Szenenbild als Referenz. "
     "Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. "
-    "Wärme hoch: warmes Licht, goldene/amber Töne, geborgene Atmosphäre "
-    "(kein kaltes Studio-Licht im Vordergrund). "
+    "Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. "
+    "Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon "
+    "und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). "
+    "Clear focus: genau ein Ankerobjekt ({motiv}) scharf und zentral lesbar, "
+    "auch klein auf Mobile. "
     "Fensterregel sichtbar: warm innen / kalt außen. "
-    "Hebe das eine Ankerobjekt ({motiv}) mit Licht und Kontrast hervor, "
-    "damit es auch klein erkennbar ist. "
     "Ausgabe in 16:9. "
     "Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, "
-    "passend zum Thema „{thema}“; sonst textfrei mit starker Wärme. "
+    "passend zum Thema „{thema}“; sonst textfrei mit ruhiger Wärme. "
     "Keine Personen, keine Menschen. "
     "Keine langen Sätze, keine Logos."
 )
@@ -257,6 +259,8 @@ def build_prompts(
 
 def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
     """Write meta/scene_prompt.txt, seedance_prompt.txt, thumbnail_prompt.txt + slots json."""
+    from .publish.youtube_metadata import apply_thumbnail_prompt_hints
+
     meta = Path(run_dir) / "meta"
     meta.mkdir(parents=True, exist_ok=True)
     prompts = built.get("prompts") or {}
@@ -265,6 +269,9 @@ def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
     paths: dict[str, str] = {}
     for key, filename in PROMPT_FILES.items():
         text = enforce_hard_rules(str(prompts.get(key) or ""))
+        if key == "thumbnail" and text:
+            text, _ = apply_thumbnail_prompt_hints(text)
+            text = enforce_hard_rules(text)
         enforced[key] = text
         path = meta / filename
         path.write_text(text + "\n", encoding="utf-8")
@@ -331,6 +338,8 @@ def apply_prompt_overrides(
     overrides: dict[str, str],
 ) -> dict[str, str]:
     """Update prompt files from UI edits; hard rules always re-enforced."""
+    from .publish.youtube_metadata import apply_thumbnail_prompt_hints
+
     meta = Path(run_dir) / "meta"
     meta.mkdir(parents=True, exist_ok=True)
     current = read_prompt_files(run_dir)
@@ -339,7 +348,11 @@ def apply_prompt_overrides(
             current[key] = enforce_hard_rules(str(overrides[key]).strip())
     for key, filename in PROMPT_FILES.items():
         if key in current:
-            current[key] = enforce_hard_rules(current[key])
+            text = enforce_hard_rules(current[key])
+            if key == "thumbnail" and text:
+                text, _ = apply_thumbnail_prompt_hints(text)
+                text = enforce_hard_rules(text)
+            current[key] = text
             (meta / filename).write_text(current[key] + "\n", encoding="utf-8")
     sidecar_path = meta / "prompts.json"
     sidecar: dict[str, Any] = {}
