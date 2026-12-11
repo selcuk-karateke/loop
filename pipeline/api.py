@@ -3294,9 +3294,11 @@ _SPA_CLIENT_ROUTES: frozenset[str] = frozenset({""})
 
 
 def _is_spa_client_route(full_path: str) -> bool:
-    """True only for known UI paths — never for probe/scanner/file-looking URLs."""
-    normalized = full_path.strip("/")
-    return normalized in _SPA_CLIENT_ROUTES
+    """True only for known UI paths — never for probe/scanner/file-looking URLs.
+
+    Exact match only: do not strip slashes (``////`` must not collapse to root).
+    """
+    return full_path in _SPA_CLIENT_ROUTES
 
 
 def _resolve_spa_fallback(full_path: str, dist: Path) -> str | Path:
