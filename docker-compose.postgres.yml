@@ -1,0 +1,38 @@
+# Optional: lokaler Postgres neben `app` (nicht für Coolify).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+#
+# Setzt Default-DATABASE_URL auf den Compose-Service `postgres`.
+# Host-Port: zusätzlich docker-compose.postgres-publish.yml
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-loop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-loop}
+      POSTGRES_DB: ${POSTGRES_DB:-loop}
+    volumes:
+      - loop_pg_data:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-loop} -d ${POSTGRES_DB:-loop}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Kein ports: — nur Compose-Netz (Service-Name postgres).
+
+  app:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://loop:loop@postgres:5432/loop}
+
+volumes:
+  loop_pg_data:
