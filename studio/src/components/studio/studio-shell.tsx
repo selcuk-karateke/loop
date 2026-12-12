@@ -12,8 +12,8 @@ type StudioShellProps = {
   stepRail: ReactNode;
   jobPanel: ReactNode;
   liveLog?: ReactNode;
-  canvas: ReactNode;
-  review: ReactNode;
+  /** Step workspace: media + Freigabe for the active step */
+  stepWorkspace: ReactNode;
   footer?: ReactNode;
 };
 
@@ -24,8 +24,7 @@ export function StudioShell({
   stepRail,
   jobPanel,
   liveLog,
-  canvas,
-  review,
+  stepWorkspace,
   footer,
 }: StudioShellProps) {
   return (
@@ -63,14 +62,10 @@ export function StudioShell({
           {stepRail}
         </section>
 
-        {/* Tablet+: prefer fluid main; aside caps below 320 to avoid crushing Live Log header */}
-        <div className="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,280px)]">
-          <div className="flex min-w-0 flex-col gap-4">
-            {jobPanel}
-            {liveLog}
-            {canvas}
-          </div>
-          <aside className="flex min-w-0 flex-col gap-4">{review}</aside>
+        <div className="flex min-w-0 flex-col gap-4">
+          {jobPanel}
+          {liveLog}
+          {stepWorkspace}
         </div>
 
         {footer ? (

@@ -90,7 +90,7 @@ export function LiveLogPanel({
               {lines.map((line) => (
                 <li key={line.id} className="whitespace-pre-wrap break-all">
                   <span className="text-muted-foreground/80">
-                    {formatClock(line.at)}
+                    {line.at > 0 ? formatClock(line.at) : "--:--:--"}
                   </span>{" "}
                   <span
                     className={cn(

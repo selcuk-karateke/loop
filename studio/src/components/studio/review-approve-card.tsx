@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 type ReviewApproveCardsProps = {
   items: ReviewItem[];
+  stepLabel?: string;
   onApprove: (id: string) => void;
   onRequestChanges: (id: string) => void;
 };
@@ -104,26 +105,34 @@ function FreigabeCard({
 
 export function ReviewApproveCards({
   items,
+  stepLabel,
   onApprove,
   onRequestChanges,
 }: ReviewApproveCardsProps) {
   return (
     <CollapsibleStudioCard
       title="Review & Approve"
-      description="Freigaben pro Pipeline-Artefakt."
+      description={
+        stepLabel
+          ? `Freigabe für Schritt „${stepLabel}“.`
+          : "Freigaben für den aktiven Schritt."
+      }
     >
       <div className="space-y-3 px-4 pb-4">
-        {items.map((item) => (
-          <FreigabeCard
-            key={item.id}
-            item={item}
-            onApprove={onApprove}
-            onRequestChanges={onRequestChanges}
-          />
-        ))}
-        <p className="text-xs text-muted-foreground">
-          Review → approve → next stage.
-        </p>
+        {items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Keine Freigabe-Items für diesen Schritt.
+          </p>
+        ) : (
+          items.map((item) => (
+            <FreigabeCard
+              key={item.id}
+              item={item}
+              onApprove={onApprove}
+              onRequestChanges={onRequestChanges}
+            />
+          ))
+        )}
       </div>
     </CollapsibleStudioCard>
   );

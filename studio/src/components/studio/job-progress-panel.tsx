@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Square } from "lucide-react";
+import { LoaderCircle, Play, Square } from "lucide-react";
 
 import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,8 @@ type JobProgressPanelProps = {
   percent: number;
   activePhase: number;
   activeCommand: string | null;
+  onStart: () => void;
+  onStop: () => void;
 };
 
 function formatElapsed(totalSeconds: number): string {
@@ -34,6 +36,8 @@ export function JobProgressPanel({
   percent,
   activePhase,
   activeCommand,
+  onStart,
+  onStop,
 }: JobProgressPanelProps) {
   const startedAtRef = useRef<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -110,7 +114,7 @@ export function JobProgressPanel({
 
         <ol className="grid gap-2 sm:grid-cols-2">
           {JOB_PHASES.map((phase, index) => {
-            const done = index < activePhase || (!running && percent >= 100);
+            const done = running && index < activePhase;
             const current = index === activePhase && running;
             return (
               <li
@@ -148,14 +152,30 @@ export function JobProgressPanel({
           })}
         </ol>
 
-        {running ? (
-          <div className="flex justify-end">
-            <Button variant="outline" size="sm" type="button" disabled>
+        <div className="flex justify-end gap-2">
+          {running ? (
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={onStop}
+              data-testid="job-stop"
+            >
               <Square data-icon="inline-start" className="size-3.5" />
-              Abbrechen (Demo)
+              Stop
             </Button>
-          </div>
-        ) : null}
+          ) : (
+            <Button
+              size="sm"
+              type="button"
+              onClick={onStart}
+              data-testid="job-start"
+            >
+              <Play data-icon="inline-start" className="size-3.5" />
+              Run Demo
+            </Button>
+          )}
+        </div>
       </div>
     </CollapsibleStudioCard>
   );

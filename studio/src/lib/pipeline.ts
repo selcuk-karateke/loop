@@ -49,6 +49,8 @@ export type MediaThumb = {
 
 export type ReviewItem = {
   id: string;
+  /** Pipeline step where this Freigabe belongs. */
+  step: PipelineStepValue;
   title: string;
   subtitle: string;
   status: "pending" | "approved" | "changes";
@@ -99,22 +101,40 @@ export const DEMO_MEDIA: MediaThumb[] = [
 export const DEMO_REVIEWS: ReviewItem[] = [
   {
     id: "rev-script",
+    step: "szenen",
     title: "Szenenplan",
     subtitle: "4 Shots · 16s Ziel­länge",
     status: "approved",
   },
   {
     id: "rev-audio",
+    step: "audio",
     title: "Audio-Mix",
     subtitle: "Ambient + Soft Piano",
     status: "approved",
   },
   {
     id: "rev-draft",
+    step: "draft",
     title: "30s-Draft",
     subtitle: "Wartet auf Freigabe",
     status: "pending",
   },
+  {
+    id: "rev-final",
+    step: "final",
+    title: "Final-Mix",
+    subtitle: "Full render freigeben",
+    status: "pending",
+  },
+];
+
+/** Steps that show Freigabe beside/under step content. */
+export const FREIGABE_STEPS: readonly PipelineStepValue[] = [
+  "szenen",
+  "audio",
+  "draft",
+  "final",
 ];
 
 export function stepIndex(value: PipelineStepValue): number {

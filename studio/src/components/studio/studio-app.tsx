@@ -13,6 +13,7 @@ import { useSimulatedLiveLog } from "@/hooks/use-simulated-live-log";
 import {
   DEMO_MEDIA,
   DEMO_REVIEWS,
+  FREIGABE_STEPS,
   PIPELINE_STEPS,
   type PipelineStepValue,
   type ReviewItem,
@@ -20,6 +21,7 @@ import {
 
 export function StudioApp() {
   const [step, setStep] = useState<PipelineStepValue>("draft");
+  const [jobActive, setJobActive] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState(DEMO_MEDIA[4].id);
   const [reviews, setReviews] = useState<ReviewItem[]>(DEMO_REVIEWS);
 
@@ -28,8 +30,13 @@ export function StudioApp() {
     [step]
   );
 
-  const jobRunning = step === "draft" || step === "final";
-  const liveLog = useSimulatedLiveLog(step, jobRunning);
+  const liveLog = useSimulatedLiveLog(step, jobActive);
+
+  const stepReviews = useMemo(
+    () => reviews.filter((item) => item.step === step),
+    [reviews, step]
+  );
+  const showFreigabe = FREIGABE_STEPS.includes(step);
 
   return (
     <StudioShell
@@ -40,14 +47,16 @@ export function StudioApp() {
       jobPanel={
         <JobProgressPanel
           label={
-            jobRunning
+            jobActive
               ? `${stepMeta.label}: Demo-Job läuft (simulated)`
-              : `${stepMeta.label}: kein aktiver Job`
+              : `${stepMeta.label}: idle — Start erst nach Klick`
           }
-          running={jobRunning}
+          running={jobActive}
           percent={liveLog.percent}
           activePhase={liveLog.activePhase}
           activeCommand={liveLog.activeCommand}
+          onStart={() => setJobActive(true)}
+          onStop={() => setJobActive(false)}
         />
       }
       liveLog={
@@ -56,46 +65,58 @@ export function StudioApp() {
           activeCommand={liveLog.activeCommand}
           running={liveLog.running}
           formatClock={liveLog.formatClock}
-          onReplay={jobRunning ? liveLog.clear : undefined}
+          onReplay={jobActive ? () => liveLog.clear() : undefined}
         />
       }
-      canvas={
-        <MediaCanvas
-          items={DEMO_MEDIA}
-          selectedId={selectedMediaId}
-          onSelect={setSelectedMediaId}
-        />
-      }
-      review={
-        <ReviewApproveCards
-          items={reviews}
-          onApprove={(id) =>
-            setReviews((prev) =>
-              prev.map((item) =>
-                item.id === id ? { ...item, status: "approved" } : item
-              )
-            )
+      stepWorkspace={
+        <div
+          className={
+            showFreigabe
+              ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,320px)]"
+              : "grid gap-4"
           }
-          onRequestChanges={(id) =>
-            setReviews((prev) =>
-              prev.map((item) =>
-                item.id === id ? { ...item, status: "changes" } : item
-              )
-            )
-          }
-        />
+          data-testid="step-workspace"
+        >
+          <MediaCanvas
+            items={DEMO_MEDIA}
+            selectedId={selectedMediaId}
+            onSelect={setSelectedMediaId}
+          />
+          {showFreigabe ? (
+            <div className="min-w-0" data-testid="freigabe-slot">
+              <ReviewApproveCards
+                items={stepReviews}
+                stepLabel={stepMeta.label}
+                onApprove={(id) =>
+                  setReviews((prev) =>
+                    prev.map((item) =>
+                      item.id === id ? { ...item, status: "approved" } : item
+                    )
+                  )
+                }
+                onRequestChanges={(id) =>
+                  setReviews((prev) =>
+                    prev.map((item) =>
+                      item.id === id ? { ...item, status: "changes" } : item
+                    )
+                  )
+                }
+              />
+            </div>
+          ) : null}
+        </div>
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
           <p className="max-w-xl text-xs text-muted-foreground">
-            Self-contained Next.js prototype under <code>studio/</code>. Vite
-            app in <code>web/</code> und FastAPI bleiben unberührt. Live Log ist
-            simuliert.
+            Jobs starten nur manuell („Run Demo“). Freigabe sitzt am aktiven
+            Schritt (Szenen / Audio / Draft / Final).
           </p>
           <Button
             variant="outline"
             size="sm"
             onClick={() => {
+              setJobActive(false);
               setStep("thema");
               setReviews(DEMO_REVIEWS);
               setSelectedMediaId(DEMO_MEDIA[0].id);

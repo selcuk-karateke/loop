@@ -37,40 +37,41 @@ function formatClock(ms: number): string {
   });
 }
 
+const IDLE_LINES: LiveLogLine[] = [
+  {
+    id: "idle-0",
+    at: 0,
+    stream: "meta",
+    text: "# idle — kein Job. „Run Demo“ in Job Progress starten.",
+    phaseIndex: 0,
+  },
+];
+
 export function useSimulatedLiveLog(
   step: PipelineStepValue,
   jobRunning: boolean
 ): SimulatedLiveLog {
-  const [lines, setLines] = useState<LiveLogLine[]>([]);
+  const [lines, setLines] = useState<LiveLogLine[]>(IDLE_LINES);
   const [activePhase, setActivePhase] = useState(0);
   const [activeCommand, setActiveCommand] = useState<string | null>(null);
-  const [percent, setPercent] = useState(jobRunning ? 0 : 100);
+  const [percent, setPercent] = useState(0);
   const [resetKey, setResetKey] = useState(0);
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
-    setLines([]);
     setActiveCommand(null);
 
     if (!jobRunning) {
-      const idle = buildLiveLogScript(step);
-      setLines(
-        idle.map((event, index) => ({
-          id: `idle-${step}-${index}`,
-          at: Date.now(),
-          stream: event.stream,
-          text: event.text,
-          phaseIndex: event.phaseIndex,
-        }))
-      );
-      setActivePhase(4);
-      setPercent(100);
+      setLines(IDLE_LINES);
+      setActivePhase(0);
+      setPercent(0);
       return;
     }
 
     const script = buildLiveLogScript(step);
+    setLines([]);
     setActivePhase(0);
     setPercent(0);
 
