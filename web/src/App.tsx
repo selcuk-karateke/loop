@@ -27,8 +27,6 @@ import {
 } from "./api";
 import { ActivityLog } from "./chrome/ActivityLog";
 import { CollapsibleCard } from "./chrome/CollapsibleCard";
-import { StartHereZone } from "./chrome/StartHereZone";
-import { STAGE_COPY } from "./chrome/stageCopy";
 import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
@@ -1067,10 +1065,6 @@ export default function App() {
     Number(access?.youtube_api?.http_status) === 429 &&
     !ytQuotaDismissed;
 
-  const stageMeta = STAGES.find((s) => s.id === step) ?? STAGES[0];
-  const stageCopy = STAGE_COPY[step] ?? STAGE_COPY[1];
-  const projectTitle = (run?.topic || topic || "Loop Studio").trim() || "Loop Studio";
-
   return (
     <div
       className={`studio-shell ${busy ? "app-job-focus" : ""}`}
@@ -1137,19 +1131,14 @@ export default function App() {
       </header>
 
       <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-4 md:py-4 lg:px-6 lg:py-6">
-        {mainPanel === "pipeline" && step > 1 ? (
-          <>
-            <section className="rounded-lg border border-mist/15 bg-panel/50 p-4">
-              <h1 className="font-heading text-lg font-semibold tracking-tight md:text-xl">
-                {projectTitle}
-              </h1>
-              <p className="mb-3 text-sm text-ash">
-                {stageMeta.title} · {stageCopy.description}
-                {run?.wizard?.is_sample_run ? (
-                  <span className="ml-2 text-ember">Beispieldaten</span>
-                ) : null}
-              </p>
-              <ol className="stage-rail flex gap-2 overflow-x-auto pb-1">
+        {mainPanel === "pipeline" ? (
+          <section
+            className="rounded-lg border border-mist/15 bg-panel/50 p-4"
+            data-testid="pipeline-stepper"
+          >
+            {/* Pad inside overflow so active ring isn’t clipped */}
+            <div className="-m-1 overflow-x-auto p-1">
+              <ol className="stage-rail flex min-w-0 gap-2">
                 {STAGES.map((s) => {
                   const isCurrent = step === s.id;
                   const gateDone =
@@ -1173,13 +1162,14 @@ export default function App() {
                       <button
                         type="button"
                         disabled={busy}
+                        aria-current={isCurrent ? "step" : undefined}
                         onClick={() => {
                           setMainPanel("pipeline");
                           goToStep(s.id);
                         }}
                         className={`flex w-full flex-col items-center gap-1 rounded-lg px-2 py-2 text-center text-xs font-medium transition disabled:opacity-40 ${
                           isCurrent
-                            ? "bg-ember/15 text-mist ring-1 ring-ember/40"
+                            ? "bg-ember/15 text-mist ring-2 ring-ember/50"
                             : gateDone
                               ? "text-mist/80 hover:bg-mist/5"
                               : "text-ash hover:bg-mist/5 hover:text-mist"
@@ -1202,115 +1192,21 @@ export default function App() {
                   );
                 })}
               </ol>
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => goToStep(step - 1)}
-                  className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
-                >
-                  Zurück
-                </button>
-                <p className="text-xs tabular-nums text-ash">
-                  Schritt {step} / {STAGES.length}
-                </p>
-                <button
-                  type="button"
-                  disabled={busy || step >= STAGES.length || !canNext}
-                  onClick={() => goToStep(Math.min(7, step + 1))}
-                  className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
-                >
-                  Nächster Schritt
-                </button>
-              </div>
-            </section>
-
-            <StartHereZone
-              step={step}
-              total={STAGES.length}
-              title={stageMeta.title}
-              description={stageCopy.description}
-              whatNow={stageCopy.whatNow}
-              nextHint={stageCopy.nextHint}
-              busy={busy}
-              canAdvance={canNext && step < 7}
-              onAdvance={() => goToStep(Math.min(7, step + 1))}
-            />
-          </>
+            </div>
+            <p className="mt-3 text-center text-xs tabular-nums text-ash">
+              Schritt {step} / {STAGES.length}
+              {run?.wizard?.is_sample_run ? (
+                <span className="ml-2 text-ember">Beispieldaten</span>
+              ) : null}
+            </p>
+          </section>
         ) : null}
 
         <div className="flex min-w-0 flex-col gap-4" data-testid="step-flow">
-          {mainPanel === "pipeline" && step > 1 ? (
-            <>
-              <CollapsibleCard
-                title="Job Progress"
-                description={
-                  busy
-                    ? statusLabel || "Job läuft"
-                    : "Bereit — Start über die Schritt-Aktionen"
-                }
-                defaultOpen={busy || Boolean(error)}
-                data-testid="job-progress-card"
-                headerActions={
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs ${
-                      busy
-                        ? "bg-ember text-ink"
-                        : "bg-panel text-ash ring-1 ring-mist/15"
-                    }`}
-                  >
-                    {busy ? "läuft" : "bereit"}
-                  </span>
-                }
-              >
-                <div className="p-4">
-                  <JobProgressPanel
-                    activity={activity}
-                    pendingAction={pendingAction}
-                    fullJob={
-                      jobBusy || jobId
-                        ? {
-                            busy: jobBusy,
-                            status: jobStatus,
-                            progress: jobProgress,
-                            step: jobProgressStep,
-                            jobId,
-                            startedAt: jobStartedAt,
-                            onAbort: abortFullJobPoll,
-                          }
-                        : null
-                    }
-                    error={error}
-                    errorStep={errorStep}
-                    errorElapsedMs={errorElapsedMs}
-                    onDismissError={dismissError}
-                  />
-                  {!busy && !error ? (
-                    <p className="text-sm text-ash">
-                      Kein aktiver Job. Pipeline-Aktionen starten den Fortschritt.
-                    </p>
-                  ) : null}
-                </div>
-              </CollapsibleCard>
-
-              <ActivityLog
-                activity={activity}
-                pendingAction={pendingAction}
-                jobBusy={jobBusy}
-                jobStatus={jobStatus}
-                jobProgressStep={jobProgressStep}
-                jobProgress={jobProgress}
-                error={error}
-              />
-            </>
-          ) : null}
-
-          <div className="flex min-w-0 flex-col gap-3">
-            {mainPanel === "pipeline" && step > 1 ? (
-              <p className="px-0.5 text-xs font-medium tracking-wide text-ash uppercase">
-                Schritt-Inhalt
-              </p>
-            ) : null}
+          <div
+            className="flex min-w-0 flex-col gap-3"
+            data-testid="step-content"
+          >
         {mainPanel === "connections" ? (
           <section
             className="animate-rise space-y-8"
@@ -3276,6 +3172,74 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
           </section>
         )}
           </div>
+
+          {mainPanel === "pipeline" ? (
+            <div
+              className="flex min-w-0 flex-col gap-3"
+              data-testid="step-tools"
+            >
+              <CollapsibleCard
+                title="Job Progress"
+                description={
+                  busy
+                    ? statusLabel || "Job läuft"
+                    : "Bereit — Start über die Schritt-Aktionen"
+                }
+                defaultOpen={false}
+                data-testid="job-progress-card"
+                headerActions={
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs ${
+                      busy
+                        ? "bg-ember text-ink"
+                        : "bg-panel text-ash ring-1 ring-mist/15"
+                    }`}
+                  >
+                    {busy ? "läuft" : "bereit"}
+                  </span>
+                }
+              >
+                <div className="p-4">
+                  <JobProgressPanel
+                    activity={activity}
+                    pendingAction={pendingAction}
+                    fullJob={
+                      jobBusy || jobId
+                        ? {
+                            busy: jobBusy,
+                            status: jobStatus,
+                            progress: jobProgress,
+                            step: jobProgressStep,
+                            jobId,
+                            startedAt: jobStartedAt,
+                            onAbort: abortFullJobPoll,
+                          }
+                        : null
+                    }
+                    error={error}
+                    errorStep={errorStep}
+                    errorElapsedMs={errorElapsedMs}
+                    onDismissError={dismissError}
+                  />
+                  {!busy && !error ? (
+                    <p className="text-sm text-ash">
+                      Kein aktiver Job. Pipeline-Aktionen starten den Fortschritt.
+                    </p>
+                  ) : null}
+                </div>
+              </CollapsibleCard>
+
+              <ActivityLog
+                activity={activity}
+                pendingAction={pendingAction}
+                jobBusy={jobBusy}
+                jobStatus={jobStatus}
+                jobProgressStep={jobProgressStep}
+                jobProgress={jobProgress}
+                error={error}
+              />
+            </div>
+          ) : null}
         </div>
       </main>
     </div>

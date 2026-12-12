@@ -145,7 +145,7 @@ export function ActivityLog({
     <CollapsibleCard
       title="Live Log"
       description="Echte Job-/API-Aktivität (kein Simulator)."
-      defaultOpen={streaming}
+      defaultOpen={false}
       data-testid="live-log-panel"
       headerActions={
         <span
