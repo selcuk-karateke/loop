@@ -1,0 +1,135 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { LoaderCircle, Square } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Progress,
+  ProgressLabel,
+  ProgressValue,
+} from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
+
+const PHASES = [
+  "Prompt packen",
+  "Seedance starten",
+  "Frames rendern",
+  "Draft zusammenbauen",
+] as const;
+
+type JobProgressPanelProps = {
+  label: string;
+  running: boolean;
+  percent: number;
+  activePhase: number;
+};
+
+function formatElapsed(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export function JobProgressPanel({
+  label,
+  running,
+  percent,
+  activePhase,
+}: JobProgressPanelProps) {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => {
+      setElapsed((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  return (
+    <Card className="border-border/80 bg-card/70">
+      <CardHeader className="border-b border-border/60">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              {running ? (
+                <LoaderCircle
+                  className="size-4 animate-spin text-foreground"
+                  aria-hidden
+                />
+              ) : null}
+              Job Progress
+            </CardTitle>
+            <CardDescription>{label}</CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge variant={running ? "default" : "secondary"}>
+              {running ? "läuft" : "bereit"}
+            </Badge>
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+              {formatElapsed(elapsed)}
+            </span>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-4">
+        <Progress value={percent} className="gap-2">
+          <div className="flex w-full items-center justify-between gap-2">
+            <ProgressLabel>Pipeline</ProgressLabel>
+            <ProgressValue />
+          </div>
+        </Progress>
+
+        <ol className="grid gap-2 sm:grid-cols-2">
+          {PHASES.map((phase, index) => {
+            const done = index < activePhase;
+            const current = index === activePhase && running;
+            return (
+              <li
+                key={phase}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-sm",
+                  done && "border-primary/40 bg-primary/5 text-foreground",
+                  current && "border-foreground/30 bg-muted/60 text-foreground",
+                  !done &&
+                    !current &&
+                    "border-border/70 text-muted-foreground"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
+                    done && "bg-primary text-primary-foreground",
+                    current && "bg-foreground text-background",
+                    !done && !current && "bg-muted text-muted-foreground"
+                  )}
+                >
+                  {done ? "✓" : index + 1}
+                </span>
+                <span className="min-w-0 truncate">{phase}</span>
+              </li>
+            );
+          })}
+        </ol>
+
+        {running ? (
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" type="button" disabled>
+              <Square data-icon="inline-start" className="size-3.5" />
+              Abbrechen (Demo)
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
