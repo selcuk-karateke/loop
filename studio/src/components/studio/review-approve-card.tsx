@@ -118,7 +118,7 @@ export function ReviewApproveCards({
           : "Freigaben für den aktiven Schritt."
       }
     >
-      <div className="space-y-3 px-4 pb-4">
+      <div className="flex flex-col gap-3 p-4">
         {items.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Keine Freigabe-Items für diesen Schritt.

@@ -35,7 +35,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
       title="Media Canvas"
       description="Placeholder previews — no real assets."
     >
-      <div className="space-y-4 px-4 pb-4">
+      <div className="flex flex-col gap-4 p-4">
         <div
           className="relative flex aspect-video flex-col items-center justify-center gap-2 rounded-lg border border-border/70 p-4 text-center"
           style={{
@@ -74,7 +74,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
                   type="button"
                   onClick={() => onSelect(item.id)}
                   className={cn(
-                    "w-36 shrink-0 rounded-md border text-left transition-colors",
+                    "w-36 shrink-0 rounded-lg border text-left transition-colors",
                     active
                       ? "border-primary ring-2 ring-primary/30"
                       : "border-border/80 hover:border-foreground/30"
