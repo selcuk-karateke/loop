@@ -11,6 +11,7 @@ type StudioShellProps = {
   runId: string;
   stepRail: ReactNode;
   jobPanel: ReactNode;
+  liveLog?: ReactNode;
   canvas: ReactNode;
   review: ReactNode;
   footer?: ReactNode;
@@ -22,6 +23,7 @@ export function StudioShell({
   runId,
   stepRail,
   jobPanel,
+  liveLog,
   canvas,
   review,
   footer,
@@ -73,6 +75,7 @@ export function StudioShell({
         <div className="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col gap-4">
             {jobPanel}
+            {liveLog}
             {canvas}
           </div>
           <aside className="flex min-w-0 flex-col gap-4">{review}</aside>

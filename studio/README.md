@@ -25,6 +25,7 @@ npm run build
 
 - Studio shell (header, run id, main/side layout)
 - shadcn `@stepper/stepper` with 7 steps: Thema → Recherche → Szenen → Audio → Draft → Final → Upload
-- Job progress panel (elapsed, phases, percent)
+- Job progress panel (elapsed, phases, percent, active command)
+- Live Log panel — concrete ffmpeg / Higgsfield / OpenRouter / fs commands + stdout/stderr (simulated when no backend)
 - Review / approve cards
 - Media canvas with placeholder thumbnails and large preview

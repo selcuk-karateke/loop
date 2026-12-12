@@ -17,20 +17,15 @@ import {
   ProgressLabel,
   ProgressValue,
 } from "@/components/ui/progress";
+import { JOB_PHASES } from "@/lib/live-log-script";
 import { cn } from "@/lib/utils";
-
-const PHASES = [
-  "Prompt packen",
-  "Seedance starten",
-  "Frames rendern",
-  "Draft zusammenbauen",
-] as const;
 
 type JobProgressPanelProps = {
   label: string;
   running: boolean;
   percent: number;
   activePhase: number;
+  activeCommand: string | null;
 };
 
 function formatElapsed(totalSeconds: number): string {
@@ -44,6 +39,7 @@ export function JobProgressPanel({
   running,
   percent,
   activePhase,
+  activeCommand,
 }: JobProgressPanelProps) {
   const startedAtRef = useRef<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -55,7 +51,6 @@ export function JobProgressPanel({
       return;
     }
 
-    // Wall-clock based so the display keeps ticking even if a tick is delayed.
     startedAtRef.current = Date.now();
     setElapsed(0);
 
@@ -99,6 +94,16 @@ export function JobProgressPanel({
             </span>
           </div>
         </div>
+        {activeCommand ? (
+          <p
+            className="mt-2 truncate rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            title={activeCommand}
+            data-testid="job-active-command"
+          >
+            <span className="text-muted-foreground">cmd · </span>
+            {activeCommand}
+          </p>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-4 pt-4">
         <Progress value={percent} className="gap-2">
@@ -109,32 +114,40 @@ export function JobProgressPanel({
         </Progress>
 
         <ol className="grid gap-2 sm:grid-cols-2">
-          {PHASES.map((phase, index) => {
-            const done = index < activePhase;
+          {JOB_PHASES.map((phase, index) => {
+            const done = index < activePhase || (!running && percent >= 100);
             const current = index === activePhase && running;
             return (
               <li
                 key={phase}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-sm",
+                  "flex flex-col gap-1 rounded-lg border px-3 py-2 text-sm",
                   done && "border-primary/40 bg-primary/5 text-foreground",
                   current && "border-foreground/30 bg-muted/60 text-foreground",
                   !done &&
                     !current &&
                     "border-border/70 text-muted-foreground"
                 )}
+                data-active={current ? "true" : undefined}
               >
-                <span
-                  className={cn(
-                    "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
-                    done && "bg-primary text-primary-foreground",
-                    current && "bg-foreground text-background",
-                    !done && !current && "bg-muted text-muted-foreground"
-                  )}
-                >
-                  {done ? "✓" : index + 1}
-                </span>
-                <span className="min-w-0 truncate">{phase}</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
+                      done && "bg-primary text-primary-foreground",
+                      current && "bg-foreground text-background",
+                      !done && !current && "bg-muted text-muted-foreground"
+                    )}
+                  >
+                    {done && !current ? "✓" : index + 1}
+                  </span>
+                  <span className="min-w-0 truncate font-medium">{phase}</span>
+                </div>
+                {current && activeCommand ? (
+                  <p className="truncate pl-7 font-mono text-[10px] text-muted-foreground">
+                    {activeCommand}
+                  </p>
+                ) : null}
               </li>
             );
           })}

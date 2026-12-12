@@ -3,11 +3,13 @@
 import { useMemo, useState } from "react";
 
 import { JobProgressPanel } from "@/components/studio/job-progress-panel";
+import { LiveLogPanel } from "@/components/studio/live-log-panel";
 import { MediaCanvas } from "@/components/studio/media-canvas";
 import { PipelineStepper } from "@/components/studio/pipeline-stepper";
 import { ReviewApproveCards } from "@/components/studio/review-approve-card";
 import { StudioShell } from "@/components/studio/studio-shell";
 import { Button } from "@/components/ui/button";
+import { useSimulatedLiveLog } from "@/hooks/use-simulated-live-log";
 import {
   DEMO_MEDIA,
   DEMO_REVIEWS,
@@ -27,8 +29,7 @@ export function StudioApp() {
   );
 
   const jobRunning = step === "draft" || step === "final";
-  const jobPercent = step === "draft" ? 62 : step === "final" ? 38 : 100;
-  const activePhase = step === "draft" ? 2 : step === "final" ? 3 : 4;
+  const liveLog = useSimulatedLiveLog(step, jobRunning);
 
   return (
     <StudioShell
@@ -40,12 +41,22 @@ export function StudioApp() {
         <JobProgressPanel
           label={
             jobRunning
-              ? `${stepMeta.label}: Demo-Job läuft`
+              ? `${stepMeta.label}: Demo-Job läuft (simulated)`
               : `${stepMeta.label}: kein aktiver Job`
           }
           running={jobRunning}
-          percent={jobPercent}
-          activePhase={activePhase}
+          percent={liveLog.percent}
+          activePhase={liveLog.activePhase}
+          activeCommand={liveLog.activeCommand}
+        />
+      }
+      liveLog={
+        <LiveLogPanel
+          lines={liveLog.lines}
+          activeCommand={liveLog.activeCommand}
+          running={liveLog.running}
+          formatClock={liveLog.formatClock}
+          onReplay={jobRunning ? liveLog.clear : undefined}
         />
       }
       canvas={
@@ -78,7 +89,8 @@ export function StudioApp() {
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
           <p className="max-w-xl text-xs text-muted-foreground">
             Self-contained Next.js prototype under <code>studio/</code>. Vite
-            app in <code>web/</code> und FastAPI bleiben unberührt.
+            app in <code>web/</code> und FastAPI bleiben unberührt. Live Log ist
+            simuliert.
           </p>
           <Button
             variant="outline"
@@ -87,6 +99,7 @@ export function StudioApp() {
               setStep("thema");
               setReviews(DEMO_REVIEWS);
               setSelectedMediaId(DEMO_MEDIA[0].id);
+              liveLog.clear();
             }}
           >
             Demo zurücksetzen
