@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Square } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -45,13 +45,28 @@ export function JobProgressPanel({
   percent,
   activePhase,
 }: JobProgressPanelProps) {
+  const startedAtRef = useRef<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setElapsed((prev) => prev + 1);
-    }, 1000);
+    if (!running) {
+      startedAtRef.current = null;
+      setElapsed(0);
+      return;
+    }
+
+    // Wall-clock based so the display keeps ticking even if a tick is delayed.
+    startedAtRef.current = Date.now();
+    setElapsed(0);
+
+    const tick = () => {
+      const startedAt = startedAtRef.current;
+      if (startedAt == null) return;
+      setElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    };
+
+    tick();
+    const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
   }, [running]);
 
@@ -75,7 +90,11 @@ export function JobProgressPanel({
             <Badge variant={running ? "default" : "secondary"}>
               {running ? "läuft" : "bereit"}
             </Badge>
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            <span
+              className="font-mono text-xs tabular-nums text-muted-foreground"
+              data-testid="job-elapsed"
+              aria-live="polite"
+            >
               {formatElapsed(elapsed)}
             </span>
           </div>

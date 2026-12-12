@@ -9,7 +9,6 @@ import {
   StepperList,
   StepperNext,
   StepperPrevious,
-  StepperSeparator,
   StepperTrigger,
 } from "@/components/ui/stepper";
 import { Button } from "@/components/ui/button";
@@ -42,10 +41,13 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
             key={step.value}
             value={step.value}
             completed={index < current}
+            // Custom trigger markup — disable the built-in default trigger so we
+            // don't nest buttons / double indicators / duplicate ids & SR labels.
+            defaultTrigger={false}
             className="min-w-[4.5rem] flex-1 sm:min-w-[5.5rem]"
           >
-            <StepperTrigger className="w-full items-center gap-1.5">
-              <StepperIndicator />
+            <StepperTrigger className="relative z-10 w-full items-center gap-1.5">
+              <StepperIndicator className="relative z-10 shadow-none! group-data-[state=active]:shadow-none!" />
               <span className="flex min-w-0 flex-col items-center gap-0.5 text-center">
                 <StepperLabel>{step.label}</StepperLabel>
                 <StepperDescription className="hidden md:block">
@@ -53,7 +55,7 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
                 </StepperDescription>
               </span>
             </StepperTrigger>
-            <StepperSeparator />
+            {/* Separator is rendered by StepperItem when separator !== false */}
           </StepperItem>
         ))}
       </StepperList>
