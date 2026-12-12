@@ -203,7 +203,8 @@ export default function App() {
   const [ytTags, setYtTags] = useState("");
   const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
   const [ytPublishApproved, setYtPublishApproved] = useState(false);
-  const [priorRuns, setPriorRuns] = useState<
+  // listRuns kept (API intact); list not shown in step UI anymore
+  const [, setPriorRuns] = useState<
     {
       run_id: string;
       topic: string;
@@ -301,9 +302,8 @@ export default function App() {
       .catch(() => setPriorRuns([]));
   }, []);
 
-  // Nischen erst ab Recherche laden (nicht auf Schritt 1)
+  // Nischen für Schritt 1 (Karten) + Schritt 2 (Auswahl anzeigen)
   useEffect(() => {
-    if (step < 2 && mainPanel === "pipeline") return;
     if (niches.length > 0) return;
     api
       .listNiches({ live: false, force: false })
@@ -320,7 +320,7 @@ export default function App() {
             "Nischen konnten nicht geladen werden (API erreichbar?).",
         });
       });
-  }, [step, mainPanel, niches.length]);
+  }, [niches.length]);
 
   const goToStep = (id: number) => {
     if (busy) return;
@@ -787,84 +787,29 @@ export default function App() {
     clearActivityError();
   }
 
-  const runLiveResearch = (nextTopic?: string) =>
-    wrap(async () => {
-      const q = (nextTopic ?? topic).trim();
-      if (!q) {
-        throw new Error("Thema fehlt für die Live-Recherche.");
-      }
-      // Recherche optional — „Thema nehmen“ bleibt bestehen
-      const preview = await api.researchPreview({ topic: q, force: true });
-      setTopicPreview(preview);
-      if (
-        /429|quota|rate.?limit/i.test(
-          String(preview.error_message || preview.summary?.missing?.join(" ") || ""),
-        )
-      ) {
-        setYtQuotaDismissed(false);
-        void api.access().then(setAccess).catch(() => undefined);
-      }
-      if (preview.error_message && !preview.summary?.ok) {
-        setLocalError(preview.error_message);
-      }
-    }, "Live-Recherche…");
-
-  const resumeRun = (runId: string) =>
-    wrap(async () => {
-      const latest = await api.getRun(runId);
-      setRun(latest);
-      const gain = (latest.wizard as { music_gain_db?: number } | undefined)
-        ?.music_gain_db;
-      if (typeof gain === "number") setMusicGainDb(gain);
-      setTopic(latest.topic || "");
-      setLook(latest.look || "");
-      if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-      const wizStep = Number(
-        (latest.wizard as { step?: number } | undefined)?.step,
-      );
-      const stepTo = Number.isFinite(wizStep)
-        ? Math.min(7, Math.max(1, Math.floor(wizStep)))
-        : 1;
-      setStep(stepTo);
-      setTopicAccepted(true);
-      const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
-        ?.full_job_id;
-      if (fullJob && stepTo >= 6) {
-        try {
-          const job = await api.job(fullJob);
-          if (job.status === "queued" || job.status === "running") {
-            setStep(6);
-            setJobId(job.id);
-            setJobStatus(job.status);
-            setJobBusy(true);
-            const pct =
-              typeof job.progress_percent === "number"
-                ? job.progress_percent
-                : typeof job.progress === "number"
-                  ? job.progress
-                  : 60;
-            setJobProgress(pct);
-            setJobProgressStep(
-              job.progress_step || job.step || "Final-Mix läuft",
-            );
-          }
-        } catch {
-          /* job may be gone */
-        }
-      }
-    }, "Run fortsetzen…");
-
   const startRun = (opts?: { topicOverride?: string }) =>
     wrap(async () => {
       const duration = minutes ?? 180;
       const topicValue = (opts?.topicOverride ?? topic).trim();
+      if (!selectedNicheId) {
+        throw new Error("Zuerst eine Nische wählen.");
+      }
       if (!topicValue) {
         throw new Error("Zuerst Thema eingeben und nehmen.");
+      }
+      const niche =
+        niches.find((n) => n.id === selectedNicheId) ?? null;
+      const lookValue =
+        look.trim() ||
+        niche?.default_look ||
+        "cinematic sleep ambient, soft night light";
+      if (niche?.default_look && !look.trim()) {
+        setLook(niche.default_look);
       }
       // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
         topic: topicValue,
-        look: look.trim() || "cinematic sleep ambient, soft night light",
+        look: lookValue,
         minutes: duration,
         // Live-Recherche optional; bei vorhandenem Preview Cache nicht nochmal ziehen
         skip_research: Boolean(topicPreview),
@@ -881,14 +826,6 @@ export default function App() {
         .then((res) => setPriorRuns(res.runs ?? []))
         .catch(() => undefined);
     }, "Run starten…");
-
-  const doResearch = () =>
-    wrap(async () => {
-      if (!run) return;
-      // Intentional refresh: bypass 7-day search cache (uses API quota).
-      const updated = await api.research(run.run_id, { force: true });
-      setRun(updated);
-    }, "YouTube-Recherche…");
 
   const genScenes = () =>
     wrap(async () => {
@@ -1331,15 +1268,15 @@ export default function App() {
         ) : null}
         {mainPanel === "pipeline" && step === 1 && (
           <section
-            className="mx-auto w-full max-w-xl space-y-6 py-10"
+            className="mx-auto w-full max-w-3xl space-y-8 py-8"
             data-testid="step-1-thema"
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Thema
+                Nische & Thema
               </h1>
               <p className="mt-2 text-sm text-ash">
-                Thema eingeben oder wählen — dann nehmen und weiter zur Recherche.
+                Eine Nische wählen, dann Thema setzen und nehmen.
               </p>
             </div>
 
@@ -1356,24 +1293,57 @@ export default function App() {
               </div>
             ) : null}
 
-            <label className="block space-y-2">
-              <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Dein Thema
-              </span>
-              <input
-                className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                value={topic}
-                placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
-                data-testid="topic-input"
-                onChange={(e) => {
-                  setTopic(e.target.value);
-                  setSelectedNicheId(null);
-                  setTopicAccepted(false);
-                  setTopicPreview(null);
-                }}
-              />
+            <div className="space-y-3" data-testid="niche-select">
+              <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                Nische
+              </p>
+              {niches.length === 0 ? (
+                <p className="text-sm text-ash">
+                  {nichesLiveMeta?.error_message || "Nischen werden geladen…"}
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {niches.map((n) => {
+                    const active = selectedNicheId === n.id;
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        data-testid={`niche-card-${n.id}`}
+                        disabled={busy}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedNicheId(n.id);
+                          if (n.default_look) setLook(n.default_look);
+                          setTopicAccepted(false);
+                        }}
+                        className={`min-h-[7.5rem] rounded-xl border px-4 py-4 text-left transition disabled:opacity-40 ${
+                          active
+                            ? "border-ember bg-ember/15 ring-2 ring-ember/40"
+                            : "border-mist/15 bg-panel/50 hover:border-ember/40"
+                        }`}
+                      >
+                        <span className="block font-heading text-lg font-semibold text-mist">
+                          {n.label_de}
+                        </span>
+                        {n.notes_de ? (
+                          <span className="mt-2 block text-sm leading-snug text-ash">
+                            {n.notes_de}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-4" data-testid="theme-section">
+              <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                Thema
+              </p>
               <div
-                className="flex flex-wrap gap-2 pt-1"
+                className="flex flex-wrap gap-2"
                 data-testid="topic-suggestions"
                 role="group"
                 aria-label="Themen-Vorschläge"
@@ -1388,7 +1358,6 @@ export default function App() {
                       data-testid={`topic-chip-${suggestion.slice(0, 12)}`}
                       onClick={() => {
                         setTopic(suggestion);
-                        setSelectedNicheId(null);
                         setTopicAccepted(false);
                         setTopicPreview(null);
                       }}
@@ -1403,30 +1372,45 @@ export default function App() {
                   );
                 })}
               </div>
-            </label>
-
-            <button
-              type="button"
-              data-testid="accept-topic-btn"
-              disabled={busy || !topic.trim()}
-              onClick={() => {
-                const t = topic.trim();
-                if (!t) return;
-                setTopicAccepted(true);
-                setLocalError(null);
-                clearActivityError();
-                startRun({ topicOverride: t });
-              }}
-              className={`w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-40 ${
-                topicAccepted
-                  ? "border border-ember/60 bg-ember/20 text-ember"
-                  : "bg-ember text-ink"
-              }`}
-            >
-              {busy && statusLabel?.includes("Run starten")
-                ? statusLabel
-                : "Thema nehmen"}
-            </button>
+              <label className="block space-y-2">
+                <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Dein Thema
+                </span>
+                <input
+                  className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                  value={topic}
+                  placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
+                  data-testid="topic-input"
+                  onChange={(e) => {
+                    setTopic(e.target.value);
+                    setTopicAccepted(false);
+                    setTopicPreview(null);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                data-testid="accept-topic-btn"
+                disabled={busy || !topic.trim() || !selectedNicheId}
+                onClick={() => {
+                  const t = topic.trim();
+                  if (!t || !selectedNicheId) return;
+                  setTopicAccepted(true);
+                  setLocalError(null);
+                  clearActivityError();
+                  startRun({ topicOverride: t });
+                }}
+                className={`w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-40 ${
+                  topicAccepted
+                    ? "border border-ember/60 bg-ember/20 text-ember"
+                    : "bg-ember text-ink"
+                }`}
+              >
+                {busy && statusLabel?.includes("Run starten")
+                  ? statusLabel
+                  : "Thema nehmen"}
+              </button>
+            </div>
           </section>
         )}
 
@@ -1435,147 +1419,57 @@ export default function App() {
         ) : null}
 
         {mainPanel === "pipeline" && step === 2 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
-            <p className="text-ash">
-              Nischen und Live-Recherche für „{run.topic}“. Quelle:{" "}
-              <span className="text-mist">
-                {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
-              </span>
-              .
-            </p>
-
-            {priorRuns.length > 0 ? (
-              <div
-                className="space-y-3 rounded-md border border-mist/15 bg-panel/40 px-4 py-4"
-                data-testid="prior-runs"
-              >
-                <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Angefangene Runs
-                </p>
-                <ul className="space-y-2">
-                  {priorRuns.slice(0, 5).map((r) => (
-                    <li
-                      key={r.run_id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-mist/10 px-3 py-2"
-                    >
-                      <p className="truncate text-sm text-mist">
-                        {r.topic || r.run_id}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="rounded-md border border-mist/25 px-3 py-1.5 text-xs hover:border-ember/50 disabled:opacity-40"
-                        onClick={() => resumeRun(r.run_id)}
-                      >
-                        Fortsetzen
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Nischen
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="niches-live-refresh"
-                  onClick={() =>
-                    wrap(async () => {
-                      const res = await api.listNiches({
-                        live: true,
-                        force: true,
-                      });
-                      setNiches(res.niches ?? []);
-                      setNichesLiveMeta(res.live_scores ?? null);
-                    }, "Nischen live aktualisieren…")
-                  }
-                  className="rounded-md border border-mist/20 px-3 py-1.5 text-xs text-ash hover:text-mist disabled:opacity-40"
-                >
-                  Live aktualisieren
-                </button>
-              </div>
-              {nichesLiveMeta?.quota_exhausted ||
-              nichesLiveMeta?.error_message ? (
-                <p
-                  className="text-xs text-ember"
-                  role="status"
-                  data-testid="niches-live-error"
-                >
-                  {nichesLiveMeta.quota_exhausted ? "Quota · " : ""}
-                  {nichesLiveMeta.error_message}
-                </p>
-              ) : null}
-              <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
-                {niches.length === 0 ? (
-                  <p className="text-sm text-ash">Nischen werden geladen…</p>
-                ) : (
-                  niches.map((n) => {
-                    const live = n.live;
-                    return (
-                      <button
-                        key={n.id}
-                        type="button"
-                        data-testid={`niche-example-${n.id}`}
-                        disabled={busy}
-                        className={`rounded-md border px-3 py-2.5 text-left disabled:opacity-40 ${
-                          selectedNicheId === n.id
-                            ? "border-ember bg-ember/10"
-                            : "border-mist/15 bg-panel/40 hover:border-ember/50"
-                        }`}
-                        onClick={() => {
-                          setSelectedNicheId(n.id);
-                          if (n.default_look) setLook(n.default_look);
-                        }}
-                      >
-                        <span className="block text-sm font-medium text-mist">
-                          {n.label_de}
-                        </span>
-                        <span className="mt-1.5 flex gap-3 font-mono text-[11px] tabular-nums text-ash">
-                          <span>
-                            V{" "}
-                            <span className="text-mist">
-                              {live?.available && live.volume_0_100 != null
-                                ? live.volume_0_100
-                                : "—"}
-                            </span>
-                          </span>
-                          <span>
-                            K{" "}
-                            <span className="text-mist">
-                              {live?.available && live.competition_0_100 != null
-                                ? live.competition_0_100
-                                : "—"}
-                            </span>
-                          </span>
-                          <span>
-                            W{" "}
-                            <span className="text-mist">
-                              {live?.available && live.growth_0_100 != null
-                                ? live.growth_0_100
-                                : "—"}
-                            </span>
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+          <section
+            className="mx-auto w-full max-w-3xl animate-rise space-y-6 py-6"
+            data-testid="step-2-research"
+          >
+            <div>
+              <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
+                Recherche
+              </h1>
+              <p className="mt-2 text-sm text-ash">
+                Live-Recherche für „{run.topic}“.
+              </p>
             </div>
 
+            {(() => {
+              const activeNiche =
+                niches.find((n) => n.id === selectedNicheId) ||
+                niches.find(
+                  (n) =>
+                    n.id === run.niche?.matched_niche_id ||
+                    n.id === run.niche?.recommended_niche_id,
+                ) ||
+                null;
+              const nicheLabel =
+                activeNiche?.label_de ||
+                run.niche?.matched_label_de ||
+                "Gewählte Nische";
+              return (
+                <div
+                  className="rounded-xl border border-ember/40 bg-ember/10 px-4 py-4"
+                  data-testid="selected-niche"
+                >
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Gewählte Nische
+                  </p>
+                  <p className="mt-1 font-heading text-xl font-semibold text-mist">
+                    {nicheLabel}
+                  </p>
+                  {activeNiche?.notes_de ? (
+                    <p className="mt-2 text-sm text-ash">{activeNiche.notes_de}</p>
+                  ) : null}
+                </div>
+              );
+            })()}
+
             <div
-              className="space-y-4 rounded-md border border-mist/15 bg-panel/50 p-5"
+              className="space-y-4 rounded-xl border border-mist/15 bg-panel/50 p-5"
               data-testid="live-research-panel"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-2xl text-mist">
+                  <h2 className="font-heading text-xl text-mist">
                     Live-Recherche
                   </h2>
                   <p className="mt-1 text-sm text-ash">
@@ -1586,12 +1480,49 @@ export default function App() {
                   type="button"
                   data-testid="live-research-btn"
                   disabled={busy || !run.topic}
-                  onClick={() => void runLiveResearch(run.topic)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
+                  onClick={() =>
+                    wrap(async () => {
+                      const q = run.topic.trim();
+                      if (!q) throw new Error("Thema fehlt für die Live-Recherche.");
+                      const preview = await api.researchPreview({
+                        topic: q,
+                        force: true,
+                      });
+                      setTopicPreview(preview);
+                      if (
+                        /429|quota|rate.?limit/i.test(
+                          String(
+                            preview.error_message ||
+                              preview.summary?.missing?.join(" ") ||
+                              "",
+                          ),
+                        )
+                      ) {
+                        setYtQuotaDismissed(false);
+                        void api.access().then(setAccess).catch(() => undefined);
+                      }
+                      if (preview.error_message && !preview.summary?.ok) {
+                        setLocalError(preview.error_message);
+                      }
+                      const updated = await api.research(run.run_id, {
+                        force: true,
+                      });
+                      setRun(updated);
+                    }, "Live-Recherche…")
+                  }
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
                 >
-                  Live-Recherche starten
+                  {busy && statusLabel?.includes("Live-Recherche") ? (
+                    <>
+                      <span className="spinner" aria-hidden />
+                      <span>{statusLabel}</span>
+                    </>
+                  ) : (
+                    "Live-Recherche starten"
+                  )}
                 </button>
               </div>
+
               {topicPreview ? (
                 <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
@@ -1606,7 +1537,7 @@ export default function App() {
                     <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
                       Video-Anzahl
                     </dt>
-                    <dd className="mt-1 font-display text-xl text-mist">
+                    <dd className="mt-1 font-heading text-xl text-mist">
                       {topicPreview.summary.video_count}
                     </dd>
                   </div>
@@ -1614,7 +1545,7 @@ export default function App() {
                     <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
                       Ø Views
                     </dt>
-                    <dd className="mt-1 font-display text-xl text-mist">
+                    <dd className="mt-1 font-heading text-xl text-mist">
                       {topicPreview.summary.avg_views != null
                         ? topicPreview.summary.avg_views.toLocaleString("de-DE")
                         : "—"}
@@ -1631,277 +1562,53 @@ export default function App() {
                 </dl>
               ) : (
                 <p className="text-sm text-ash">
-                  Optional — „Live-Recherche starten“ für YouTube-Zahlen.
+                  Noch keine Ergebnisse — „Live-Recherche starten“.
                 </p>
               )}
-            </div>
-            {run.research.from_cache ? (
-              <p
-                className="inline-flex flex-wrap items-center gap-2 rounded-md border border-ember/35 bg-ember/10 px-3 py-2 text-sm text-mist"
-                role="status"
-              >
-                <span className="rounded border border-ember/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ember">
-                  Aus Cache
-                </span>
-                <span>
-                  Kein API-Aufruf
-                  {run.research.cache_age_seconds != null
-                    ? ` · ${
-                        run.research.cache_age_seconds < 3600
-                          ? `${Math.max(1, Math.round(run.research.cache_age_seconds / 60))} Min`
-                          : run.research.cache_age_seconds < 86400
-                            ? `${Math.round(run.research.cache_age_seconds / 3600)} Std`
-                            : `${Math.round(run.research.cache_age_seconds / 86400)} Tage`
-                      } alt`
-                    : ""}
-                  {run.research.cache_expires_at
-                    ? ` · gültig bis ${String(run.research.cache_expires_at).slice(0, 10)}`
-                    : ""}
-                  {run.research.cache_origin
-                    ? ` · ${run.research.cache_origin === "db" ? "Postgres" : "Datei"}`
-                    : ""}
-                  {run.research.cache_ttl_days != null
-                    ? ` · TTL ${run.research.cache_ttl_days} Tage`
-                    : ""}
-                </span>
-              </p>
-            ) : run.research.ok && (run.research.items ?? []).length > 0 ? (
-              <p
-                className="inline-flex items-center gap-2 rounded-md border border-mist/20 px-3 py-2 text-sm text-ash"
-                role="status"
-              >
-                <span className="rounded border border-mist/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-mist">
-                  Live API
-                </span>
-                <span>Frisch von YouTube Data API — Ergebnis wird 7 Tage gecacht</span>
-              </p>
-            ) : null}
-            {run.research.error_message ? (
-              <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
-                {run.research.error_message}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={doResearch}
-                aria-busy={busy && Boolean(statusLabel?.includes("Recherche"))}
-                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
-              >
-                {busy && statusLabel?.includes("Recherche") ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel}</span>
-                  </>
-                ) : (
-                  "Recherche aktualisieren"
-                )}
-              </button>
-            </div>
-            {run.research.trends_proxy ||
-            run.research.volume_rank ||
-            run.research.competition_score ? (
-              <div className="space-y-3 rounded-md border border-mist/15 bg-panel/60 p-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-ember">
-                  Relativer Proxy, keine absoluten Volumen
+
+              {run.research.error_message ? (
+                <p className="rounded-lg border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
+                  {run.research.error_message}
                 </p>
-                {run.research.trends_proxy ? (
-                  <p className="text-sm text-ash">
-                    {run.research.trends_proxy.disclaimer
-                      ?? "Google Trends, Skala 0–100 im Vergleichsset — kein Suchvolumen."}
-                    {run.research.trends_proxy.gprop
-                      ? ` Quelle: Google Trends (${run.research.trends_proxy.gprop}).`
-                      : ""}
-                    {run.research.trends_proxy.from_cache
-                      ? ` Cache (${run.research.trends_proxy.cache_origin === "db" ? "Postgres" : "Datei"}).`
-                      : ""}
-                  </p>
-                ) : null}
-                {run.research.volume_rank ? (
-                  <p className="text-sm text-ash">
-                    {run.research.volume_rank.disclaimer
-                      ?? "Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen."}
-                    {run.research.volume_rank.formula
-                      ? ` Formel: ${run.research.volume_rank.formula}.`
-                      : ""}
-                  </p>
-                ) : null}
-                {run.research.competition_score ||
-                run.research.volume_rank?.competition_disclaimer ? (
-                  <p className="text-sm text-ash">
-                    {run.research.competition_score?.disclaimer
-                      ?? run.research.volume_rank?.competition_disclaimer
-                      ?? "Konkurrenz-Score aus Cache-Daten."}{" "}
-                    Labels: niedrig (&lt;40), mittel (40–69), hoch (≥70).
-                  </p>
-                ) : null}
-                {run.research.niche_recommendation?.label ||
-                run.research.volume_rank?.recommendation?.label ? (
-                  <p
-                    className="rounded-md border border-ember/40 bg-ember/10 px-3 py-2 text-sm text-mist"
-                    role="status"
-                  >
-                    Empfehlung:{" "}
-                    <span className="font-medium">
-                      {run.research.niche_recommendation?.label
-                        ?? run.research.volume_rank?.recommendation?.label}
-                    </span>
-                    <span className="ml-2 text-xs text-ash">
-                      Volumen &gt; 50, Konkurrenz &lt; 40
-                      {run.research.niche_recommendation?.score_0_100 != null
-                        ? ` · Vol ${run.research.niche_recommendation.score_0_100}`
-                        : ""}
-                      {run.research.niche_recommendation?.competition_0_100 !=
-                      null
-                        ? ` · Konkurrenz ${run.research.niche_recommendation.competition_0_100}`
-                        : ""}
-                    </span>
-                  </p>
-                ) : null}
-                {run.research.trends_proxy?.error_message ? (
-                  <p className="text-sm text-ember">
-                    {run.research.trends_proxy.error_message}
-                  </p>
-                ) : null}
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[42rem] text-left text-sm text-mist">
-                    <thead className="text-xs uppercase tracking-wide text-ash">
-                      <tr>
-                        <th className="py-2 pr-3 font-medium">Keyword</th>
-                        <th className="py-2 pr-3 font-medium">Trend 0–100</th>
-                        <th className="py-2 pr-3 font-medium">Live-Volumen</th>
-                        <th className="py-2 pr-3 font-medium">Konkurrenz</th>
-                        <th className="py-2 font-medium">Datum</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const trendRows = run.research.trends_proxy?.series ?? [];
-                        const rankRows = run.research.volume_rank?.series ?? [];
-                        const seen = new Set(trendRows.map((r) => r.keyword));
-                        const rows = [
-                          ...trendRows,
-                          ...rankRows.filter((r) => !seen.has(r.keyword)),
-                        ];
-                        return rows.map((row) => {
-                          const rank = rankRows.find(
-                            (r) => r.keyword === row.keyword,
-                          );
-                          const role =
-                            ("role" in row ? row.role : undefined) ??
-                            rank?.role;
-                          const compScore = rank?.competition_0_100;
-                          const compLabel = rank?.competition_label;
-                          return (
-                            <tr
-                              key={row.keyword}
-                              className="border-t border-mist/10"
-                            >
-                              <td className="py-2 pr-3">
-                                {row.label ?? rank?.label ?? row.keyword}
-                                <span className="ml-2 text-[10px] uppercase tracking-wide text-ash">
-                                  {role === "overheated"
-                                    ? "überhitzt"
-                                    : role === "current"
-                                      ? "aktuell"
-                                      : "Nische"}
-                                </span>
-                                {rank?.recommended ? (
-                                  <span className="ml-2 text-[10px] uppercase tracking-wide text-ember">
-                                    Empfehlung
-                                  </span>
-                                ) : null}
-                              </td>
-                              <td className="py-2 pr-3 tabular-nums">
-                                {"latest" in row && row.latest != null
-                                  ? row.latest
-                                  : "—"}
-                              </td>
-                              <td className="py-2 pr-3 tabular-nums">
-                                {rank?.available &&
-                                rank.score_0_100 != null ? (
-                                  <span title="Aus YouTube-Views (kein Snapshot)">
-                                    {rank.score_0_100}
-                                    {rank.result_count != null ? (
-                                      <span className="ml-1 text-xs text-ash">
-                                        ({rank.result_count} Videos)
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                ) : (
-                                  <span className="text-ash">keine Live-Daten</span>
-                                )}
-                              </td>
-                              <td className="py-2 pr-3">
-                                {compScore != null && compLabel ? (
-                                  <span
-                                    className="tabular-nums"
-                                    title="Konkurrenz aus Cache: Gini der Aufrufe, Kanäle, ≥100k-Views-Proxy"
-                                  >
-                                    {compScore}{" "}
-                                    <span className="text-xs text-ash">
-                                      ({compLabel === "hoch"
-                                        ? "Konkurrenz: hoch"
-                                        : compLabel === "mittel"
-                                          ? "Konkurrenz: mittel"
-                                          : "Konkurrenz: niedrig"}
-                                      )
-                                    </span>
-                                  </span>
-                                ) : (
-                                  <span className="text-ash">kein Cache</span>
-                                )}
-                              </td>
-                              <td className="py-2 text-ash">
-                                {"latest_date" in row && row.latest_date
-                                  ? row.latest_date
-                                  : "—"}
-                              </td>
-                            </tr>
-                          );
-                        });
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : null}
-            <ul className="space-y-3">
-              {(run.research.items ?? []).length === 0 ? (
-                <li className="text-ash">
-                  Keine Treffer.
-                  {(run.research.notes ?? []).map((n) => (
-                    <div key={n}>{n}</div>
-                  ))}
-                </li>
-              ) : (
-                (run.research.items ?? []).map((item) => (
-                  <li
-                    key={`${item.title}-${item.uploaded ?? ""}`}
-                    className="border-b border-mist/10 pb-3 text-mist"
-                  >
-                    <p className="font-medium">{item.title}</p>
-                    <p className="mt-1 text-xs text-ash">
-                      {[
-                        item.channel,
-                        item.uploaded
-                          ? `Upload ${String(item.uploaded).slice(0, 10)}`
-                          : null,
-                        item.views != null
-                          ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      {item.is_sample ? (
-                        <span className="ml-2 text-ember">Beispiel</span>
-                      ) : null}
-                    </p>
+              ) : null}
+
+              <ul className="space-y-3" data-testid="research-results">
+                {(run.research.items ?? []).length === 0 ? (
+                  <li className="text-sm text-ash">
+                    {topicPreview ? "Keine Treffer in der Run-Recherche." : null}
+                    {(run.research.notes ?? []).map((n) => (
+                      <div key={n}>{n}</div>
+                    ))}
                   </li>
-                ))
-              )}
-            </ul>
+                ) : (
+                  (run.research.items ?? []).map((item) => (
+                    <li
+                      key={`${item.title}-${item.uploaded ?? ""}`}
+                      className="border-b border-mist/10 pb-3 text-mist"
+                    >
+                      <p className="font-medium">{item.title}</p>
+                      <p className="mt-1 text-xs text-ash">
+                        {[
+                          item.channel,
+                          item.uploaded
+                            ? `Upload ${String(item.uploaded).slice(0, 10)}`
+                            : null,
+                          item.views != null
+                            ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        {item.is_sample ? (
+                          <span className="ml-2 text-ember">Beispiel</span>
+                        ) : null}
+                      </p>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+
             <Nav
               busy={busy}
               onBack={() => setStep(1)}
