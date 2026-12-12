@@ -1403,7 +1403,12 @@ def get_preferred_latest_run() -> dict[str, Any]:
         return (active + music + draft + mid, p.stat().st_mtime)
 
     best = max(candidates, key=score)
-    return get_run(best.name)
+    try:
+        return get_run(best.name)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — file/DB quirks on cold start
+        raise HTTPException(404, f"Kein bevorzugter Run ({exc})") from exc
 
 
 @app.patch("/api/runs/{run_id}/brief")

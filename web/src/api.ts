@@ -975,12 +975,19 @@ export const api = {
         has_full?: boolean;
       }[];
     }>("/api/runs", undefined, "Runs laden…"),
-  preferredRun: () =>
-    request<RunPayload>(
-      "/api/runs/latest/preferred",
-      undefined,
-      "Letzten Run laden…",
-    ),
+  preferredRun: async () => {
+    // Soft probe — 404/500 must not paint Job Progress / global error chrome
+    try {
+      return await rawRequest<RunPayload>("/api/runs/latest/preferred");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/404|Keine Runs/i.test(msg)) {
+        throw e;
+      }
+      // DB/proxy blips: treat as no preferred run for cold start
+      throw new Error(msg.includes("Serverfehler") ? "Keine Runs" : msg);
+    }
+  },
   createRun: (body: {
     topic: string;
     look: string;

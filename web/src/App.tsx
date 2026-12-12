@@ -117,9 +117,6 @@ function LiveGainAudio({
 export default function App() {
   const activity = useSyncExternalStore(subscribeActivity, getActivity, getActivity);
   const [step, setStep] = useState(1);
-  const [lookOptions, setLookOptions] = useState<string[]>([]);
-  const [looksSource, setLooksSource] = useState<string | null>(null);
-  const [lookSuggestionsOpen, setLookSuggestionsOpen] = useState(false);
   const [topic, setTopic] = useState("");
   const [look, setLook] = useState("");
   const [minutes, setMinutes] = useState<number | null>(null);
@@ -219,7 +216,6 @@ export default function App() {
     }[]
   >([]);
   const [reuseFromRunId, setReuseFromRunId] = useState<string | null>(null);
-  const [uploadsOpen, setUploadsOpen] = useState(false);
   const [publishPlatforms, setPublishPlatforms] = useState<
     {
       target: string;
@@ -247,20 +243,6 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
-    // Struktur zuerst (kein YouTube-Quota-Hang) — Live-Scores nur auf Knopfdruck
-    api
-      .listNiches({ live: false, force: false })
-      .then((res) => {
-        setNiches(res.niches ?? []);
-        setNichesLiveMeta(res.live_scores ?? null);
-      })
-      .catch(() => {
-        setNiches([]);
-        setNichesLiveMeta({
-          ok: false,
-          error_message: "Nischen konnten nicht geladen werden.",
-        });
-      });
     const applyRun = (latest: Awaited<ReturnType<typeof api.preferredRun>>) => {
       setRun(latest);
       const gain = (latest.wizard as { music_gain_db?: number } | undefined)
@@ -307,6 +289,7 @@ export default function App() {
       .preferredRun()
       .then(applyRun)
       .catch(() => {
+        clearActivityError();
         /* no prior run — fine */
       });
     api
@@ -314,6 +297,27 @@ export default function App() {
       .then((res) => setPriorRuns(res.runs ?? []))
       .catch(() => setPriorRuns([]));
   }, []);
+
+  // Nischen erst ab Recherche laden (nicht auf Schritt 1)
+  useEffect(() => {
+    if (step < 2 && mainPanel === "pipeline") return;
+    if (niches.length > 0) return;
+    api
+      .listNiches({ live: false, force: false })
+      .then((res) => {
+        setNiches(res.niches ?? []);
+        setNichesLiveMeta(res.live_scores ?? null);
+      })
+      .catch((e: Error) => {
+        setNiches([]);
+        setNichesLiveMeta({
+          ok: false,
+          error_message:
+            e.message ||
+            "Nischen konnten nicht geladen werden (API erreichbar?).",
+        });
+      });
+  }, [step, mainPanel, niches.length]);
 
   const runNicheCheck = async (chosenTopic: string) => {
     const t = chosenTopic.trim();
@@ -331,33 +335,6 @@ export default function App() {
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : String(e));
       return null;
-    }
-  };
-
-  const loadLooksForTopic = async (chosenTopic: string, seedLook?: string) => {
-    const t = chosenTopic.trim();
-    if (!t) {
-      setLookOptions([]);
-      setLooksSource(null);
-      return;
-    }
-    try {
-      clearActivityError();
-      setLocalError(null);
-      // Max. 1 Vorschlag — keine Chip-Leiste mit vielen Looks
-      const res = await api.generateLooks({ topic: t, count: 1 });
-      const first = (res.looks ?? []).map((l) => l.trim()).find(Boolean);
-      const seed = seedLook?.trim() || "";
-      const chosen = first || seed;
-      setLookOptions(chosen ? [chosen] : []);
-      setLooksSource(res.source ?? null);
-      setLookSuggestionsOpen(Boolean(chosen));
-      if (!look.trim() && chosen) setLook(chosen);
-      if (res.error) setLocalError(res.error);
-    } catch (e) {
-      setLookOptions(seedLook?.trim() ? [seedLook.trim()] : []);
-      setLooksSource("error");
-      setLocalError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -893,19 +870,18 @@ export default function App() {
       }
     }, "Run fortsetzen…");
 
-  const startRun = () =>
+  const startRun = (opts?: { topicOverride?: string }) =>
     wrap(async () => {
-      if (minutes == null) {
-        throw new Error("Ziellänge noch nicht von der API geladen.");
-      }
-      if (!topicAccepted) {
-        throw new Error("Zuerst „Thema nehmen“ — dann Run starten.");
+      const duration = minutes ?? 180;
+      const topicValue = (opts?.topicOverride ?? topic).trim();
+      if (!topicValue) {
+        throw new Error("Zuerst Thema eingeben und nehmen.");
       }
       // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
-        topic,
-        look,
-        minutes,
+        topic: topicValue,
+        look: look.trim() || "cinematic sleep ambient, soft night light",
+        minutes: duration,
         // Live-Recherche optional; bei vorhandenem Preview Cache nicht nochmal ziehen
         skip_research: Boolean(topicPreview),
         allow_niche_warning: true,
@@ -915,7 +891,7 @@ export default function App() {
       });
       setRun(created);
       setReuseFromRunId(null);
-      setStep(3);
+      setStep(2);
       void api
         .listRuns()
         .then((res) => setPriorRuns(res.runs ?? []))
@@ -1154,7 +1130,7 @@ export default function App() {
       </header>
 
       <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-4 md:py-4 lg:px-6 lg:py-6">
-        {mainPanel === "pipeline" ? (
+        {mainPanel === "pipeline" && step > 1 ? (
           <>
             <section className="rounded-lg border border-mist/15 bg-panel/50 p-4">
               <h1 className="font-heading text-lg font-semibold tracking-tight md:text-xl">
@@ -1220,18 +1196,14 @@ export default function App() {
                 })}
               </ol>
               <div className="mt-3 flex items-center justify-between gap-2">
-                {step > 1 ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => goToStep(step - 1)}
-                    className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
-                  >
-                    Zurück
-                  </button>
-                ) : (
-                  <span className="inline-block min-w-24" aria-hidden />
-                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => goToStep(step - 1)}
+                  className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
+                >
+                  Zurück
+                </button>
                 <p className="text-xs tabular-nums text-ash">
                   Schritt {step} / {STAGES.length}
                 </p>
@@ -1261,69 +1233,77 @@ export default function App() {
         ) : null}
 
         <div className="flex min-w-0 flex-col gap-4" data-testid="step-flow">
-          <CollapsibleCard
-            title="Job Progress"
-            description={
-              busy
-                ? statusLabel || "Job läuft"
-                : "Bereit — Start über die Schritt-Aktionen"
-            }
-            defaultOpen={busy || Boolean(error)}
-            data-testid="job-progress-card"
-            headerActions={
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs ${
-                  busy ? "bg-ember text-ink" : "bg-panel text-ash ring-1 ring-mist/15"
-                }`}
+          {mainPanel === "pipeline" && step > 1 ? (
+            <>
+              <CollapsibleCard
+                title="Job Progress"
+                description={
+                  busy
+                    ? statusLabel || "Job läuft"
+                    : "Bereit — Start über die Schritt-Aktionen"
+                }
+                defaultOpen={busy || Boolean(error)}
+                data-testid="job-progress-card"
+                headerActions={
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs ${
+                      busy
+                        ? "bg-ember text-ink"
+                        : "bg-panel text-ash ring-1 ring-mist/15"
+                    }`}
+                  >
+                    {busy ? "läuft" : "bereit"}
+                  </span>
+                }
               >
-                {busy ? "läuft" : "bereit"}
-              </span>
-            }
-          >
-            <div className="p-4">
-              <JobProgressPanel
+                <div className="p-4">
+                  <JobProgressPanel
+                    activity={activity}
+                    pendingAction={pendingAction}
+                    fullJob={
+                      jobBusy || jobId
+                        ? {
+                            busy: jobBusy,
+                            status: jobStatus,
+                            progress: jobProgress,
+                            step: jobProgressStep,
+                            jobId,
+                            startedAt: jobStartedAt,
+                            onAbort: abortFullJobPoll,
+                          }
+                        : null
+                    }
+                    error={error}
+                    errorStep={errorStep}
+                    errorElapsedMs={errorElapsedMs}
+                    onDismissError={dismissError}
+                  />
+                  {!busy && !error ? (
+                    <p className="text-sm text-ash">
+                      Kein aktiver Job. Pipeline-Aktionen starten den Fortschritt.
+                    </p>
+                  ) : null}
+                </div>
+              </CollapsibleCard>
+
+              <ActivityLog
                 activity={activity}
                 pendingAction={pendingAction}
-                fullJob={
-                  jobBusy || jobId
-                    ? {
-                        busy: jobBusy,
-                        status: jobStatus,
-                        progress: jobProgress,
-                        step: jobProgressStep,
-                        jobId,
-                        startedAt: jobStartedAt,
-                        onAbort: abortFullJobPoll,
-                      }
-                    : null
-                }
+                jobBusy={jobBusy}
+                jobStatus={jobStatus}
+                jobProgressStep={jobProgressStep}
+                jobProgress={jobProgress}
                 error={error}
-                errorStep={errorStep}
-                errorElapsedMs={errorElapsedMs}
-                onDismissError={dismissError}
               />
-              {!busy && !error ? (
-                <p className="text-sm text-ash">
-                  Kein aktiver Job. Pipeline-Aktionen starten den Fortschritt.
-                </p>
-              ) : null}
-            </div>
-          </CollapsibleCard>
-
-          <ActivityLog
-            activity={activity}
-            pendingAction={pendingAction}
-            jobBusy={jobBusy}
-            jobStatus={jobStatus}
-            jobProgressStep={jobProgressStep}
-            jobProgress={jobProgress}
-            error={error}
-          />
+            </>
+          ) : null}
 
           <div className="flex min-w-0 flex-col gap-3">
-            <p className="px-0.5 text-xs font-medium tracking-wide text-ash uppercase">
-              Schritt-Inhalt
-            </p>
+            {mainPanel === "pipeline" && step > 1 ? (
+              <p className="px-0.5 text-xs font-medium tracking-wide text-ash uppercase">
+                Schritt-Inhalt
+              </p>
+            ) : null}
         {mainPanel === "connections" ? (
           <section
             className="animate-rise space-y-8"
@@ -1468,150 +1448,165 @@ export default function App() {
           </section>
         ) : null}
         {mainPanel === "pipeline" && step === 1 && (
-          <section className="animate-rise space-y-8">
+          <section
+            className="mx-auto w-full max-w-xl space-y-6 py-10"
+            data-testid="step-1-thema"
+          >
             <div>
-              <h1 className="font-display text-4xl text-glow">1 · Thema & Look</h1>
-              <p className="mt-2 max-w-xl text-ash">
-                Thema eingeben und nehmen — Live-Recherche optional danach —
-                dann Run starten. Vorhandene oder abgebrochene Runs unten
-                fortsetzen; eigene Dateien nach dem Start hochladen.
+              <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
+                Thema
+              </h1>
+              <p className="mt-2 text-sm text-ash">
+                Thema eingeben, prüfen, nehmen — danach geht’s zur Recherche.
               </p>
             </div>
+
+            {error ? (
+              <div className="job-error" role="alert">
+                <p className="text-sm text-red-100">{error}</p>
+                <button
+                  type="button"
+                  className="mt-2 text-xs text-red-200 underline"
+                  onClick={dismissError}
+                >
+                  Schließen
+                </button>
+              </div>
+            ) : null}
+
+            <label className="block space-y-2">
+              <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                Dein Thema
+              </span>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                  value={topic}
+                  placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
+                  data-testid="topic-input"
+                  onChange={(e) => {
+                    setTopic(e.target.value);
+                    setSelectedNicheId(null);
+                    setNicheCheck(null);
+                    setTopicAccepted(false);
+                    setTopicPreview(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  data-testid="niche-check-btn"
+                  disabled={busy || !topic.trim()}
+                  onClick={() =>
+                    wrap(async () => {
+                      await runNicheCheck(topic);
+                    }, "Nische prüfen…")
+                  }
+                  className="shrink-0 rounded-lg border border-mist/25 px-4 py-3 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
+                >
+                  Prüfen
+                </button>
+              </div>
+            </label>
+
+            {nicheCheck && topic.trim() ? (
+              <div
+                className={`rounded-lg border px-4 py-3 text-sm ${
+                  nicheCheck.ok
+                    ? "border-mist/20 bg-panel text-mist"
+                    : "border-ember/40 bg-ember/10 text-mist"
+                }`}
+              >
+                {nicheCheck.ok ? (
+                  <p>
+                    Nischen-Check ok
+                    {nicheCheck.matched_label_de
+                      ? ` — ${nicheCheck.matched_label_de}`
+                      : ""}
+                    .
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="font-medium">Nischen-Check: Warnung</p>
+                    <ul className="list-disc space-y-1 pl-5 text-ash">
+                      {nicheCheck.warnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              data-testid="accept-topic-btn"
+              disabled={busy || !topic.trim()}
+              onClick={() => {
+                const t = topic.trim();
+                if (!t) return;
+                setTopicAccepted(true);
+                setLocalError(null);
+                clearActivityError();
+                startRun({ topicOverride: t });
+              }}
+              className={`w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-40 ${
+                topicAccepted
+                  ? "border border-ember/60 bg-ember/20 text-ember"
+                  : "bg-ember text-ink"
+              }`}
+            >
+              {busy && statusLabel?.includes("Run starten")
+                ? statusLabel
+                : "Thema nehmen"}
+            </button>
+          </section>
+        )}
+
+        {step > 1 && !run ? (
+          <p className="text-ash">Lade vorhandenen Run… oder starte Schritt 1.</p>
+        ) : null}
+
+        {mainPanel === "pipeline" && step === 2 && run && (
+          <section className="animate-rise space-y-6">
+            <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
+            <p className="text-ash">
+              Nischen und Live-Recherche für „{run.topic}“. Quelle:{" "}
+              <span className="text-mist">
+                {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
+              </span>
+              .
+            </p>
 
             {priorRuns.length > 0 ? (
               <div
                 className="space-y-3 rounded-md border border-mist/15 bg-panel/40 px-4 py-4"
                 data-testid="prior-runs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                    Angefangene / abgebrochene Runs
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="text-xs text-ash hover:text-mist disabled:opacity-40"
-                    onClick={() =>
-                      wrap(async () => {
-                        const res = await api.listRuns();
-                        setPriorRuns(res.runs ?? []);
-                      }, "Runs laden…")
-                    }
-                  >
-                    Aktualisieren
-                  </button>
-                </div>
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Angefangene Runs
+                </p>
                 <ul className="space-y-2">
-                  {priorRuns.slice(0, 8).map((r) => (
+                  {priorRuns.slice(0, 5).map((r) => (
                     <li
                       key={r.run_id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-mist/10 px-3 py-2"
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm text-mist">
-                          {r.topic || r.run_id}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11px] text-ash">
-                          Schritt {r.step ?? "?"} · {r.stage}
-                          {r.full_job_status === "running" ||
-                          r.full_job_status === "queued"
-                            ? ` · Langvideo ${r.full_job_status}`
-                            : ""}
-                          {r.has_full ? " · fertig" : ""}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className="rounded-md border border-mist/25 px-3 py-1.5 text-xs hover:border-ember/50 disabled:opacity-40"
-                          onClick={() => resumeRun(r.run_id)}
-                        >
-                          Fortsetzen
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className={`rounded-md border px-3 py-1.5 text-xs disabled:opacity-40 ${
-                            reuseFromRunId === r.run_id
-                              ? "border-ember text-ember"
-                              : "border-mist/25 hover:border-ember/50"
-                          }`}
-                          onClick={() =>
-                            setReuseFromRunId((cur) =>
-                              cur === r.run_id ? null : r.run_id,
-                            )
-                          }
-                        >
-                          {reuseFromRunId === r.run_id
-                            ? "Assets übernommen"
-                            : "Assets wiederverwenden"}
-                        </button>
-                      </div>
+                      <p className="truncate text-sm text-mist">
+                        {r.topic || r.run_id}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-md border border-mist/25 px-3 py-1.5 text-xs hover:border-ember/50 disabled:opacity-40"
+                        onClick={() => resumeRun(r.run_id)}
+                      >
+                        Fortsetzen
+                      </button>
                     </li>
                   ))}
                 </ul>
-                {reuseFromRunId ? (
-                  <p className="text-xs text-ember">
-                    Beim nächsten „Run starten“ werden Dateien aus{" "}
-                    <span className="font-mono">{reuseFromRunId.slice(0, 18)}…</span>{" "}
-                    übernommen.
-                  </p>
-                ) : null}
               </div>
             ) : null}
-
-            {run ? (
-              <div
-                className="space-y-3 rounded-md border border-mist/15 bg-panel/40 px-4 py-4"
-                data-testid="own-uploads"
-              >
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between text-left"
-                  onClick={() => setUploadsOpen((o) => !o)}
-                >
-                  <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                    Eigene Daten hochladen
-                  </span>
-                  <span className="text-xs text-ash">
-                    {uploadsOpen ? "schließen" : "öffnen"}
-                  </span>
-                </button>
-                {uploadsOpen ? (
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["scene", "Szenenbild"],
-                        ["loop", "Seedance-Loop"],
-                        ["music", "Musik-Bett"],
-                        ["thumbnail", "Titelbild"],
-                        ["sfx", "Ambiente-SFX"],
-                      ] as const
-                    ).map(([kind, label]) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        disabled={busy}
-                        className="rounded-md border border-mist/25 px-3 py-2 text-xs hover:border-ember/50 disabled:opacity-40"
-                        onClick={() => uploadOwn(kind)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                <p className="text-xs text-ash">
-                  Aktiver Run:{" "}
-                  <span className="font-mono text-mist">{run.run_id}</span>
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-ash">
-                Eigene Dateien: Run starten oder fortsetzen, dann hier
-                hochladen (Szene, Loop, Musik, Titelbild).
-              </p>
-            )}
 
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1654,10 +1649,6 @@ export default function App() {
                 ) : (
                   niches.map((n) => {
                     const live = n.live;
-                    const oneLine = (n.default_topic || "")
-                      .replace(/\s+/g, " ")
-                      .trim()
-                      .slice(0, 56);
                     return (
                       <button
                         key={n.id}
@@ -1671,16 +1662,7 @@ export default function App() {
                         }`}
                         onClick={() => {
                           setSelectedNicheId(n.id);
-                          setTopic(
-                            (n.default_topic || "").trim() || n.label_de,
-                          );
-                          setLook(n.default_look || "");
-                                                    setNicheCheck(null);
-                          setTopicAccepted(false);
-                          setTopicPreview(null);
-                          setLookOptions([]);
-                          setLooksSource("niche");
-                          setLookSuggestionsOpen(false);
+                          if (n.default_look) setLook(n.default_look);
                         }}
                       >
                         <span className="block text-sm font-medium text-mist">
@@ -1712,12 +1694,6 @@ export default function App() {
                             </span>
                           </span>
                         </span>
-                        {oneLine ? (
-                          <span className="mt-1 block truncate text-[11px] text-ash">
-                            {oneLine}
-                            {(n.default_topic || "").length > 56 ? "…" : ""}
-                          </span>
-                        ) : null}
                       </button>
                     );
                   })
@@ -1725,193 +1701,6 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-5">
-              <label className="block space-y-2">
-                <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Dein Thema
-                </span>
-                <p className="text-xs text-ash">
-                  YouTube-Titelidee / Keyword — was Zuschauer suchen sollen.
-                </p>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                    value={topic}
-                    placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
-                    onChange={(e) => {
-                      setTopic(e.target.value);
-                      setSelectedNicheId(null);
-                      setNicheCheck(null);
-                      setTopicAccepted(false);
-                      setTopicPreview(null);
-                      setLookOptions([]);
-                      setLookSuggestionsOpen(false);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    data-testid="niche-check-btn"
-                    disabled={busy || !topic.trim()}
-                    onClick={() =>
-                      wrap(async () => {
-                        // Nur Nischen-Check — keine Look-Varianten automatisch
-                        await runNicheCheck(topic);
-                      }, "Nische prüfen…")
-                    }
-                    className="shrink-0 rounded-md border border-mist/25 px-4 py-3 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
-                  >
-                    Prüfen
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="accept-topic-btn"
-                    disabled={!topic.trim()}
-                    onClick={() => {
-                      setTopicAccepted(true);
-                      setLocalError(null);
-                      clearActivityError();
-                    }}
-                    className={`rounded-md border px-4 py-2 text-sm ${
-                      topicAccepted
-                        ? "border-ember/60 bg-ember/20 text-ember"
-                        : "border-mist/30 bg-mist/10 text-mist hover:border-mist/50"
-                    }`}
-                  >
-                    Thema nehmen
-                  </button>
-                  {topicAccepted ? (
-                    <span className="text-xs text-ember">Thema genommen</span>
-                  ) : (
-                    <span className="text-xs text-ash">
-                      Immer zuerst Thema nehmen — Recherche optional danach.
-                    </span>
-                  )}
-                </div>
-              </label>
-
-              {nicheCheck && topic.trim() ? (
-                <div
-                  className={`rounded-md border px-4 py-3 text-sm ${
-                    nicheCheck.ok
-                      ? "border-mist/20 bg-panel text-mist"
-                      : "border-ember/40 bg-ember/10 text-mist"
-                  }`}
-                >
-                  {nicheCheck.ok ? (
-                    <p>
-                      Nischen-Check ok
-                      {nicheCheck.matched_label_de
-                        ? ` — ${nicheCheck.matched_label_de}`
-                        : ""}
-                      .
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      <p className="font-medium">Nischen-Check: Warnung</p>
-                      <ul className="list-disc space-y-1 pl-5 text-ash">
-                        {nicheCheck.warnings.map((w) => (
-                          <li key={w}>{w}</li>
-                        ))}
-                      </ul>
-                      <p className="text-xs text-ash">
-                        Hinweis: {nicheCheck.recommended_label_de} — „
-                        {nicheCheck.recommended_topic}“ — Run-Start bleibt möglich.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-
-              <label className="block space-y-2">
-                <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Look-Beschreibung
-                </span>
-                <p className="text-xs text-ash">
-                  Bildstimmung für Szene und Prompt — Licht, Ort, Atmosphäre.
-                </p>
-                <textarea
-                  className="min-h-24 w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                  value={look}
-                  placeholder="z. B. warme Kabine, Regen am Fenster, sanftes Kaminfeuer"
-                  onChange={(e) => setLook(e.target.value)}
-                />
-              </label>
-
-              <details
-                className="rounded-md border border-mist/10 bg-panel/30 px-4 py-3"
-                open={lookSuggestionsOpen}
-                onToggle={(e) =>
-                  setLookSuggestionsOpen(
-                    (e.currentTarget as HTMLDetailsElement).open,
-                  )
-                }
-              >
-                <summary className="cursor-pointer text-sm text-ash hover:text-mist">
-                  Look-Vorschlag (optional, max. 1)
-                </summary>
-                <div className="mt-3 space-y-3">
-                  <button
-                    type="button"
-                    disabled={busy || !topic.trim()}
-                    onClick={() =>
-                      wrap(async () => {
-                        await loadLooksForTopic(topic, look || undefined);
-                        setLookSuggestionsOpen(true);
-                      }, "Look-Vorschlag laden…")
-                    }
-                    className="rounded-md border border-mist/20 px-3 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
-                  >
-                    {busy && statusLabel?.includes("Look")
-                      ? statusLabel
-                      : "Einen Look vorschlagen"}
-                  </button>
-                  {lookOptions[0] ? (
-                    <button
-                      type="button"
-                      className={`max-w-full rounded-md border px-3 py-2 text-left text-xs leading-snug ${
-                        look === lookOptions[0]
-                          ? "border-ember text-mist"
-                          : "border-mist/15 text-ash hover:border-ember/40"
-                      }`}
-                      onClick={() => setLook(lookOptions[0])}
-                    >
-                      {lookOptions[0]}
-                    </button>
-                  ) : (
-                    <p className="text-xs text-ash">
-                      Noch kein Vorschlag
-                      {looksSource && looksSource !== "idle"
-                        ? ` · ${looksSource}`
-                        : ""}
-                      .
-                    </p>
-                  )}
-                </div>
-              </details>
-            </div>
-
-            <label className="block max-w-xs space-y-2">
-              <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                Ziellänge (Minuten, Full-Render · 90–180)
-              </span>
-              <input
-                type="number"
-                min={90}
-                max={180}
-                className="w-full rounded-md border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                value={minutes ?? ""}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (!Number.isFinite(n)) {
-                    setMinutes(null);
-                    return;
-                  }
-                  setMinutes(Math.min(180, Math.max(90, n)));
-                }}
-              />
-            </label>
             <div
               className="space-y-4 rounded-md border border-mist/15 bg-panel/50 p-5"
               data-testid="live-research-panel"
@@ -1922,213 +1711,62 @@ export default function App() {
                     Live-Recherche
                   </h2>
                   <p className="mt-1 text-sm text-ash">
-                    Optional nach „Thema nehmen“ — echte YouTube-Treffer,
-                    kein Pflicht-Schritt vor dem Run.
+                    YouTube-Zahlen für das gewählte Thema.
                   </p>
                 </div>
                 <button
                   type="button"
                   data-testid="live-research-btn"
-                  disabled={busy || !topic.trim()}
-                  onClick={() => void runLiveResearch()}
-                  aria-busy={busy && Boolean(statusLabel?.includes("Live-Recherche"))}
+                  disabled={busy || !run.topic}
+                  onClick={() => void runLiveResearch(run.topic)}
                   className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
                 >
-                  {busy && statusLabel?.includes("Live-Recherche") ? (
-                    <>
-                      <span className="spinner" aria-hidden />
-                      <span>{statusLabel}</span>
-                    </>
-                  ) : (
-                    "Live-Recherche starten"
-                  )}
+                  Live-Recherche starten
                 </button>
               </div>
-
               {topicPreview ? (
-                <>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <span
-                      className={`rounded border px-2 py-1 ${
-                        topicPreview.summary.live
-                          ? "border-mist/30 text-mist"
-                          : "border-ember/40 text-ember"
-                      }`}
-                    >
-                      {topicPreview.summary.live ? "Live API" : "Cache"}
-                    </span>
-                    <span className="rounded border border-mist/20 px-2 py-1 text-ash">
-                      {topicPreview.source_label ?? topicPreview.source ?? "YouTube"}
-                    </span>
+                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                      Keyword
+                    </dt>
+                    <dd className="mt-1 text-sm text-mist">
+                      {topicPreview.summary.keyword || run.topic}
+                    </dd>
                   </div>
-
-                  <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div>
-                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Keyword
-                      </dt>
-                      <dd className="mt-1 text-sm text-mist">
-                        {topicPreview.summary.keyword || topic}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Video-Anzahl
-                      </dt>
-                      <dd className="mt-1 font-display text-xl text-mist">
-                        {topicPreview.summary.video_count}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Ø Views
-                      </dt>
-                      <dd className="mt-1 font-display text-xl text-mist">
-                        {topicPreview.summary.avg_views != null
-                          ? topicPreview.summary.avg_views.toLocaleString("de-DE")
-                          : "—"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Konkurrenz
-                      </dt>
-                      <dd className="mt-1 text-sm text-mist">
-                        {topicPreview.summary.competition_label ?? "—"}
-                        {topicPreview.summary.competition_0_100 != null
-                          ? ` (${topicPreview.summary.competition_0_100}/100)`
-                          : ""}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Trendindikator
-                      </p>
-                      <p className="mt-1 text-sm text-mist">
-                        {topicPreview.summary.trend_interest_0_100 != null
-                          ? `${topicPreview.summary.trend_interest_0_100}/100 (Google Trends, relativ)`
-                          : "nicht verfügbar"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Median Views
-                      </p>
-                      <p className="mt-1 text-sm text-mist">
-                        {topicPreview.summary.median_views != null
-                          ? topicPreview.summary.median_views.toLocaleString(
-                              "de-DE",
-                            )
-                          : "—"}
-                      </p>
-                    </div>
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                      Video-Anzahl
+                    </dt>
+                    <dd className="mt-1 font-display text-xl text-mist">
+                      {topicPreview.summary.video_count}
+                    </dd>
                   </div>
-
-                  {(topicPreview.summary.newest_uploads?.length ?? 0) > 0 ? (
-                    <div>
-                      <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-ash">
-                        Neueste Uploads
-                      </p>
-                      <ul className="space-y-2">
-                        {topicPreview.summary.newest_uploads.map((u, idx) => (
-                          <li
-                            key={`${u.video_id ?? u.title ?? idx}`}
-                            className="border-t border-mist/10 pt-2 text-sm text-mist"
-                          >
-                            <span className="font-medium">
-                              {u.title || "Ohne Titel"}
-                            </span>
-                            <span className="mt-0.5 block text-xs text-ash">
-                              {u.channel || "?"}
-                              {u.uploaded
-                                ? ` · ${String(u.uploaded).slice(0, 10)}`
-                                : ""}
-                              {u.views != null
-                                ? ` · ${Number(u.views).toLocaleString("de-DE")} Views`
-                                : ""}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-
-                  {(topicPreview.summary.missing?.length ?? 0) > 0 ? (
-                    <ul className="space-y-1 rounded border border-ember/25 bg-ember/5 px-3 py-2 text-xs text-mist">
-                      {topicPreview.summary.missing.map((m) => (
-                        <li key={m.slice(0, 48)}>· {m}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-
-                  {topicPreview.error_message ? (
-                    <p className="text-sm text-ember">
-                      {topicPreview.error_message}
-                    </p>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setTopicPreview(null)}
-                    className="rounded-md border border-mist/25 px-4 py-2 text-sm text-ash hover:text-mist"
-                  >
-                    Recherche leeren
-                  </button>
-                </>
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                      Ø Views
+                    </dt>
+                    <dd className="mt-1 font-display text-xl text-mist">
+                      {topicPreview.summary.avg_views != null
+                        ? topicPreview.summary.avg_views.toLocaleString("de-DE")
+                        : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                      Konkurrenz
+                    </dt>
+                    <dd className="mt-1 text-sm text-mist">
+                      {topicPreview.summary.competition_label ?? "—"}
+                    </dd>
+                  </div>
+                </dl>
               ) : (
                 <p className="text-sm text-ash">
                   Optional — „Live-Recherche starten“ für YouTube-Zahlen.
                 </p>
               )}
             </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !topic.trim() ||
-                  minutes == null ||
-                  !topicAccepted
-                }
-                onClick={startRun}
-                aria-busy={busy && Boolean(statusLabel?.includes("Run starten"))}
-                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
-              >
-                {busy && statusLabel?.includes("Run starten") ? (
-                  <>
-                    <span className="spinner" aria-hidden />
-                    <span>{statusLabel}</span>
-                  </>
-                ) : !topicAccepted ? (
-                  "Zuerst Thema nehmen"
-                ) : (
-                  "Run starten"
-                )}
-              </button>
-            </div>
-          </section>
-        )}
-
-        {step > 1 && !run ? (
-          <p className="text-ash">Lade vorhandenen Run… oder starte Schritt 1.</p>
-        ) : null}
-
-        {mainPanel === "pipeline" && step === 2 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">2 · Recherche</h1>
-            <p className="text-ash">
-              Die Live-Entscheidung liegt in Schritt 1. Hier kannst du die
-              YouTube-Recherche für den Run nochmal aktualisieren. Quelle:{" "}
-              <span className="text-mist">
-                {run.research.source_label ?? "YouTube Data API v3 / HTML-Fallback"}
-              </span>
-              .
-            </p>
             {run.research.from_cache ? (
               <p
                 className="inline-flex flex-wrap items-center gap-2 rounded-md border border-ember/35 bg-ember/10 px-3 py-2 text-sm text-mist"
