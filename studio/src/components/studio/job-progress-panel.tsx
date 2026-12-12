@@ -172,7 +172,7 @@ export function JobProgressPanel({
               data-testid="job-start"
             >
               <Play data-icon="inline-start" className="size-3.5" />
-              Run Demo
+              Schritt starten
             </Button>
           )}
         </div>

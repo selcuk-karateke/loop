@@ -117,6 +117,7 @@ export function ReviewApproveCards({
           ? `Freigabe für Schritt „${stepLabel}“.`
           : "Freigaben für den aktiven Schritt."
       }
+      defaultOpen
     >
       <div className="flex flex-col gap-3 p-4">
         {items.length === 0 ? (

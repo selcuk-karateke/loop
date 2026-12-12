@@ -309,21 +309,37 @@ export function buildLiveLogScript(
     ];
   }
 
-  // Idle / non-running steps — short static snapshot of prior work.
+  // Short completing script for non-render steps (Thema → Audio, Upload).
   return [
     {
       delayMs: 0,
       stream: "meta",
-      text: `# idle · step=${step} · waiting for job (simulated)`,
+      text: `# simulate step=${step} · ${RUN_ID}`,
       phaseIndex: 0,
-      percent: 100,
-      activeCommand: undefined,
+      percent: 8,
     },
     {
-      delayMs: 0,
-      stream: "stdout",
-      text: `last ok: ${RUN_DIR}/preview/draft_30s.mp4 · openrouter+higgsfield+ffmpeg`,
+      delayMs: 280,
+      stream: "cmd",
+      text: `echo "prepare ${step}" && touch ${RUN_DIR}/meta/${step}.ok`,
       phaseIndex: 0,
+      activeCommand: `prepare · ${step}`,
+      percent: 35,
+    },
+    {
+      delayMs: 400,
+      stream: "stdout",
+      text: `ok · ${step} marked ready`,
+      phaseIndex: 1,
+      percent: 70,
+    },
+    {
+      delayMs: 350,
+      stream: "meta",
+      text: `# done · step=${step} · continue pipeline`,
+      phaseIndex: 3,
+      activeCommand: `done · ${step}`,
+      percent: 100,
     },
   ];
 }

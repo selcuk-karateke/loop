@@ -9,9 +9,10 @@ type StudioShellProps = {
   subtitle: string;
   runId: string;
   stepRail: ReactNode;
+  startZone: ReactNode;
+  stepWorkspace: ReactNode;
   jobPanel: ReactNode;
   liveLog?: ReactNode;
-  stepWorkspace: ReactNode;
   footer?: ReactNode;
   onResetDemo: () => void;
 };
@@ -21,9 +22,10 @@ export function StudioShell({
   subtitle,
   runId,
   stepRail,
+  startZone,
+  stepWorkspace,
   jobPanel,
   liveLog,
-  stepWorkspace,
   footer,
   onResetDemo,
 }: StudioShellProps) {
@@ -39,7 +41,7 @@ export function StudioShell({
               </Badge>
             </p>
             <p className="truncate text-xs text-muted-foreground">
-              Sleep-Video Pipeline
+              Sleep-Video Pipeline · ein linearer Workflow
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -60,10 +62,17 @@ export function StudioShell({
           {stepRail}
         </section>
 
-        <div className="flex min-w-0 flex-col gap-4">
-          {jobPanel}
-          {liveLog}
+        {startZone}
+
+        <div className="flex min-w-0 flex-col gap-4" data-testid="step-flow">
           {stepWorkspace}
+          <div className="flex min-w-0 flex-col gap-3">
+            <p className="px-0.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Schritt-Tools
+            </p>
+            {jobPanel}
+            {liveLog}
+          </div>
         </div>
 
         {footer ? (

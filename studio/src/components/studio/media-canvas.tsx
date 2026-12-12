@@ -42,7 +42,8 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
   return (
     <CollapsibleStudioCard
       title="Media Canvas"
-      description="Placeholder previews — no real assets."
+      description="Schritt-Medien (Placeholder) — Teil des Pipeline-Schritts."
+      defaultOpen
     >
       <div className="flex flex-col gap-4 p-4">
         <div

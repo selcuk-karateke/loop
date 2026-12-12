@@ -75,8 +75,8 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
           Schritt {current + 1} / {PIPELINE_STEPS.length}
         </p>
         <StepperNext asChild>
-          <Button size="sm">
-            Weiter
+          <Button size="sm" variant="outline">
+            Nächster Schritt
             <ChevronRight data-icon="inline-end" />
           </Button>
         </StepperNext>
