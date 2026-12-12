@@ -41,6 +41,13 @@ const STAGES = [
   { id: 7, title: "Ausgabe" },
 ] as const;
 
+/** Sleep/ambient topic chips for step 1 — fill „Dein Thema“. */
+const TOPIC_SUGGESTIONS = [
+  "Warum das Meer nachts leuchtet",
+  "Regen auf dem Dach bei Sturm",
+  "Tiefsee-Glühen",
+] as const;
+
 /** Map mix gain_db (−∞…0) to HTMLMediaElement.volume (0…1). */
 function dbToLinearVolume(db: number): number {
   if (!Number.isFinite(db)) return 1;
@@ -1505,6 +1512,38 @@ export default function App() {
                 >
                   Prüfen
                 </button>
+              </div>
+              <div
+                className="flex flex-wrap gap-2 pt-1"
+                data-testid="topic-suggestions"
+                role="group"
+                aria-label="Themen-Vorschläge"
+              >
+                {TOPIC_SUGGESTIONS.map((suggestion) => {
+                  const active = topic.trim() === suggestion;
+                  return (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      disabled={busy}
+                      data-testid={`topic-chip-${suggestion.slice(0, 12)}`}
+                      onClick={() => {
+                        setTopic(suggestion);
+                        setSelectedNicheId(null);
+                        setNicheCheck(null);
+                        setTopicAccepted(false);
+                        setTopicPreview(null);
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-left text-xs transition disabled:opacity-40 ${
+                        active
+                          ? "border-ember bg-ember/15 text-ember"
+                          : "border-mist/20 bg-panel/60 text-mist hover:border-ember/50"
+                      }`}
+                    >
+                      {suggestion}
+                    </button>
+                  );
+                })}
               </div>
             </label>
 
