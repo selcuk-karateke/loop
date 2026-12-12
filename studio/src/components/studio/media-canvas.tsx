@@ -83,7 +83,8 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Pad inside overflow so ring-2 / border aren’t clipped; -m keeps strip aligned */}
+        <div className="-m-1 overflow-x-auto p-1">
           <div className="flex w-max gap-3">
             {items.map((item) => {
               const Icon = kindIcon[item.kind];
