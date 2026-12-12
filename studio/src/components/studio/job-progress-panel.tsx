@@ -6,7 +6,6 @@ import { LoaderCircle, Square } from "lucide-react";
 import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CardContent } from "@/components/ui/card";
 import {
   Progress,
   ProgressLabel,
@@ -101,7 +100,7 @@ export function JobProgressPanel({
         ) : null
       }
     >
-      <CardContent className="space-y-4 pt-4">
+      <div className="space-y-4 px-4 pb-4">
         <Progress value={percent} className="gap-2">
           <div className="flex w-full items-center justify-between gap-2">
             <ProgressLabel>Pipeline</ProgressLabel>
@@ -117,7 +116,7 @@ export function JobProgressPanel({
               <li
                 key={phase}
                 className={cn(
-                  "flex flex-col gap-1 rounded-lg border px-3 py-2 text-sm",
+                  "min-w-0 rounded-lg border px-3 py-2 text-sm",
                   done && "border-primary/40 bg-primary/5 text-foreground",
                   current && "border-foreground/30 bg-muted/60 text-foreground",
                   !done &&
@@ -126,7 +125,7 @@ export function JobProgressPanel({
                 )}
                 data-active={current ? "true" : undefined}
               >
-                <div className="flex items-center gap-2">
+                <p className="flex min-w-0 items-center gap-2">
                   <span
                     className={cn(
                       "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
@@ -138,9 +137,9 @@ export function JobProgressPanel({
                     {done && !current ? "✓" : index + 1}
                   </span>
                   <span className="min-w-0 truncate font-medium">{phase}</span>
-                </div>
+                </p>
                 {current && activeCommand ? (
-                  <p className="truncate pl-7 font-mono text-[10px] text-muted-foreground">
+                  <p className="mt-1 truncate pl-7 font-mono text-[10px] text-muted-foreground">
                     {activeCommand}
                   </p>
                 ) : null}
@@ -157,7 +156,7 @@ export function JobProgressPanel({
             </Button>
           </div>
         ) : null}
-      </CardContent>
+      </div>
     </CollapsibleStudioCard>
   );
 }

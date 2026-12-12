@@ -4,12 +4,6 @@ import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -31,6 +25,7 @@ type CollapsibleStudioCardProps = {
 
 /**
  * Studio panel card with accordion open/close. Defaults to collapsed.
+ * Title renders as h2 for outline consistency under page h1.
  */
 export function CollapsibleStudioCard({
   title,
@@ -45,62 +40,58 @@ export function CollapsibleStudioCard({
   return (
     <Collapsible
       defaultOpen={defaultOpen}
-      className="group/collapse"
+      className={cn(
+        "group/collapse overflow-hidden rounded-xl bg-card text-sm text-card-foreground ring-1 ring-foreground/10",
+        className
+      )}
       data-testid={testId}
     >
-      <Card className={cn("border-border/80 bg-card/70", className)}>
-        <CardHeader
-          className={cn(
-            "border-border/60 group-data-[open]/collapse:border-b",
-            "group-data-[closed]/collapse:border-b-0"
-          )}
-        >
-          <div className="flex items-start gap-2">
-            <CollapsibleTrigger
-              type="button"
+      <div
+        className={cn(
+          "px-4 py-3 group-data-[open]/collapse:border-b group-data-[open]/collapse:border-border/60"
+        )}
+      >
+        <div className="flex flex-wrap items-start gap-2">
+          <CollapsibleTrigger
+            type="button"
+            className={cn(
+              "flex min-w-0 flex-1 basis-[12rem] items-start gap-2 rounded-lg text-left outline-none",
+              "transition-colors hover:bg-muted/40",
+              "focus-visible:ring-3 focus-visible:ring-ring/50"
+            )}
+            aria-label="Abschnitt ein-/ausklappen"
+          >
+            <ChevronDown
               className={cn(
-                "flex min-w-0 flex-1 items-start gap-2 rounded-lg text-left outline-none",
-                "transition-colors hover:bg-muted/40",
-                "focus-visible:ring-3 focus-visible:ring-ring/50"
+                "mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                "group-data-[open]/collapse:rotate-0 group-data-[closed]/collapse:-rotate-90"
               )}
-              aria-label="Abschnitt ein-/ausklappen"
-            >
-              <ChevronDown
-                className={cn(
-                  "mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200",
-                  "group-data-[open]/collapse:rotate-0 group-data-[closed]/collapse:-rotate-90"
-                )}
-                aria-hidden
-              />
-              <div className="min-w-0 flex-1 space-y-1">
-                <CardTitle className="pointer-events-none">{title}</CardTitle>
-                {description ? (
-                  <CardDescription className="pointer-events-none">
-                    {description}
-                  </CardDescription>
-                ) : null}
-              </div>
-            </CollapsibleTrigger>
-            {headerActions ? (
-              <div
-                className="flex shrink-0 items-center gap-2"
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-              >
-                {headerActions}
-              </div>
-            ) : null}
-          </div>
-          {openSummary ? (
-            <div className="mt-2 hidden group-data-[open]/collapse:block">
-              {openSummary}
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1">
+              <h2 className="font-heading text-base leading-snug font-medium">
+                {title}
+              </h2>
+              {description ? (
+                <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+              ) : null}
+            </span>
+          </CollapsibleTrigger>
+          {headerActions ? (
+            <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+              {headerActions}
             </div>
           ) : null}
-        </CardHeader>
-        <CollapsibleContent className="overflow-hidden data-[closed]:hidden">
-          {children}
-        </CollapsibleContent>
-      </Card>
+        </div>
+        {openSummary ? (
+          <div className="mt-2 hidden min-w-0 group-data-[open]/collapse:block">
+            {openSummary}
+          </div>
+        ) : null}
+      </div>
+      <CollapsibleContent className="overflow-hidden data-[closed]:hidden">
+        {children}
+      </CollapsibleContent>
     </Collapsible>
   );
 }

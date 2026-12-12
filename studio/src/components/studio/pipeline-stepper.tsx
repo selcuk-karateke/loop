@@ -44,13 +44,15 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
             // Custom trigger markup — disable the built-in default trigger so we
             // don't nest buttons / double indicators / duplicate ids & SR labels.
             defaultTrigger={false}
-            className="min-w-[4.5rem] flex-1 sm:min-w-[5.5rem]"
+            className="min-w-0! flex-1 basis-0 sm:min-w-0!"
           >
             <StepperTrigger className="relative z-10 w-full items-center gap-1.5">
               <StepperIndicator className="relative z-10 shadow-none! group-data-[state=active]:shadow-none!" />
               <span className="flex min-w-0 flex-col items-center gap-0.5 text-center">
-                <StepperLabel>{step.label}</StepperLabel>
-                <StepperDescription className="hidden md:block">
+                <StepperLabel className="max-w-full truncate">
+                  {step.label}
+                </StepperLabel>
+                <StepperDescription className="hidden truncate lg:block">
                   {step.description}
                 </StepperDescription>
               </span>

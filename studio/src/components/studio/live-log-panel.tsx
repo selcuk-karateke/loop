@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Terminal } from "lucide-react";
 
 import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CardContent } from "@/components/ui/card";
 import type { LiveLogLine } from "@/hooks/use-simulated-live-log";
 import { cn } from "@/lib/utils";
 
@@ -50,15 +48,10 @@ export function LiveLogPanel({
   return (
     <CollapsibleStudioCard
       data-testid="live-log-panel"
-      title={
-        <span className="inline-flex items-center gap-2">
-          <Terminal className="size-4" aria-hidden />
-          Live Log
-        </span>
-      }
-      description="Concrete commands + stdout/stderr (simulated — no backend process attached)."
+      title="Live Log"
+      description="Commands + stdout/stderr (simulated)."
       headerActions={
-        <div className="flex items-center gap-2">
+        <>
           <Badge variant={running ? "default" : "secondary"}>
             {running ? "streaming" : "idle"}
           </Badge>
@@ -67,7 +60,7 @@ export function LiveLogPanel({
               Replay
             </Button>
           ) : null}
-        </div>
+        </>
       }
       openSummary={
         activeCommand ? (
@@ -82,7 +75,7 @@ export function LiveLogPanel({
         ) : null
       }
     >
-      <CardContent className="pt-3">
+      <div className="px-4 pb-4">
         <div
           ref={scrollerRef}
           className="h-64 overflow-y-auto rounded-lg border border-border/60 bg-black/40 p-3 font-mono text-[11px] leading-relaxed sm:h-72"
@@ -113,7 +106,7 @@ export function LiveLogPanel({
             </ul>
           )}
         </div>
-      </CardContent>
+      </div>
     </CollapsibleStudioCard>
   );
 }

@@ -4,7 +4,6 @@ import { Film, ImageIcon, Music2, Play } from "lucide-react";
 
 import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
-import { CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { MediaThumb } from "@/lib/pipeline";
 
@@ -34,46 +33,37 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
   return (
     <CollapsibleStudioCard
       title="Media Canvas"
-      description="Vorschau für Stills, Clips und Drafts — Platzhalter, keine echten Assets."
+      description="Placeholder previews — no real assets."
     >
-      <CardContent className="space-y-4 pt-4">
+      <div className="space-y-4 px-4 pb-4">
         <div
-          className="relative aspect-video overflow-hidden rounded-xl border border-border/70"
+          className="relative flex aspect-video flex-col items-center justify-center gap-2 rounded-xl border border-border/70 p-4 text-center"
           style={{
             background: selected
               ? `linear-gradient(145deg,
-                  oklch(0.28 0.04 ${selected.placeholderHue}) 0%,
-                  oklch(0.18 0.03 ${selected.placeholderHue + 20}) 55%,
-                  oklch(0.12 0.02 ${selected.placeholderHue + 40}) 100%)`
+                  oklch(0.28 0.04 ${selected.placeholderHue}),
+                  oklch(0.14 0.03 ${selected.placeholderHue + 30}))`
               : undefined,
           }}
         >
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,oklch(1_0_0/0.12),transparent_45%),linear-gradient(to_top,oklch(0_0_0/0.45),transparent_50%)]" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <div className="flex size-14 items-center justify-center rounded-full border border-white/20 bg-black/35 text-white backdrop-blur-sm">
-              <Play className="size-6 fill-current" aria-hidden />
-            </div>
-            <div>
-              <p className="font-heading text-base font-medium text-white sm:text-lg">
-                {selected?.title ?? "Kein Medium"}
-              </p>
-              <p className="mt-1 font-mono text-xs text-white/70">
-                {selected?.kind.toUpperCase()}
-                {selected?.durationLabel ? ` · ${selected.durationLabel}` : ""}
-              </p>
-            </div>
-          </div>
           {selected ? (
             <Badge
               variant="secondary"
-              className="absolute top-3 left-3 bg-black/40 text-white backdrop-blur-sm"
+              className="absolute top-3 left-3 bg-black/40 text-white"
             >
               {statusLabel[selected.status]}
             </Badge>
           ) : null}
+          <p className="font-heading text-base font-medium text-white">
+            {selected?.title ?? "Kein Medium"}
+          </p>
+          <p className="font-mono text-xs text-white/70">
+            {selected?.kind.toUpperCase()}
+            {selected?.durationLabel ? ` · ${selected.durationLabel}` : ""}
+          </p>
         </div>
 
-        <div className="overflow-x-auto pb-1">
+        <div className="overflow-x-auto">
           <div className="flex w-max gap-3">
             {items.map((item) => {
               const Icon = kindIcon[item.kind];
@@ -84,25 +74,23 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
                   type="button"
                   onClick={() => onSelect(item.id)}
                   className={cn(
-                    "group w-40 shrink-0 overflow-hidden rounded-lg border text-left transition-colors",
+                    "w-36 shrink-0 rounded-lg border text-left transition-colors",
                     active
                       ? "border-primary ring-2 ring-primary/30"
                       : "border-border/80 hover:border-foreground/30"
                   )}
                 >
                   <div
-                    className="relative aspect-video"
+                    className="flex aspect-video items-center justify-center"
                     style={{
                       background: `linear-gradient(135deg,
                         oklch(0.35 0.05 ${item.placeholderHue}),
                         oklch(0.22 0.04 ${item.placeholderHue + 30}))`,
                     }}
                   >
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/15">
-                      <Icon className="size-5 text-white/90" aria-hidden />
-                    </div>
+                    <Icon className="size-5 text-white/90" aria-hidden />
                   </div>
-                  <div className="space-y-1 bg-card px-2.5 py-2">
+                  <div className="space-y-0.5 px-2 py-1.5">
                     <p className="truncate text-xs font-medium">{item.title}</p>
                     <p className="truncate font-mono text-[10px] text-muted-foreground">
                       {item.kind}
@@ -114,7 +102,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
             })}
           </div>
         </div>
-      </CardContent>
+      </div>
     </CollapsibleStudioCard>
   );
 }
