@@ -1268,15 +1268,16 @@ export default function App() {
         ) : null}
         {mainPanel === "pipeline" && step === 1 && (
           <section
-            className="mx-auto w-full max-w-3xl space-y-8 py-8"
+            className="mx-auto w-full max-w-5xl space-y-6 py-8"
             data-testid="step-1-thema"
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Nische & Thema
+                Thema & Look
               </h1>
               <p className="mt-2 text-sm text-ash">
-                Eine Nische wählen, dann Thema setzen und nehmen.
+                Nische aus dem Katalog (neben dem Thema), Thema setzen, nehmen —
+                Look kommt aus der gewählten Nische.
               </p>
             </div>
 
@@ -1293,123 +1294,135 @@ export default function App() {
               </div>
             ) : null}
 
-            <div className="space-y-3" data-testid="niche-select">
-              <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                Nische
-              </p>
-              {niches.length === 0 ? (
-                <p className="text-sm text-ash">
-                  {nichesLiveMeta?.error_message || "Nischen werden geladen…"}
+            {/* Catalog check beside theme — not a separate pipeline step */}
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start">
+              <div className="space-y-3" data-testid="niche-select">
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Nische (Katalog)
                 </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {niches.map((n) => {
-                    const active = selectedNicheId === n.id;
+                {niches.length === 0 ? (
+                  <p className="text-sm text-ash">
+                    {nichesLiveMeta?.error_message || "Nischen werden geladen…"}
+                  </p>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {niches.map((n) => {
+                      const active = selectedNicheId === n.id;
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          data-testid={`niche-card-${n.id}`}
+                          disabled={busy}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSelectedNicheId(n.id);
+                            if (n.default_look) setLook(n.default_look);
+                            setTopicAccepted(false);
+                          }}
+                          className={`min-h-[6.5rem] rounded-xl border px-4 py-4 text-left transition disabled:opacity-40 ${
+                            active
+                              ? "border-ember bg-ember/15 ring-2 ring-ember/40"
+                              : "border-mist/15 bg-panel/50 hover:border-ember/40"
+                          }`}
+                        >
+                          <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
+                            {n.label_de}
+                          </span>
+                          {n.notes_de ? (
+                            <span className="mt-2 block text-sm leading-snug text-ash">
+                              {n.notes_de}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="space-y-4 rounded-xl border border-mist/15 bg-panel/40 p-5 lg:sticky lg:top-4"
+                data-testid="theme-section"
+              >
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Thema
+                </p>
+                <div
+                  className="flex flex-wrap gap-2"
+                  data-testid="topic-suggestions"
+                  role="group"
+                  aria-label="Themen-Vorschläge"
+                >
+                  {TOPIC_SUGGESTIONS.map((suggestion) => {
+                    const active = topic.trim() === suggestion;
                     return (
                       <button
-                        key={n.id}
+                        key={suggestion}
                         type="button"
-                        data-testid={`niche-card-${n.id}`}
                         disabled={busy}
-                        aria-pressed={active}
+                        data-testid={`topic-chip-${suggestion.slice(0, 12)}`}
                         onClick={() => {
-                          setSelectedNicheId(n.id);
-                          if (n.default_look) setLook(n.default_look);
+                          setTopic(suggestion);
                           setTopicAccepted(false);
+                          setTopicPreview(null);
                         }}
-                        className={`min-h-[7.5rem] rounded-xl border px-4 py-4 text-left transition disabled:opacity-40 ${
+                        className={`rounded-full border px-3 py-1.5 text-left text-xs transition disabled:opacity-40 ${
                           active
-                            ? "border-ember bg-ember/15 ring-2 ring-ember/40"
-                            : "border-mist/15 bg-panel/50 hover:border-ember/40"
+                            ? "border-ember bg-ember/15 text-ember"
+                            : "border-mist/20 bg-panel/60 text-mist hover:border-ember/50"
                         }`}
                       >
-                        <span className="block font-heading text-lg font-semibold text-mist">
-                          {n.label_de}
-                        </span>
-                        {n.notes_de ? (
-                          <span className="mt-2 block text-sm leading-snug text-ash">
-                            {n.notes_de}
-                          </span>
-                        ) : null}
+                        {suggestion}
                       </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
-
-            <div className="space-y-4" data-testid="theme-section">
-              <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                Thema
-              </p>
-              <div
-                className="flex flex-wrap gap-2"
-                data-testid="topic-suggestions"
-                role="group"
-                aria-label="Themen-Vorschläge"
-              >
-                {TOPIC_SUGGESTIONS.map((suggestion) => {
-                  const active = topic.trim() === suggestion;
-                  return (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      disabled={busy}
-                      data-testid={`topic-chip-${suggestion.slice(0, 12)}`}
-                      onClick={() => {
-                        setTopic(suggestion);
-                        setTopicAccepted(false);
-                        setTopicPreview(null);
-                      }}
-                      className={`rounded-full border px-3 py-1.5 text-left text-xs transition disabled:opacity-40 ${
-                        active
-                          ? "border-ember bg-ember/15 text-ember"
-                          : "border-mist/20 bg-panel/60 text-mist hover:border-ember/50"
-                      }`}
-                    >
-                      {suggestion}
-                    </button>
-                  );
-                })}
-              </div>
-              <label className="block space-y-2">
-                <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Dein Thema
-                </span>
-                <input
-                  className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                  value={topic}
-                  placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
-                  data-testid="topic-input"
-                  onChange={(e) => {
-                    setTopic(e.target.value);
-                    setTopicAccepted(false);
-                    setTopicPreview(null);
+                <label className="block space-y-2">
+                  <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Dein Thema
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                    value={topic}
+                    placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
+                    data-testid="topic-input"
+                    onChange={(e) => {
+                      setTopic(e.target.value);
+                      setTopicAccepted(false);
+                      setTopicPreview(null);
+                    }}
+                  />
+                </label>
+                {selectedNicheId && look.trim() ? (
+                  <p className="text-xs text-ash" data-testid="look-from-niche">
+                    Look aus Nische:{" "}
+                    <span className="text-mist">{look.trim()}</span>
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="accept-topic-btn"
+                  disabled={busy || !topic.trim() || !selectedNicheId}
+                  onClick={() => {
+                    const t = topic.trim();
+                    if (!t || !selectedNicheId) return;
+                    setTopicAccepted(true);
+                    setLocalError(null);
+                    clearActivityError();
+                    startRun({ topicOverride: t });
                   }}
-                />
-              </label>
-              <button
-                type="button"
-                data-testid="accept-topic-btn"
-                disabled={busy || !topic.trim() || !selectedNicheId}
-                onClick={() => {
-                  const t = topic.trim();
-                  if (!t || !selectedNicheId) return;
-                  setTopicAccepted(true);
-                  setLocalError(null);
-                  clearActivityError();
-                  startRun({ topicOverride: t });
-                }}
-                className={`w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-40 ${
-                  topicAccepted
-                    ? "border border-ember/60 bg-ember/20 text-ember"
-                    : "bg-ember text-ink"
-                }`}
-              >
-                {busy && statusLabel?.includes("Run starten")
-                  ? statusLabel
-                  : "Thema nehmen"}
-              </button>
+                  className={`w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-40 ${
+                    topicAccepted
+                      ? "border border-ember/60 bg-ember/20 text-ember"
+                      : "bg-ember text-ink"
+                  }`}
+                >
+                  {busy && statusLabel?.includes("Run starten")
+                    ? statusLabel
+                    : "Thema nehmen"}
+                </button>
+              </div>
             </div>
           </section>
         )}
@@ -1425,43 +1438,12 @@ export default function App() {
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Recherche
+                2 · Recherche
               </h1>
               <p className="mt-2 text-sm text-ash">
                 Live-Recherche für „{run.topic}“.
               </p>
             </div>
-
-            {(() => {
-              const activeNiche =
-                niches.find((n) => n.id === selectedNicheId) ||
-                niches.find(
-                  (n) =>
-                    n.id === run.niche?.matched_niche_id ||
-                    n.id === run.niche?.recommended_niche_id,
-                ) ||
-                null;
-              const nicheLabel =
-                activeNiche?.label_de ||
-                run.niche?.matched_label_de ||
-                "Gewählte Nische";
-              return (
-                <div
-                  className="rounded-xl border border-ember/40 bg-ember/10 px-4 py-4"
-                  data-testid="selected-niche"
-                >
-                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                    Gewählte Nische
-                  </p>
-                  <p className="mt-1 font-heading text-xl font-semibold text-mist">
-                    {nicheLabel}
-                  </p>
-                  {activeNiche?.notes_de ? (
-                    <p className="mt-2 text-sm text-ash">{activeNiche.notes_de}</p>
-                  ) : null}
-                </div>
-              );
-            })()}
 
             <div
               className="space-y-4 rounded-xl border border-mist/15 bg-panel/50 p-5"
