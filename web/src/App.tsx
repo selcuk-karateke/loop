@@ -25,6 +25,10 @@ import {
   type YouTubePrepare,
   type YouTubePublishResult,
 } from "./api";
+import { ActivityLog } from "./chrome/ActivityLog";
+import { CollapsibleCard } from "./chrome/CollapsibleCard";
+import { StartHereZone } from "./chrome/StartHereZone";
+import { STAGE_COPY } from "./chrome/stageCopy";
 import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
@@ -1080,13 +1084,17 @@ export default function App() {
     Number(access?.youtube_api?.http_status) === 429 &&
     !ytQuotaDismissed;
 
+  const stageMeta = STAGES.find((s) => s.id === step) ?? STAGES[0];
+  const stageCopy = STAGE_COPY[step] ?? STAGE_COPY[1];
+  const projectTitle = (run?.topic || topic || "Loop Studio").trim() || "Loop Studio";
+
   return (
     <div
-      className={`min-h-screen bg-ink text-mist ${busy ? "app-job-focus" : ""}`}
+      className={`studio-shell ${busy ? "app-job-focus" : ""}`}
     >
       {busy ? <div className="progress-bar" aria-hidden><i /></div> : null}
-      <header className="border-b border-mist/10 px-5 py-4 md:px-10">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+      <header className="border-b border-mist/15 bg-panel/40">
+        <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-3 px-4 py-3 md:px-4 lg:px-6">
           <div className="min-w-0">
             <button
               type="button"
@@ -1095,17 +1103,29 @@ export default function App() {
               onClick={() => setMainPanel("pipeline")}
               className="text-left disabled:opacity-40"
             >
-              <p className="font-display text-3xl leading-none text-glow">Loop</p>
+              <p className="font-heading text-sm font-semibold tracking-tight md:text-base">
+                Loop Studio{" "}
+                <span className="ml-1 align-middle rounded-full bg-panel px-2 py-0.5 text-[10px] font-medium text-ash ring-1 ring-mist/15">
+                  Live
+                </span>
+              </p>
             </button>
             {busy && statusLabel ? (
-              <p className="mt-2 truncate text-xs text-ash">
+              <p className="mt-1 truncate text-xs text-ash">
                 Fokus: <span className="text-mist">{statusLabel}</span>
               </p>
             ) : (
-              <p className="mt-1 text-xs text-ash">Ein Job · klarer Fortschritt</p>
+              <p className="truncate text-xs text-ash">
+                Sleep-Video Pipeline · ein linearer Workflow
+              </p>
             )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {run ? (
+              <span className="hidden font-mono text-xs text-ash ring-1 ring-mist/15 rounded-full px-2 py-0.5 sm:inline-flex">
+                {run.run_id}
+              </span>
+            ) : null}
             <ServicesMenu
               access={access}
               open={servicesOpen}
@@ -1121,96 +1141,189 @@ export default function App() {
                 setServicesOpen(false);
                 setMainPanel("connections");
               }}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
                 mainPanel === "connections"
                   ? "bg-ember text-ink"
-                  : "bg-panel text-ash hover:text-mist"
+                  : "bg-panel text-ash ring-1 ring-mist/15 hover:text-mist"
               }`}
             >
               Verbindungen
             </button>
           </div>
         </div>
+      </header>
 
-        {mainPanel === "pipeline" && run ? (
-          <div className="mx-auto mt-4 max-w-6xl space-y-2 border-t border-mist/10 pt-4">
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <p className="text-[11px] uppercase tracking-[0.14em] text-ash">
-                {busy ? "Aktueller Schritt" : "Run-Ablauf"}
-              </p>
-              <p className="text-xs text-ash">
-                <span className="text-mist">{run.run_id}</span>
-                <span className="mx-1.5 text-ash/50">·</span>
-                {run.stage}
-                {run.wizard?.is_sample_run ? (
+      <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-4 md:py-4 lg:px-6 lg:py-6">
+        {mainPanel === "pipeline" ? (
+          <>
+            <section className="rounded-lg border border-mist/15 bg-panel/50 p-4">
+              <h1 className="font-heading text-lg font-semibold tracking-tight md:text-xl">
+                {projectTitle}
+              </h1>
+              <p className="mb-3 text-sm text-ash">
+                {stageMeta.title} · {stageCopy.description}
+                {run?.wizard?.is_sample_run ? (
                   <span className="ml-2 text-ember">Beispieldaten</span>
                 ) : null}
               </p>
-            </div>
-            <ol className="stage-rail flex gap-2 overflow-x-auto pb-1">
-              {STAGES.map((s) => {
-                const isCurrent = step === s.id;
-                const gateDone =
-                  (s.id === 1 && milestones.done.has("topic")) ||
-                  (s.id === 2 && milestones.done.has("research")) ||
-                  (s.id === 3 && milestones.done.has("scene")) ||
-                  (s.id === 4 && milestones.done.has("audio")) ||
-                  (s.id === 5 && milestones.done.has("preview")) ||
-                  (s.id === 6 && milestones.done.has("render")) ||
-                  (s.id === 7 && Boolean(run.urls?.full || run.wizard?.thumbnail_selected));
-                return (
-                  <li
-                    key={s.id}
-                    className={isCurrent ? "stage-rail-current" : undefined}
-                  >
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setMainPanel("pipeline");
-                        goToStep(s.id);
-                      }}
-                      className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-                        isCurrent
-                          ? "bg-ember text-ink"
-                          : gateDone
-                            ? "bg-panel text-mist/80 hover:text-mist"
-                            : "bg-panel text-ash hover:text-mist"
+              <ol className="stage-rail flex gap-2 overflow-x-auto pb-1">
+                {STAGES.map((s) => {
+                  const isCurrent = step === s.id;
+                  const gateDone =
+                    (s.id === 1 && milestones.done.has("topic")) ||
+                    (s.id === 2 && milestones.done.has("research")) ||
+                    (s.id === 3 && milestones.done.has("scene")) ||
+                    (s.id === 4 && milestones.done.has("audio")) ||
+                    (s.id === 5 && milestones.done.has("preview")) ||
+                    (s.id === 6 && milestones.done.has("render")) ||
+                    (s.id === 7 &&
+                      Boolean(
+                        run?.urls?.full || run?.wizard?.thumbnail_selected,
+                      ));
+                  return (
+                    <li
+                      key={s.id}
+                      className={`min-w-0 flex-1 basis-0 ${
+                        isCurrent ? "stage-rail-current" : ""
                       }`}
                     >
-                      {gateDone && !isCurrent ? "✓ " : ""}
-                      {s.id}. {s.title}
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        ) : null}
-      </header>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setMainPanel("pipeline");
+                          goToStep(s.id);
+                        }}
+                        className={`flex w-full flex-col items-center gap-1 rounded-lg px-2 py-2 text-center text-xs font-medium transition disabled:opacity-40 ${
+                          isCurrent
+                            ? "bg-ember/15 text-mist ring-1 ring-ember/40"
+                            : gateDone
+                              ? "text-mist/80 hover:bg-mist/5"
+                              : "text-ash hover:bg-mist/5 hover:text-mist"
+                        }`}
+                      >
+                        <span
+                          className={`flex size-7 items-center justify-center rounded-full text-[11px] font-semibold ${
+                            isCurrent
+                              ? "bg-ember text-ink"
+                              : gateDone
+                                ? "bg-ember/20 text-ember"
+                                : "bg-panel ring-1 ring-mist/15"
+                          }`}
+                        >
+                          {gateDone && !isCurrent ? "✓" : s.id}
+                        </span>
+                        <span className="max-w-full truncate">{s.title}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                {step > 1 ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => goToStep(step - 1)}
+                    className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
+                  >
+                    Zurück
+                  </button>
+                ) : (
+                  <span className="inline-block min-w-24" aria-hidden />
+                )}
+                <p className="text-xs tabular-nums text-ash">
+                  Schritt {step} / {STAGES.length}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy || step >= STAGES.length || !canNext}
+                  onClick={() => goToStep(Math.min(7, step + 1))}
+                  className="rounded-lg border border-mist/20 px-3 py-1.5 text-sm disabled:opacity-40"
+                >
+                  Nächster Schritt
+                </button>
+              </div>
+            </section>
 
-      <main className="mx-auto max-w-6xl px-5 py-10 md:px-10">
-        <JobProgressPanel
-          activity={activity}
-          pendingAction={pendingAction}
-          fullJob={
-            jobBusy || jobId
-              ? {
-                  busy: jobBusy,
-                  status: jobStatus,
-                  progress: jobProgress,
-                  step: jobProgressStep,
-                  jobId,
-                  startedAt: jobStartedAt,
-                  onAbort: abortFullJobPoll,
+            <StartHereZone
+              step={step}
+              total={STAGES.length}
+              title={stageMeta.title}
+              description={stageCopy.description}
+              whatNow={stageCopy.whatNow}
+              nextHint={stageCopy.nextHint}
+              busy={busy}
+              canAdvance={canNext && step < 7}
+              onAdvance={() => goToStep(Math.min(7, step + 1))}
+            />
+          </>
+        ) : null}
+
+        <div className="flex min-w-0 flex-col gap-4" data-testid="step-flow">
+          <CollapsibleCard
+            title="Job Progress"
+            description={
+              busy
+                ? statusLabel || "Job läuft"
+                : "Bereit — Start über die Schritt-Aktionen"
+            }
+            defaultOpen={busy || Boolean(error)}
+            data-testid="job-progress-card"
+            headerActions={
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs ${
+                  busy ? "bg-ember text-ink" : "bg-panel text-ash ring-1 ring-mist/15"
+                }`}
+              >
+                {busy ? "läuft" : "bereit"}
+              </span>
+            }
+          >
+            <div className="p-4">
+              <JobProgressPanel
+                activity={activity}
+                pendingAction={pendingAction}
+                fullJob={
+                  jobBusy || jobId
+                    ? {
+                        busy: jobBusy,
+                        status: jobStatus,
+                        progress: jobProgress,
+                        step: jobProgressStep,
+                        jobId,
+                        startedAt: jobStartedAt,
+                        onAbort: abortFullJobPoll,
+                      }
+                    : null
                 }
-              : null
-          }
-          error={error}
-          errorStep={errorStep}
-          errorElapsedMs={errorElapsedMs}
-          onDismissError={dismissError}
-        />
+                error={error}
+                errorStep={errorStep}
+                errorElapsedMs={errorElapsedMs}
+                onDismissError={dismissError}
+              />
+              {!busy && !error ? (
+                <p className="text-sm text-ash">
+                  Kein aktiver Job. Pipeline-Aktionen starten den Fortschritt.
+                </p>
+              ) : null}
+            </div>
+          </CollapsibleCard>
+
+          <ActivityLog
+            activity={activity}
+            pendingAction={pendingAction}
+            jobBusy={jobBusy}
+            jobStatus={jobStatus}
+            jobProgressStep={jobProgressStep}
+            jobProgress={jobProgress}
+            error={error}
+          />
+
+          <div className="flex min-w-0 flex-col gap-3">
+            <p className="px-0.5 text-xs font-medium tracking-wide text-ash uppercase">
+              Schritt-Inhalt
+            </p>
         {mainPanel === "connections" ? (
           <section
             className="animate-rise space-y-8"
@@ -2385,33 +2498,43 @@ export default function App() {
                 {testMode ? "Sample-Option erzeugen" : "Option generieren"}
               </button>
             </div>
-            <div className="grid gap-4 sm:grid-cols-3">
-              {sceneOptions.map((opt) => {
-                const selected = run.wizard.scene_selected === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => pickScene(opt.id)}
-                    className={`overflow-hidden rounded-md border text-left transition disabled:opacity-40 ${
-                      selected ? "border-ember" : "border-mist/15 hover:border-mist/40"
-                    }`}
-                  >
-                    <img
-                      src={mediaUrl(opt.url)}
-                      alt={opt.label}
-                      className="aspect-video w-full object-cover"
-                    />
-                    <div className="px-3 py-3">
-                      <p className="font-medium text-mist">{opt.label}</p>
-                      {opt.sample ? (
-                        <p className="mt-1 text-xs text-ash">Sample-Daten</p>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="-m-1 overflow-x-auto p-1">
+              <div className="grid gap-4 sm:grid-cols-3">
+                {sceneOptions.map((opt) => {
+                  const selected = run.wizard.scene_selected === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => pickScene(opt.id)}
+                      className={`rounded-xl p-1 text-left transition disabled:opacity-40 ${
+                        selected
+                          ? "bg-ember/10 ring-2 ring-ember/40"
+                          : "hover:bg-mist/5"
+                      }`}
+                    >
+                      <div
+                        className={`overflow-hidden rounded-lg border bg-panel/40 ${
+                          selected ? "border-ember/50" : "border-mist/15"
+                        }`}
+                      >
+                        <img
+                          src={mediaUrl(opt.url)}
+                          alt={opt.label}
+                          className="aspect-video w-full object-cover"
+                        />
+                        <div className="px-3 py-3">
+                          <p className="font-medium text-mist">{opt.label}</p>
+                          {opt.sample ? (
+                            <p className="mt-1 text-xs text-ash">Sample-Daten</p>
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <Nav
               busy={busy}
@@ -2669,18 +2792,22 @@ export default function App() {
               </button>
             </div>
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
-              <div className="space-y-2">
+              <div className="space-y-2" data-testid="media-canvas">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Seam-Check (≥2 Loop-Übergänge, 480p)
+                  Media Canvas · Seam-Check (≥2 Loop-Übergänge, 480p)
                 </p>
-                <video
-                  className="aspect-video w-full rounded-md bg-black object-cover"
-                  controls
-                  src={mediaUrl(
-                    run.urls.draft_seam || run.urls.draft || run.urls.preview,
-                  )}
-                  poster={mediaUrl(run.urls.thumbnail)}
-                />
+                <div className="media-canvas-frame">
+                  <div className="media-canvas-inner">
+                    <video
+                      className="aspect-video w-full bg-black object-cover"
+                      controls
+                      src={mediaUrl(
+                        run.urls.draft_seam || run.urls.draft || run.urls.preview,
+                      )}
+                      poster={mediaUrl(run.urls.thumbnail)}
+                    />
+                  </div>
+                </div>
               </div>
             ) : null}
             {run.urls.music_seam ? (
@@ -3471,6 +3598,8 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />
           </section>
         )}
+          </div>
+        </div>
       </main>
     </div>
   );
