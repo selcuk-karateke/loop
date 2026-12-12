@@ -17,7 +17,6 @@ import {
   type AccessStatus,
   type AudioOption,
   type Niche,
-  type NicheCheck,
   type ResearchPreview,
   type RunPayload,
   type SceneOption,
@@ -134,7 +133,6 @@ export default function App() {
     scored_count?: number;
   } | null>(null);
   const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
-  const [nicheCheck, setNicheCheck] = useState<NicheCheck | null>(null);
   const [topicPreview, setTopicPreview] = useState<ResearchPreview | null>(
     null,
   );
@@ -323,25 +321,6 @@ export default function App() {
         });
       });
   }, [step, mainPanel, niches.length]);
-
-  const runNicheCheck = async (chosenTopic: string) => {
-    const t = chosenTopic.trim();
-    if (!t) {
-      setNicheCheck(null);
-            return null;
-    }
-    try {
-      const check = await api.checkNiche({ topic: t });
-      setNicheCheck(check);
-            if (check.matched_niche_id) {
-        setSelectedNicheId(check.matched_niche_id);
-      }
-      return check;
-    } catch (e) {
-      setLocalError(e instanceof Error ? e.message : String(e));
-      return null;
-    }
-  };
 
   const goToStep = (id: number) => {
     if (busy) return;
@@ -1360,7 +1339,7 @@ export default function App() {
                 Thema
               </h1>
               <p className="mt-2 text-sm text-ash">
-                Thema eingeben, prüfen, nehmen — danach geht’s zur Recherche.
+                Thema eingeben oder wählen — dann nehmen und weiter zur Recherche.
               </p>
             </div>
 
@@ -1381,34 +1360,18 @@ export default function App() {
               <span className="text-xs uppercase tracking-[0.18em] text-ash">
                 Dein Thema
               </span>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
-                  value={topic}
-                  placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
-                  data-testid="topic-input"
-                  onChange={(e) => {
-                    setTopic(e.target.value);
-                    setSelectedNicheId(null);
-                    setNicheCheck(null);
-                    setTopicAccepted(false);
-                    setTopicPreview(null);
-                  }}
-                />
-                <button
-                  type="button"
-                  data-testid="niche-check-btn"
-                  disabled={busy || !topic.trim()}
-                  onClick={() =>
-                    wrap(async () => {
-                      await runNicheCheck(topic);
-                    }, "Nische prüfen…")
-                  }
-                  className="shrink-0 rounded-lg border border-mist/25 px-4 py-3 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
-                >
-                  Prüfen
-                </button>
-              </div>
+              <input
+                className="w-full rounded-lg border border-mist/15 bg-panel px-4 py-3 text-mist outline-none focus:border-ember"
+                value={topic}
+                placeholder="z. B. Regen und Kaminfeuer zum Schlafen"
+                data-testid="topic-input"
+                onChange={(e) => {
+                  setTopic(e.target.value);
+                  setSelectedNicheId(null);
+                  setTopicAccepted(false);
+                  setTopicPreview(null);
+                }}
+              />
               <div
                 className="flex flex-wrap gap-2 pt-1"
                 data-testid="topic-suggestions"
@@ -1426,7 +1389,6 @@ export default function App() {
                       onClick={() => {
                         setTopic(suggestion);
                         setSelectedNicheId(null);
-                        setNicheCheck(null);
                         setTopicAccepted(false);
                         setTopicPreview(null);
                       }}
@@ -1442,35 +1404,6 @@ export default function App() {
                 })}
               </div>
             </label>
-
-            {nicheCheck && topic.trim() ? (
-              <div
-                className={`rounded-lg border px-4 py-3 text-sm ${
-                  nicheCheck.ok
-                    ? "border-mist/20 bg-panel text-mist"
-                    : "border-ember/40 bg-ember/10 text-mist"
-                }`}
-              >
-                {nicheCheck.ok ? (
-                  <p>
-                    Nischen-Check ok
-                    {nicheCheck.matched_label_de
-                      ? ` — ${nicheCheck.matched_label_de}`
-                      : ""}
-                    .
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="font-medium">Nischen-Check: Warnung</p>
-                    <ul className="list-disc space-y-1 pl-5 text-ash">
-                      {nicheCheck.warnings.map((w) => (
-                        <li key={w}>{w}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            ) : null}
 
             <button
               type="button"
