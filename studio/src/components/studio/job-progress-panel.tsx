@@ -3,15 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Square } from "lucide-react";
 
+import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
 import {
   Progress,
   ProgressLabel,
@@ -66,45 +61,46 @@ export function JobProgressPanel({
   }, [running]);
 
   return (
-    <Card className="border-border/80 bg-card/70">
-      <CardHeader className="border-b border-border/60">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              {running ? (
-                <LoaderCircle
-                  className="size-4 animate-spin text-foreground"
-                  aria-hidden
-                />
-              ) : null}
-              Job Progress
-            </CardTitle>
-            <CardDescription>{label}</CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge variant={running ? "default" : "secondary"}>
-              {running ? "läuft" : "bereit"}
-            </Badge>
-            <span
-              className="font-mono text-xs tabular-nums text-muted-foreground"
-              data-testid="job-elapsed"
-              aria-live="polite"
-            >
-              {formatElapsed(elapsed)}
-            </span>
-          </div>
+    <CollapsibleStudioCard
+      title={
+        <span className="inline-flex items-center gap-2">
+          {running ? (
+            <LoaderCircle
+              className="size-4 animate-spin text-foreground"
+              aria-hidden
+            />
+          ) : null}
+          Job Progress
+        </span>
+      }
+      description={label}
+      headerActions={
+        <div className="flex items-center gap-2">
+          <Badge variant={running ? "default" : "secondary"}>
+            {running ? "läuft" : "bereit"}
+          </Badge>
+          <span
+            className="font-mono text-xs tabular-nums text-muted-foreground"
+            data-testid="job-elapsed"
+            aria-live="polite"
+          >
+            {formatElapsed(elapsed)}
+          </span>
         </div>
-        {activeCommand ? (
+      }
+      openSummary={
+        activeCommand ? (
           <p
-            className="mt-2 truncate rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            className="truncate rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
             title={activeCommand}
             data-testid="job-active-command"
           >
             <span className="text-muted-foreground">cmd · </span>
             {activeCommand}
           </p>
-        ) : null}
-      </CardHeader>
+        ) : null
+      }
+    >
       <CardContent className="space-y-4 pt-4">
         <Progress value={percent} className="gap-2">
           <div className="flex w-full items-center justify-between gap-2">
@@ -162,6 +158,6 @@ export function JobProgressPanel({
           </div>
         ) : null}
       </CardContent>
-    </Card>
+    </CollapsibleStudioCard>
   );
 }

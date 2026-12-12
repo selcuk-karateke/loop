@@ -3,15 +3,10 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "lucide-react";
 
+import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { CardContent } from "@/components/ui/card";
 import type { LiveLogLine } from "@/hooks/use-simulated-live-log";
 import { cn } from "@/lib/utils";
 
@@ -53,41 +48,40 @@ export function LiveLogPanel({
   }, [lines]);
 
   return (
-    <Card className="border-border/80 bg-card/70" data-testid="live-log-panel">
-      <CardHeader className="border-b border-border/60">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Terminal className="size-4" aria-hidden />
-              Live Log
-            </CardTitle>
-            <CardDescription>
-              Concrete commands + stdout/stderr (simulated — no backend process
-              attached).
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge variant={running ? "default" : "secondary"}>
-              {running ? "streaming" : "idle"}
-            </Badge>
-            {onReplay ? (
-              <Button variant="outline" size="sm" type="button" onClick={onReplay}>
-                Replay
-              </Button>
-            ) : null}
-          </div>
+    <CollapsibleStudioCard
+      data-testid="live-log-panel"
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Terminal className="size-4" aria-hidden />
+          Live Log
+        </span>
+      }
+      description="Concrete commands + stdout/stderr (simulated — no backend process attached)."
+      headerActions={
+        <div className="flex items-center gap-2">
+          <Badge variant={running ? "default" : "secondary"}>
+            {running ? "streaming" : "idle"}
+          </Badge>
+          {onReplay ? (
+            <Button variant="outline" size="sm" type="button" onClick={onReplay}>
+              Replay
+            </Button>
+          ) : null}
         </div>
-        {activeCommand ? (
+      }
+      openSummary={
+        activeCommand ? (
           <p
-            className="mt-2 truncate rounded-md border border-border/70 bg-background/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            className="truncate rounded-md border border-border/70 bg-background/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
             title={activeCommand}
             data-testid="live-log-active-command"
           >
             <span className="text-muted-foreground">active · </span>
             {activeCommand}
           </p>
-        ) : null}
-      </CardHeader>
+        ) : null
+      }
+    >
       <CardContent className="pt-3">
         <div
           ref={scrollerRef}
@@ -120,6 +114,6 @@ export function LiveLogPanel({
           )}
         </div>
       </CardContent>
-    </Card>
+    </CollapsibleStudioCard>
   );
 }

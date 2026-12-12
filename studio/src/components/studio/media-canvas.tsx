@@ -2,14 +2,9 @@
 
 import { Film, ImageIcon, Music2, Play } from "lucide-react";
 
+import { CollapsibleStudioCard } from "@/components/studio/collapsible-studio-card";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { MediaThumb } from "@/lib/pipeline";
 
@@ -37,14 +32,10 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
   const selected = items.find((item) => item.id === selectedId) ?? items[0];
 
   return (
-    <Card className="border-border/80 bg-card/70">
-      <CardHeader className="border-b border-border/60">
-        <CardTitle>Media Canvas</CardTitle>
-        <CardDescription>
-          Vorschau für Stills, Clips und Drafts — Platzhalter, keine echten
-          Assets.
-        </CardDescription>
-      </CardHeader>
+    <CollapsibleStudioCard
+      title="Media Canvas"
+      description="Vorschau für Stills, Clips und Drafts — Platzhalter, keine echten Assets."
+    >
       <CardContent className="space-y-4 pt-4">
         <div
           className="relative aspect-video overflow-hidden rounded-xl border border-border/70"
@@ -124,6 +115,6 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
           </div>
         </div>
       </CardContent>
-    </Card>
+    </CollapsibleStudioCard>
   );
 }
