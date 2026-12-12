@@ -13,9 +13,7 @@ import { cn } from "@/lib/utils";
 type CollapsibleStudioCardProps = {
   title: ReactNode;
   description?: ReactNode;
-  /** Extra controls in the header that should not toggle open/close. */
   headerActions?: ReactNode;
-  /** Optional strip under the title row (e.g. active command) — shown only when open. */
   openSummary?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -23,10 +21,6 @@ type CollapsibleStudioCardProps = {
   "data-testid"?: string;
 };
 
-/**
- * Studio panel card with accordion open/close. Defaults to collapsed.
- * Title renders as h2 for outline consistency under page h1.
- */
 export function CollapsibleStudioCard({
   title,
   description,
@@ -41,7 +35,7 @@ export function CollapsibleStudioCard({
     <Collapsible
       defaultOpen={defaultOpen}
       className={cn(
-        "group/collapse overflow-hidden rounded-xl bg-card text-sm text-card-foreground ring-1 ring-foreground/10",
+        "group/collapse overflow-hidden rounded-lg bg-card text-sm text-card-foreground ring-1 ring-foreground/10",
         className
       )}
       data-testid={testId}
@@ -55,7 +49,7 @@ export function CollapsibleStudioCard({
           <CollapsibleTrigger
             type="button"
             className={cn(
-              "flex min-w-0 flex-1 basis-[12rem] items-start gap-2 rounded-lg text-left outline-none",
+              "flex min-w-0 flex-1 basis-48 items-start gap-2 rounded-md text-left outline-none",
               "transition-colors hover:bg-muted/40",
               "focus-visible:ring-3 focus-visible:ring-ring/50"
             )}
@@ -63,7 +57,7 @@ export function CollapsibleStudioCard({
           >
             <ChevronDown
               className={cn(
-                "mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                "mt-1 size-4 shrink-0 text-muted-foreground transition-transform duration-200",
                 "group-data-[open]/collapse:rotate-0 group-data-[closed]/collapse:-rotate-90"
               )}
               aria-hidden

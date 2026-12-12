@@ -37,7 +37,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
     >
       <div className="space-y-4 px-4 pb-4">
         <div
-          className="relative flex aspect-video flex-col items-center justify-center gap-2 rounded-xl border border-border/70 p-4 text-center"
+          className="relative flex aspect-video flex-col items-center justify-center gap-2 rounded-lg border border-border/70 p-4 text-center"
           style={{
             background: selected
               ? `linear-gradient(145deg,
@@ -74,7 +74,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
                   type="button"
                   onClick={() => onSelect(item.id)}
                   className={cn(
-                    "w-36 shrink-0 rounded-lg border text-left transition-colors",
+                    "w-36 shrink-0 rounded-md border text-left transition-colors",
                     active
                       ? "border-primary ring-2 ring-primary/30"
                       : "border-border/80 hover:border-foreground/30"
@@ -90,7 +90,7 @@ export function MediaCanvas({ items, selectedId, onSelect }: MediaCanvasProps) {
                   >
                     <Icon className="size-5 text-white/90" aria-hidden />
                   </div>
-                  <div className="space-y-0.5 px-2 py-1.5">
+                  <div className="space-y-1 px-2 py-2">
                     <p className="truncate text-xs font-medium">{item.title}</p>
                     <p className="truncate font-mono text-[10px] text-muted-foreground">
                       {item.kind}

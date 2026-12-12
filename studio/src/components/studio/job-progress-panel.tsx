@@ -94,7 +94,7 @@ export function JobProgressPanel({
       openSummary={
         activeCommand ? (
           <p
-            className="truncate rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            className="truncate rounded-md border border-primary/25 bg-primary/5 px-2 py-1 font-mono text-[11px] text-foreground"
             title={activeCommand}
             data-testid="job-active-command"
           >
@@ -120,7 +120,7 @@ export function JobProgressPanel({
               <li
                 key={phase}
                 className={cn(
-                  "min-w-0 rounded-lg border px-3 py-2 text-sm",
+                  "min-w-0 rounded-md border px-3 py-2 text-sm",
                   done && "border-primary/40 bg-primary/5 text-foreground",
                   current && "border-foreground/30 bg-muted/60 text-foreground",
                   !done &&

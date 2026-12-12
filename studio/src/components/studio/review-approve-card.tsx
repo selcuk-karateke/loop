@@ -39,7 +39,7 @@ function FreigabeCard({
     <Collapsible
       defaultOpen={false}
       className={cn(
-        "group/freigabe rounded-xl border",
+        "group/freigabe rounded-lg border",
         item.status === "approved" && "border-primary/35 bg-primary/5",
         item.status === "pending" && "border-border/80 bg-background/40",
         item.status === "changes" && "border-destructive/35 bg-destructive/5"

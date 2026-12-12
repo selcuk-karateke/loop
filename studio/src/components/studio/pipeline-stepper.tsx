@@ -26,6 +26,7 @@ type PipelineStepperProps = {
 
 export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) {
   const current = stepIndex(value);
+  const isFirst = current <= 0;
 
   return (
     <Stepper
@@ -41,14 +42,12 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
             key={step.value}
             value={step.value}
             completed={index < current}
-            // Custom trigger markup — disable the built-in default trigger so we
-            // don't nest buttons / double indicators / duplicate ids & SR labels.
             defaultTrigger={false}
             className="min-w-0! flex-1 basis-0 sm:min-w-0!"
           >
-            <StepperTrigger className="relative z-10 w-full items-center gap-1.5">
+            <StepperTrigger className="relative z-10 w-full items-center gap-2">
               <StepperIndicator className="relative z-10 shadow-none! group-data-[state=active]:shadow-none!" />
-              <span className="flex min-w-0 flex-col items-center gap-0.5 text-center">
+              <span className="flex min-w-0 flex-col items-center gap-1 text-center">
                 <StepperLabel className="max-w-full truncate">
                   {step.label}
                 </StepperLabel>
@@ -57,18 +56,21 @@ export function PipelineStepper({ value, onValueChange }: PipelineStepperProps) 
                 </StepperDescription>
               </span>
             </StepperTrigger>
-            {/* Separator is rendered by StepperItem when separator !== false */}
           </StepperItem>
         ))}
       </StepperList>
 
       <div className="flex items-center justify-between gap-2">
-        <StepperPrevious asChild>
-          <Button variant="outline" size="sm">
-            <ChevronLeft data-icon="inline-start" />
-            Zurück
-          </Button>
-        </StepperPrevious>
+        {isFirst ? (
+          <span className="inline-block min-w-24" aria-hidden />
+        ) : (
+          <StepperPrevious asChild>
+            <Button variant="outline" size="sm">
+              <ChevronLeft data-icon="inline-start" />
+              Zurück
+            </Button>
+          </StepperPrevious>
+        )}
         <p className="text-xs text-muted-foreground tabular-nums">
           Schritt {current + 1} / {PIPELINE_STEPS.length}
         </p>

@@ -65,7 +65,7 @@ export function LiveLogPanel({
       openSummary={
         activeCommand ? (
           <p
-            className="truncate rounded-md border border-border/70 bg-background/50 px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            className="truncate rounded-md border border-border/70 bg-background/50 px-2 py-1 font-mono text-[11px] text-foreground"
             title={activeCommand}
             data-testid="live-log-active-command"
           >
@@ -78,7 +78,7 @@ export function LiveLogPanel({
       <div className="px-4 pb-4">
         <div
           ref={scrollerRef}
-          className="h-64 overflow-y-auto rounded-lg border border-border/60 bg-black/40 p-3 font-mono text-[11px] leading-relaxed sm:h-72"
+          className="h-64 overflow-y-auto rounded-md border border-border/60 bg-black/40 p-3 font-mono text-[11px] leading-relaxed sm:h-72"
           role="log"
           aria-live="polite"
           aria-relevant="additions"

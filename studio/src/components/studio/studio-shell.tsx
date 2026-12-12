@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Settings2 } from "lucide-react";
 
+import { StudioSettings } from "@/components/studio/studio-settings";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 
 type StudioShellProps = {
@@ -12,9 +11,9 @@ type StudioShellProps = {
   stepRail: ReactNode;
   jobPanel: ReactNode;
   liveLog?: ReactNode;
-  /** Step workspace: media + Freigabe for the active step */
   stepWorkspace: ReactNode;
   footer?: ReactNode;
+  onResetDemo: () => void;
 };
 
 export function StudioShell({
@@ -26,11 +25,12 @@ export function StudioShell({
   liveLog,
   stepWorkspace,
   footer,
+  onResetDemo,
 }: StudioShellProps) {
   return (
     <div className="studio-shell flex min-h-full flex-1 flex-col bg-background text-foreground">
       <header className="border-b border-border/80 bg-card/40">
-        <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-3 px-4 py-3 md:px-5 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-3 px-4 py-3 md:px-4 lg:px-6">
           <div className="min-w-0">
             <p className="font-heading text-sm font-semibold tracking-tight md:text-base">
               Loop Studio{" "}
@@ -46,15 +46,13 @@ export function StudioShell({
             <Badge variant="outline" className="hidden font-mono sm:inline-flex">
               {runId}
             </Badge>
-            <Button variant="ghost" size="icon" aria-label="Einstellungen">
-              <Settings2 />
-            </Button>
+            <StudioSettings runId={runId} onResetDemo={onResetDemo} />
           </div>
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-5 md:py-5 lg:px-6">
-        <section className="rounded-xl border border-border/80 bg-card/50 p-3 md:p-4">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 md:px-4 md:py-4 lg:px-6 lg:py-6">
+        <section className="rounded-lg border border-border/80 bg-card/50 p-4">
           <h1 className="font-heading text-lg font-semibold tracking-tight md:text-xl">
             {title}
           </h1>

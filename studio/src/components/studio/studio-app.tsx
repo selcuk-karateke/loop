@@ -8,7 +8,6 @@ import { MediaCanvas } from "@/components/studio/media-canvas";
 import { PipelineStepper } from "@/components/studio/pipeline-stepper";
 import { ReviewApproveCards } from "@/components/studio/review-approve-card";
 import { StudioShell } from "@/components/studio/studio-shell";
-import { Button } from "@/components/ui/button";
 import { useSimulatedLiveLog } from "@/hooks/use-simulated-live-log";
 import {
   DEMO_MEDIA,
@@ -20,9 +19,9 @@ import {
 } from "@/lib/pipeline";
 
 export function StudioApp() {
-  const [step, setStep] = useState<PipelineStepValue>("draft");
+  const [step, setStep] = useState<PipelineStepValue>("thema");
   const [jobActive, setJobActive] = useState(false);
-  const [selectedMediaId, setSelectedMediaId] = useState(DEMO_MEDIA[4].id);
+  const [selectedMediaId, setSelectedMediaId] = useState(DEMO_MEDIA[0].id);
   const [reviews, setReviews] = useState<ReviewItem[]>(DEMO_REVIEWS);
 
   const stepMeta = useMemo(
@@ -72,7 +71,7 @@ export function StudioApp() {
         <div
           className={
             showFreigabe
-              ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,320px)]"
+              ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,280px)]"
               : "grid gap-4"
           }
           data-testid="step-workspace"
@@ -106,26 +105,18 @@ export function StudioApp() {
           ) : null}
         </div>
       }
+      onResetDemo={() => {
+        setJobActive(false);
+        setStep("thema");
+        setReviews(DEMO_REVIEWS);
+        setSelectedMediaId(DEMO_MEDIA[0].id);
+        liveLog.clear();
+      }}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
-          <p className="max-w-xl text-xs text-muted-foreground">
-            Jobs starten nur manuell („Run Demo“). Freigabe sitzt am aktiven
-            Schritt (Szenen / Audio / Draft / Final).
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setJobActive(false);
-              setStep("thema");
-              setReviews(DEMO_REVIEWS);
-              setSelectedMediaId(DEMO_MEDIA[0].id);
-              liveLog.clear();
-            }}
-          >
-            Demo zurücksetzen
-          </Button>
-        </div>
+        <p className="max-w-xl pb-2 text-xs text-muted-foreground">
+          Jobs starten nur manuell („Run Demo“). Freigabe sitzt am aktiven
+          Schritt. Reset unter Einstellungen (oben rechts).
+        </p>
       }
     />
   );
