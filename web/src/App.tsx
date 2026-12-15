@@ -29,7 +29,7 @@ import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
-  { id: 1, title: "Thema & Look" },
+  { id: 1, title: "Thema & Nische" },
   { id: 2, title: "Recherche" },
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
@@ -165,6 +165,12 @@ export default function App() {
     scored_count?: number;
   } | null>(null);
   const [selectedNicheId, setSelectedNicheId] = useState<string | null>(null);
+  const [showCustomNicheForm, setShowCustomNicheForm] = useState(false);
+  const [customNicheLabel, setCustomNicheLabel] = useState("");
+  const [customNicheLook, setCustomNicheLook] = useState("");
+  const [customNicheId, setCustomNicheId] = useState("");
+  const [customNicheKeywords, setCustomNicheKeywords] = useState("");
+  const [customNicheNotes, setCustomNicheNotes] = useState("");
   const [topicPreview, setTopicPreview] = useState<ResearchPreview | null>(
     null,
   );
@@ -870,7 +876,7 @@ export default function App() {
       if (niche?.default_look && !look.trim()) {
         setLook(niche.default_look);
       }
-      // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
+      // Nischen-Match ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
         topic: topicValue,
         look: lookValue,
@@ -1352,10 +1358,10 @@ export default function App() {
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Thema & Look
+                Thema & Nische
               </h1>
               <p className="mt-2 text-sm text-ash">
-                Nische aus dem Katalog (neben dem Thema), Thema setzen, nehmen —
+                Nische wählen (Katalog oder eigene), Thema setzen, nehmen —
                 Look kommt aus der gewählten Nische.
               </p>
             </div>
@@ -1373,12 +1379,139 @@ export default function App() {
               </div>
             ) : null}
 
-            {/* Catalog check beside theme — not a separate pipeline step */}
+            {/* Catalog + custom niches beside theme — not a separate pipeline step */}
             <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start">
               <div className="space-y-3" data-testid="niche-select">
-                <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Nische (Katalog)
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Nische
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="add-custom-niche-btn"
+                    disabled={busy}
+                    onClick={() => setShowCustomNicheForm((v) => !v)}
+                    className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist hover:border-ember/50 disabled:opacity-40"
+                  >
+                    {showCustomNicheForm
+                      ? "Formular schließen"
+                      : "Eigene Nische"}
+                  </button>
+                </div>
+                {showCustomNicheForm ? (
+                  <form
+                    className="space-y-3 rounded-xl border border-mist/15 bg-panel/40 p-4"
+                    data-testid="custom-niche-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const label = customNicheLabel.trim();
+                      const lookValue = customNicheLook.trim();
+                      if (!label || !lookValue) return;
+                      void wrap(async () => {
+                        const kw = customNicheKeywords
+                          .split(/[,;\n]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const created = await api.createNiche({
+                          id: customNicheId.trim() || undefined,
+                          label_de: label,
+                          default_look: lookValue,
+                          keywords: kw.length ? kw : undefined,
+                          notes_de: customNicheNotes.trim() || undefined,
+                        });
+                        const niche = created.niche;
+                        setNiches((prev) => {
+                          const without = prev.filter((n) => n.id !== niche.id);
+                          return [...without, niche];
+                        });
+                        setSelectedNicheId(niche.id);
+                        setLook(niche.default_look || lookValue);
+                        setTopicAccepted(false);
+                        setShowCustomNicheForm(false);
+                        setCustomNicheLabel("");
+                        setCustomNicheLook("");
+                        setCustomNicheId("");
+                        setCustomNicheKeywords("");
+                        setCustomNicheNotes("");
+                      }, "Eigene Nische speichern…");
+                    }}
+                  >
+                    <label className="block space-y-1.5">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Name
+                      </span>
+                      <input
+                        className="w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
+                        value={customNicheLabel}
+                        data-testid="custom-niche-label"
+                        placeholder="z. B. Nordlicht Cabin"
+                        required
+                        onChange={(e) => setCustomNicheLabel(e.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Look
+                      </span>
+                      <textarea
+                        className="min-h-[4.5rem] w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
+                        value={customNicheLook}
+                        data-testid="custom-niche-look"
+                        placeholder="Szene / Licht / keine Personen…"
+                        required
+                        onChange={(e) => setCustomNicheLook(e.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Id (optional)
+                      </span>
+                      <input
+                        className="w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
+                        value={customNicheId}
+                        data-testid="custom-niche-id"
+                        placeholder="auto aus Name"
+                        onChange={(e) => setCustomNicheId(e.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Keywords (optional)
+                      </span>
+                      <input
+                        className="w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
+                        value={customNicheKeywords}
+                        data-testid="custom-niche-keywords"
+                        placeholder="kommagetrennt"
+                        onChange={(e) => setCustomNicheKeywords(e.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                        Notiz (optional)
+                      </span>
+                      <input
+                        className="w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
+                        value={customNicheNotes}
+                        data-testid="custom-niche-notes"
+                        placeholder="Kurznotiz für die Karte"
+                        onChange={(e) => setCustomNicheNotes(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      data-testid="custom-niche-submit"
+                      disabled={
+                        busy ||
+                        !customNicheLabel.trim() ||
+                        !customNicheLook.trim()
+                      }
+                      className="w-full rounded-lg bg-ember px-4 py-2.5 text-sm font-semibold text-ink disabled:opacity-40"
+                    >
+                      Speichern & wählen
+                    </button>
+                  </form>
+                ) : null}
                 {niches.length === 0 ? (
                   <p className="text-sm text-ash">
                     {nichesLiveMeta?.error_message || "Nischen werden geladen…"}
@@ -1387,6 +1520,7 @@ export default function App() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     {niches.map((n) => {
                       const active = selectedNicheId === n.id;
+                      const isCustom = Boolean(n.custom || n.source === "custom");
                       return (
                         <button
                           key={n.id}
@@ -1405,8 +1539,15 @@ export default function App() {
                               : "border-mist/15 bg-panel/50 hover:border-ember/40"
                           }`}
                         >
-                          <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
-                            {n.label_de}
+                          <span className="flex items-start justify-between gap-2">
+                            <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
+                              {n.label_de}
+                            </span>
+                            {isCustom ? (
+                              <span className="shrink-0 text-[10px] uppercase tracking-[0.14em] text-ash">
+                                Eigen
+                              </span>
+                            ) : null}
                           </span>
                           {n.notes_de ? (
                             <span className="mt-2 block text-sm leading-snug text-ash">

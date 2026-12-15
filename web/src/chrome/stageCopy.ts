@@ -3,13 +3,14 @@ export const STAGE_COPY: Record<
   { description: string; whatNow: string; nextHint: string }
 > = {
   1: {
-    description: "Idee & Look festlegen",
-    whatNow: "Thema eingeben, nehmen, optional recherchieren — dann Run starten.",
+    description: "Thema & Nische festlegen",
+    whatNow:
+      "Nische wählen (Katalog oder eigene), Thema nehmen — Look kommt aus der Nische.",
     nextHint: "Weiter zur Recherche",
   },
   2: {
     description: "Trends & Quellen",
-    whatNow: "Recherche prüfen, Niche wählen, dann zu den Szenen.",
+    whatNow: "Recherche prüfen, dann zu den Szenen.",
     nextHint: "Weiter zu Szenen",
   },
   3: {
