@@ -1551,6 +1551,15 @@ export default function App() {
                   Vorhandene Run-Treffer unten — optional Live-Recherche für frische Zahlen.
                 </p>
               )}
+              {topicPreview &&
+              topicPreview.summary?.avg_views == null &&
+              !topicPreview.error_message ? (
+                <p className="text-xs text-ash" role="status">
+                  Views/Konkurrenz leer — oft ohne{" "}
+                  <span className="text-mist">YOUTUBE_API_KEY</span> (nur Titel-Scrape/Cache).
+                  Pipeline läuft trotzdem weiter.
+                </p>
+              ) : null}
 
               {run.research.error_message ? (
                 <p className="rounded-lg border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
@@ -1734,6 +1743,13 @@ export default function App() {
                 })}
               </div>
             </div>
+            {!canNext ? (
+              <p className="text-xs text-ash" role="status">
+                {sceneOptions.length === 0
+                  ? "Weiter gesperrt — zuerst „Option generieren“ (oder Testmodus-Sample)."
+                  : "Weiter gesperrt — eine Szenen-Karte auswählen."}
+              </p>
+            ) : null}
             <Nav
               busy={busy}
               disabledNext={!canNext}
@@ -1920,6 +1936,14 @@ export default function App() {
                 />
               </div>
             ) : null}
+            {!(
+              audioOptions.some((o) => Boolean(o.url || o.preview_url)) ||
+              Boolean(run.urls.music)
+            ) ? (
+              <p className="text-xs text-ash" role="status">
+                „Ja“ gesperrt — zuerst „Ambiente-Audio erzeugen“ (URL muss da sein).
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2033,6 +2057,11 @@ export default function App() {
                 <Stat label="Freeze" value={String(run.qc.freeze_events ?? "—")} />
                 <Stat label="Silence" value={String(run.qc.silence_events ?? "—")} />
               </dl>
+            ) : null}
+            {!(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
+              <p className="text-xs text-ash" role="status">
+                „Ja“ gesperrt — zuerst „30s-Draft erneut rendern“ (oder Audio-Ja, das den Draft mitbaut).
+              </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
