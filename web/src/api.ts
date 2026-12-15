@@ -546,6 +546,8 @@ export type Niche = {
   default_look: string;
   keywords: string[];
   notes_de: string;
+  /** Optional visual URL; frontend maps id → /niches/<id>.svg when absent. */
+  image?: string | null;
   hint_volume?: string | null;
   hint_competition?: string | null;
   live?: NicheLiveScores | null;

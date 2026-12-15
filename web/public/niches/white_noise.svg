@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" role="img" aria-label="White Noise">
+  <defs>
+    <linearGradient id="wn-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141820"/>
+      <stop offset="100%" stop-color="#0a0c10"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#wn-bg)"/>
+  <!-- soft noise bars as abstract waveform -->
+  <g fill="#6a7888" opacity="0.55">
+    <rect x="40" y="70" width="6" height="40" rx="2"/><rect x="52" y="55" width="6" height="70" rx="2"/>
+    <rect x="64" y="62" width="6" height="56" rx="2"/><rect x="76" y="48" width="6" height="84" rx="2"/>
+    <rect x="88" y="58" width="6" height="64" rx="2"/><rect x="100" y="42" width="6" height="96" rx="2"/>
+    <rect x="112" y="65" width="6" height="50" rx="2"/><rect x="124" y="50" width="6" height="80" rx="2"/>
+    <rect x="136" y="58" width="6" height="64" rx="2"/><rect x="148" y="38" width="6" height="104" rx="2"/>
+    <rect x="160" y="55" width="6" height="70" rx="2"/><rect x="172" y="45" width="6" height="90" rx="2"/>
+    <rect x="184" y="62" width="6" height="56" rx="2"/><rect x="196" y="40" width="6" height="100" rx="2"/>
+    <rect x="208" y="52" width="6" height="76" rx="2"/><rect x="220" y="60" width="6" height="60" rx="2"/>
+    <rect x="232" y="48" width="6" height="84" rx="2"/><rect x="244" y="68" width="6" height="44" rx="2"/>
+    <rect x="256" y="55" width="6" height="70" rx="2"/><rect x="268" y="72" width="6" height="36" rx="2"/>
+  </g>
+  <ellipse cx="160" cy="90" rx="120" ry="50" fill="#8a98a8" opacity="0.08"/>
+  <circle cx="160" cy="90" r="28" fill="none" stroke="#a8b4c0" stroke-width="1.5" opacity="0.35"/>
+  <circle cx="160" cy="90" r="8" fill="#c8d0d8" opacity="0.4"/>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" role="img" aria-label="Fantasy Worlds">
+  <defs>
+    <linearGradient id="fw-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a2040"/>
+      <stop offset="60%" stop-color="#121828"/>
+      <stop offset="100%" stop-color="#0c1018"/>
+    </linearGradient>
+    <radialGradient id="fw-moon" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e8e0c8"/>
+      <stop offset="100%" stop-color="#e8e0c8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#fw-sky)"/>
+  <!-- stars -->
+  <g fill="#d8e0f0">
+    <circle cx="40" cy="28" r="1.5"/><circle cx="80" cy="18" r="1"/><circle cx="120" cy="35" r="1.2"/>
+    <circle cx="200" cy="22" r="1"/><circle cx="250" cy="40" r="1.5"/><circle cx="290" cy="25" r="1"/>
+    <circle cx="160" cy="48" r="0.8"/><circle cx="60" cy="55" r="1"/>
+  </g>
+  <circle cx="260" cy="45" r="18" fill="#e8e0c8" opacity="0.9"/>
+  <circle cx="260" cy="45" r="28" fill="url(#fw-moon)" opacity="0.35"/>
+  <!-- hills / village silhouette -->
+  <path d="M0 140 Q40 120 80 130 L100 100 L110 100 L110 130 Q150 115 190 128 L210 95 L225 95 L225 125 Q260 118 320 135 L320 180 L0 180 Z" fill="#0a0e18"/>
+  <!-- lanterns -->
+  <g>
+    <rect x="105" y="108" width="4" height="12" fill="#4a3a20"/>
+    <rect x="100" y="102" width="14" height="10" rx="1" fill="#f0c060"/>
+    <circle cx="107" cy="107" r="12" fill="#f0c060" opacity="0.25"/>
+    <rect x="218" y="103" width="4" height="12" fill="#4a3a20"/>
+    <rect x="213" y="97" width="14" height="10" rx="1" fill="#f0c060"/>
+    <circle cx="220" cy="102" r="12" fill="#f0c060" opacity="0.25"/>
+  </g>
+  <!-- mist -->
+  <ellipse cx="160" cy="150" rx="140" ry="18" fill="#3a4a68" opacity="0.2"/>
+  <!-- tower -->
+  <rect x="145" y="70" width="22" height="70" fill="#121820"/>
+  <polygon points="145,70 156,52 167,70" fill="#1a2430"/>
+  <rect x="151" y="95" width="8" height="10" fill="#f0c060" opacity="0.7"/>
+</svg>

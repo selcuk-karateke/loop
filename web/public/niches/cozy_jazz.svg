@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" role="img" aria-label="Cozy Jazz">
+  <defs>
+    <linearGradient id="cj-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a1520"/>
+      <stop offset="100%" stop-color="#0e1218"/>
+    </linearGradient>
+    <radialGradient id="cj-lamp" cx="70%" cy="35%" r="40%">
+      <stop offset="0%" stop-color="#f0c878" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#f0c878" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#cj-bg)"/>
+  <ellipse cx="230" cy="60" rx="90" ry="55" fill="url(#cj-lamp)"/>
+  <!-- cafe window rain -->
+  <rect x="20" y="20" width="100" height="120" rx="3" fill="#0a0e14" stroke="#4a5568" stroke-width="2"/>
+  <g stroke="#6a8098" stroke-width="1.2" opacity="0.65">
+    <line x1="35" y1="30" x2="30" y2="48"/><line x1="55" y1="36" x2="50" y2="54"/>
+    <line x1="75" y1="28" x2="70" y2="46"/><line x1="95" y1="40" x2="90" y2="58"/>
+    <line x1="42" y1="70" x2="37" y2="88"/><line x1="68" y1="78" x2="63" y2="96"/>
+    <line x1="90" y1="72" x2="85" y2="90"/>
+  </g>
+  <!-- turntable -->
+  <ellipse cx="210" cy="118" rx="55" ry="18" fill="#1a1e28"/>
+  <circle cx="210" cy="110" r="42" fill="#2a2030" stroke="#8a6a9a" stroke-width="2"/>
+  <circle cx="210" cy="110" r="28" fill="#1a1520"/>
+  <circle cx="210" cy="110" r="6" fill="#c8a0d8"/>
+  <circle cx="210" cy="110" r="2" fill="#1a1520"/>
+  <!-- tonearm -->
+  <path d="M248 95 L230 108" stroke="#a0a8b8" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="248" cy="95" r="5" fill="#707888"/>
+  <!-- music notes -->
+  <g fill="#d4b878" opacity="0.85">
+    <ellipse cx="270" cy="70" rx="7" ry="5" transform="rotate(-20 270 70)"/>
+    <rect x="275" y="42" width="2.5" height="28"/>
+    <ellipse cx="292" cy="58" rx="6" ry="4.5" transform="rotate(-20 292 58)"/>
+    <rect x="296" y="34" width="2.5" height="24"/>
+  </g>
+  <!-- cup steam -->
+  <rect x="145" y="125" width="22" height="18" rx="2" fill="#3a2e28" stroke="#b89878" stroke-width="1.5"/>
+  <path d="M148 118 q5 -8 10 0" fill="none" stroke="#c8b8a8" stroke-width="1.2" opacity="0.5"/>
+</svg>

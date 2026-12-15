@@ -27,6 +27,7 @@ import {
 import { ActivityLog } from "./chrome/ActivityLog";
 import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
+import { nicheVisualSrc } from "./niches/visuals";
 
 const STAGES = [
   { id: 1, title: "Thema & Look" },
@@ -1387,6 +1388,8 @@ export default function App() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     {niches.map((n) => {
                       const active = selectedNicheId === n.id;
+                      const visualSrc =
+                        (n.image && n.image.trim()) || nicheVisualSrc(n.id);
                       return (
                         <button
                           key={n.id}
@@ -1399,20 +1402,40 @@ export default function App() {
                             if (n.default_look) setLook(n.default_look);
                             setTopicAccepted(false);
                           }}
-                          className={`min-h-[6.5rem] rounded-xl border px-4 py-4 text-left transition disabled:opacity-40 ${
+                          className={`overflow-hidden rounded-xl border text-left transition disabled:opacity-40 ${
                             active
                               ? "border-ember bg-ember/15 ring-2 ring-ember/40"
                               : "border-mist/15 bg-panel/50 hover:border-ember/40"
                           }`}
                         >
-                          <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
-                            {n.label_de}
-                          </span>
-                          {n.notes_de ? (
-                            <span className="mt-2 block text-sm leading-snug text-ash">
-                              {n.notes_de}
+                          {visualSrc ? (
+                            <span
+                              className="block aspect-[16/9] w-full overflow-hidden bg-ink/50"
+                              aria-hidden="true"
+                            >
+                              <img
+                                src={visualSrc}
+                                alt=""
+                                width={320}
+                                height={180}
+                                loading="lazy"
+                                decoding="async"
+                                draggable={false}
+                                className="h-full w-full object-cover"
+                                data-testid={`niche-visual-${n.id}`}
+                              />
                             </span>
                           ) : null}
+                          <span className="block min-h-[4.5rem] px-4 py-4">
+                            <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
+                              {n.label_de}
+                            </span>
+                            {n.notes_de ? (
+                              <span className="mt-2 block text-sm leading-snug text-ash">
+                                {n.notes_de}
+                              </span>
+                            ) : null}
+                          </span>
                         </button>
                       );
                     })}

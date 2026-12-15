@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" role="img" aria-label="Spaceship Ambience">
+  <defs>
+    <linearGradient id="sp-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a1020"/>
+      <stop offset="100%" stop-color="#060810"/>
+    </linearGradient>
+    <linearGradient id="sp-hull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a3848"/>
+      <stop offset="100%" stop-color="#141c28"/>
+    </linearGradient>
+    <radialGradient id="sp-star" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a8d0f0"/>
+      <stop offset="100%" stop-color="#a8d0f0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#sp-bg)"/>
+  <!-- stars -->
+  <g fill="#c8e0f8">
+    <circle cx="30" cy="25" r="1"/><circle cx="70" cy="40" r="1.5"/><circle cx="110" cy="18" r="1"/>
+    <circle cx="160" cy="35" r="0.8"/><circle cx="200" cy="22" r="1.2"/><circle cx="250" cy="45" r="1"/>
+    <circle cx="290" cy="30" r="1.5"/><circle cx="45" cy="60" r="0.8"/><circle cx="280" cy="70" r="1"/>
+  </g>
+  <!-- porthole / window -->
+  <circle cx="220" cy="85" r="48" fill="#0a1428" stroke="#4a6078" stroke-width="6"/>
+  <circle cx="220" cy="85" r="42" fill="#081018"/>
+  <circle cx="200" cy="70" r="3" fill="#e8f0ff"/>
+  <circle cx="235" cy="95" r="2" fill="#d0e0f0"/>
+  <circle cx="245" cy="68" r="1.5" fill="#a8c8e8"/>
+  <ellipse cx="210" cy="100" rx="18" ry="8" fill="#3a5080" opacity="0.4"/>
+  <!-- bunk / cabin wall -->
+  <path d="M0 100 L120 90 L120 180 L0 180 Z" fill="url(#sp-hull)"/>
+  <rect x="20" y="120" width="70" height="8" rx="1" fill="#1a2838"/>
+  <rect x="25" y="135" width="40" height="4" rx="1" fill="#3a88a8" opacity="0.7"/>
+  <rect x="25" y="145" width="28" height="4" rx="1" fill="#3a88a8" opacity="0.4"/>
+  <!-- soft engine glow -->
+  <ellipse cx="60" cy="170" rx="50" ry="12" fill="#2a6888" opacity="0.25"/>
+</svg>
