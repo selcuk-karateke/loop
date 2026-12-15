@@ -247,51 +247,46 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
-    const applyRun = (latest: Awaited<ReturnType<typeof api.preferredRun>>) => {
-      setRun(latest);
-      const gain = (latest.wizard as { music_gain_db?: number } | undefined)
-        ?.music_gain_db;
-      if (typeof gain === "number") setMusicGainDb(gain);
-      setTopic(latest.topic || "");
-      setLook(latest.look || "");
-      if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-      const wizStep = Number(
-        (latest.wizard as { step?: number } | undefined)?.step,
-      );
-      if (Number.isFinite(wizStep) && wizStep >= 1 && wizStep <= 7) {
-        setStep(Math.floor(wizStep));
-      }
-      // Langvideo-Job fortsetzen, auch wenn wizard.step schon 7 ist
-      const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
-        ?.full_job_id;
-      if (fullJob && Math.floor(wizStep) >= 6) {
-        void api
-          .job(fullJob)
-          .then((job) => {
-            if (job.status === "queued" || job.status === "running") {
-              setStep(6);
-              setJobId(job.id);
-              setJobStatus(job.status);
-              setJobBusy(true);
-              setJobStartedAt((prev) => prev ?? Date.now());
-              const pct =
-                typeof job.progress_percent === "number"
-                  ? job.progress_percent
-                  : typeof job.progress === "number"
-                    ? job.progress
-                    : 60;
-              setJobProgress(pct);
-              setJobProgressStep(
-                job.progress_step || job.step || "Final-Mix läuft",
-              );
-            }
-          })
-          .catch(() => undefined);
-      }
-    };
+    // Preferred run: do NOT auto-jump into mid-pipeline on reload (blocks fresh
+    // Thema nehmen). Only resume an in-flight Langvideo job. Intentional resume
+    // = user opens a later step via stepper (goToStep loads preferred when !run).
     api
       .preferredRun()
-      .then(applyRun)
+      .then((latest) => {
+        const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
+          ?.full_job_id;
+        const wizStep = Number(
+          (latest.wizard as { step?: number } | undefined)?.step,
+        );
+        if (!fullJob || !(Number.isFinite(wizStep) && Math.floor(wizStep) >= 6)) {
+          return;
+        }
+        return api.job(fullJob).then((job) => {
+          if (job.status !== "queued" && job.status !== "running") return;
+          setRun(latest);
+          const gain = (latest.wizard as { music_gain_db?: number } | undefined)
+            ?.music_gain_db;
+          if (typeof gain === "number") setMusicGainDb(gain);
+          setTopic(latest.topic || "");
+          setLook(latest.look || "");
+          if (latest.duration_minutes) setMinutes(latest.duration_minutes);
+          setStep(6);
+          setJobId(job.id);
+          setJobStatus(job.status);
+          setJobBusy(true);
+          setJobStartedAt((prev) => prev ?? Date.now());
+          const pct =
+            typeof job.progress_percent === "number"
+              ? job.progress_percent
+              : typeof job.progress === "number"
+                ? job.progress
+                : 60;
+          setJobProgress(pct);
+          setJobProgressStep(
+            job.progress_step || job.step || "Final-Mix läuft",
+          );
+        });
+      })
       .catch(() => {
         clearActivityError();
         /* no prior run — fine */
