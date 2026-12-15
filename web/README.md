@@ -2,7 +2,7 @@
 
 Sieben Schritte für YouTube-Loop-Videos (Schlaf, Affirmation, Ambient, …).
 
-1. Thema & Nische 
+1. Thema
 2. Recherche  
 3. Szene wählen  
 4. Audio Ja/Nein  

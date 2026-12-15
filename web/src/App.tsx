@@ -29,7 +29,7 @@ import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
-  { id: 1, title: "Thema & Nische" },
+  { id: 1, title: "Thema" },
   { id: 2, title: "Recherche" },
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
@@ -1358,7 +1358,7 @@ export default function App() {
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Thema & Nische
+                Thema
               </h1>
               <p className="mt-2 text-sm text-ash">
                 Nische wählen (Katalog oder eigene), Thema setzen, nehmen —
