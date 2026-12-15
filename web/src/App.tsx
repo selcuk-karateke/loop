@@ -1923,7 +1923,13 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy}
+                disabled={
+                  busy ||
+                  !(
+                    audioOptions.some((o) => Boolean(o.url || o.preview_url)) ||
+                    Boolean(run.urls.music)
+                  )
+                }
                 onClick={() => decideAudio(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-40"
               >
