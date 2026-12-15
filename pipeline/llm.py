@@ -264,6 +264,123 @@ def generate_look_examples(
     }
 
 
+def complete_custom_niche_look(
+    *,
+    keywords: str,
+    name: str = "",
+    fill_name: bool = False,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """
+    Expand freeform Stichworte into one clean default_look (and optional Name).
+    OpenRouter only — empty look on failure.
+    """
+    keywords = re.sub(r"\s+", " ", (keywords or "").strip())
+    name = re.sub(r"\s+", " ", (name or "").strip())
+    if not keywords:
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": None,
+            "look": "",
+            "label_de": name or None,
+            "error": "Stichworte fehlen",
+            "note": "Kein Look — Stichworte leer",
+        }
+
+    if not openrouter_api_key():
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": None,
+            "look": "",
+            "label_de": name or None,
+            "error": "OPENROUTER_API_KEY fehlt",
+            "note": "Kein Look — OpenRouter nicht konfiguriert",
+        }
+
+    want_name = bool(fill_name) and not name
+    system = (
+        "Du schreibst default_look-Texte für Loop-/Schlaf-/Ambient-Videos. "
+        "Antworte NUR mit gültigem JSON-Objekt, kein Markdown."
+    )
+    name_rule = (
+        ' Zusätzlich "label_de": kurzer deutscher Nischen-Name (2–4 Worte).'
+        if want_name
+        else ' Ohne "label_de" (Name ist schon gesetzt).'
+    )
+    user = (
+        f"Stichworte vom Nutzer: {keywords!r}. "
+        + (f"Bestehender Name (nicht ändern): {name!r}. " if name else "")
+        + "Schreibe daraus EINEN sauberen Look (1–2 Sätze DE): Szene, Licht, "
+        "Farben/Stimmung, ein Ankerobjekt. Keine Personen im Bild. "
+        "Behalte alle genannten Motive; formuliere flüssig, nicht als Stichwortliste. "
+        'JSON: {"look":"…"}.'
+        + name_rule
+    )
+    result = chat_completion(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.7,
+        max_tokens=500,
+    )
+    if not result["ok"]:
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "look": "",
+            "label_de": name or None,
+            "error": result.get("error"),
+            "note": "OpenRouter fehlgeschlagen — kein Look",
+        }
+
+    content = result.get("content") or ""
+    data = _loads_json_lenient(content, prefer="object")
+    look_out = ""
+    label_out: str | None = name or None
+    if isinstance(data, dict):
+        look_out = re.sub(r"\s+", " ", str(data.get("look") or "").strip())
+        if want_name:
+            raw_label = re.sub(r"\s+", " ", str(data.get("label_de") or "").strip())
+            if raw_label:
+                label_out = raw_label
+    elif isinstance(data, str):
+        look_out = re.sub(r"\s+", " ", data.strip())
+
+    if not look_out:
+        # Fallback: model answered with plain prose
+        prose = re.sub(r"\s+", " ", content.strip())
+        prose = re.sub(r"^```(?:json)?|```$", "", prose).strip()
+        if prose and not prose.startswith("{"):
+            look_out = prose[:400]
+
+    if not look_out:
+        return {
+            "ok": False,
+            "source": "openrouter",
+            "model": result.get("model"),
+            "look": "",
+            "label_de": label_out,
+            "error": "LLM-Look nicht parsebar",
+            "note": "Parse-Fehler — kein Look",
+        }
+
+    return {
+        "ok": True,
+        "source": "openrouter",
+        "model": result.get("model"),
+        "look": look_out,
+        "label_de": label_out,
+        "error": None,
+        "note": "Look aus Stichworten vervollständigt",
+        "usage": result.get("usage"),
+    }
+
+
 def generate_look_variants_for_topic(
     *,
     topic: str,
@@ -354,6 +471,27 @@ def generate_look_variants_for_topic(
     }
 
 
+def sanitize_prompt_slot(value: str | None) -> str:
+    """
+    Normalize one LLM slot for template fill.
+
+    Templates already supply sentence punctuation (e.g. '{look}.').
+    Trailing periods / ellipses from the model would leave '..' or other
+    technical residue in the finished prompt.
+    """
+    text = (value or "").strip()
+    if not text:
+        return ""
+    # Strip wrapping quotes the model sometimes adds around phrases.
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'„“«»":
+        text = text[1:-1].strip()
+    # Collapse internal whitespace; keep mid-sentence periods.
+    text = re.sub(r"\s+", " ", text).strip()
+    # Drop trailing sentence closers — template owns the following punctuation.
+    text = text.rstrip(" \t\r\n.…․⋯﹒。.!?;:，、")
+    return text.strip()
+
+
 def generate_prompt_slots(
     *,
     topic: str = "",
@@ -379,6 +517,9 @@ def generate_prompt_slots(
         "Du planst Loop-/Schlaf-/Affirmation-Videos. "
         "Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln: "
         "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche. "
+        "Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte "
+        "(Vorlagen setzen die Satzzeichen). "
+        "bewegte_elemente: reine Nominalphrase (z.B. „Regentropfen und Kaminflammen“), kein ganzer Satz. "
         "Regeln: 16:9; Fensterregel warm innen / kalt außen; ein Ankerobjekt; "
         "keine Personen; Bewegung durchgehend sichtbar (kein Standbild); "
         "deutsche Schreibweise bei Affirmationstext (z.B. „Glaube an dich selbst“); "
@@ -388,7 +529,7 @@ def generate_prompt_slots(
     user = (
         f"Gegebenes Thema (darf leer sein → erfinde eines): {topic!r}\n"
         f"Gegebener Look (darf leer sein → erfinde einen): {look!r}\n"
-        "Fülle alle Slot-Werte kurz und konkret (DE)."
+        "Fülle alle Slot-Werte kurz und konkret (DE), ohne Endpunkt."
     )
     result = chat_completion(
         [
@@ -434,17 +575,19 @@ def generate_prompt_slots(
             "error": "LLM-Slots kein Objekt",
         }
 
-    out_topic = str(data.get("topic") or topic or "").strip()
-    out_look = str(data.get("look") or look or "").strip()
+    out_topic = sanitize_prompt_slot(str(data.get("topic") or topic or ""))
+    out_look = sanitize_prompt_slot(str(data.get("look") or look or ""))
     slots = {
         "thema": out_topic or "Loop-Video",
-        "schauplatz": str(data.get("schauplatz") or "").strip(),
+        "schauplatz": sanitize_prompt_slot(str(data.get("schauplatz") or "")),
         "look": out_look,
-        "licht": str(data.get("licht") or "").strip(),
-        "motiv": str(data.get("motiv") or "").strip(),
-        "perspektive": str(data.get("perspektive") or "").strip(),
-        "bewegte_elemente": str(data.get("bewegte_elemente") or "").strip(),
-        "geraeusche": str(data.get("geraeusche") or "").strip(),
+        "licht": sanitize_prompt_slot(str(data.get("licht") or "")),
+        "motiv": sanitize_prompt_slot(str(data.get("motiv") or "")),
+        "perspektive": sanitize_prompt_slot(str(data.get("perspektive") or "")),
+        "bewegte_elemente": sanitize_prompt_slot(
+            str(data.get("bewegte_elemente") or "")
+        ),
+        "geraeusche": sanitize_prompt_slot(str(data.get("geraeusche") or "")),
         "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
         "keywords": "sleep, ambient, loop",
     }

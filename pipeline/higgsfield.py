@@ -127,6 +127,16 @@ def mcp_available() -> bool:
     return True
 
 
+def seed_audio_available() -> bool:
+    """
+    True when Higgsfield Seed Audio can be invoked through the Loop MCP/HTTP path.
+
+    Catalog lists Seed Audio 1.0, but this client's MCP executor only wires
+    scene / Seedance / thumbnail — no seed_audio tool yet. Keep False until wired.
+    """
+    return False
+
+
 def mcp_wait_seconds(kind: str) -> float:
     load_project_env()
     env = (os.environ.get("HIGGSFIELD_MCP_WAIT_SECONDS") or "").strip()
@@ -698,7 +708,7 @@ def _default_mcp_http_executor(
     client.initialize()
     wait_s = mcp_wait_seconds(kind if kind in _DEFAULT_MCP_WAIT else "scene")
 
-    if kind == "scene":
+    if kind == "scene" or str(kind).startswith("scene"):
         args = {
             "params": {
                 "model": payload.get("model") or "soul_cinematic",
@@ -708,9 +718,22 @@ def _default_mcp_http_executor(
             },
             "context": "Loop pipeline scene still via MCP HTTP",
         }
-        quality = payload.get("quality") or payload.get("resolution")
+        # Higher tiers cost more credits — only set when explicitly requested.
+        # Default choice-step uses 720p without quality bump (cheaper base).
+        quality = payload.get("quality")
+        resolution = payload.get("resolution")
         if quality and str(quality) in {"1.5k", "2k"}:
             args["params"]["quality"] = str(quality)
+        elif resolution and str(resolution) in {"1.5k", "2k"}:
+            args["params"]["quality"] = str(resolution)
+        elif resolution and str(resolution) in {"480p", "540p", "720p"}:
+            args["params"]["resolution"] = str(resolution)
+        seed = payload.get("seed")
+        if seed is not None:
+            try:
+                args["params"]["seed"] = int(seed)
+            except (TypeError, ValueError):
+                pass
         submitted = client.call_tool("generate_image", args, timeout=120.0)
         text = _tool_result_text(submitted)
         job_id = _first_uuid(text)
@@ -829,32 +852,45 @@ def _poll_mcp_inbox(
     )
 
 
-def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) -> dict[str, Any]:
+def _invoke_mcp(
+    kind: str,
+    payload: dict[str, Any],
+    run_dir: Path,
+    out: Path,
+    *,
+    allow_inbox_claim: bool = True,
+    inbox_key: str | None = None,
+) -> dict[str, Any]:
     """
     MCP path (never Open-API USD):
-      1) claim existing inbox result
+      1) optionally claim existing inbox result (skip when regenerating)
       2) call registered executor (default: HTTP MCP client → MCP_URL)
       3) on HTTP/auth failure: write inbox request + poll (agent bridge fallback)
     HIGGSFIELD_ALLOW_HTTP only gates the separate Open API transport, not this path.
+
+    inbox_key: separate slot (e.g. scene_option_2) so multi-option gens do not
+    reclaim the same scene.result.json and copy one image three times.
     """
     _ensure_default_mcp_executor()
+    key = (inbox_key or kind).strip() or kind
 
-    claimed = _claim_mcp_inbox(run_dir, kind, out)
-    if claimed:
-        return claimed
+    if allow_inbox_claim:
+        claimed = _claim_mcp_inbox(run_dir, key, out)
+        if claimed:
+            return claimed
 
     # Always persist the request for observability / agent fallback
-    req_path = _write_mcp_request(run_dir, kind, payload)
-    wait_s = mcp_wait_seconds(kind)
+    req_path = _write_mcp_request(run_dir, key, payload)
+    wait_s = mcp_wait_seconds(kind if kind in _DEFAULT_MCP_WAIT else "scene")
     http_errors: list[str] = []
 
     if _MCP_EXECUTOR is not None:
         try:
             result = _MCP_EXECUTOR(kind, payload)
             applied = _apply_executor_result(result, out)
-            # Mirror success into inbox for debugging / re-claim
+            # Mirror success into inbox for debugging / re-claim (unique key)
             inbox = _mcp_inbox_dir(run_dir)
-            (inbox / f"{kind}.result.json").write_text(
+            (inbox / f"{key}.result.json").write_text(
                 json.dumps(
                     {
                         "request_id": applied.get("request_id")
@@ -863,6 +899,7 @@ def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) ->
                         "result_url": applied.get("result_url"),
                         "local_path": str(out),
                         "transport": applied.get("transport") or "mcp_executor",
+                        "inbox_key": key,
                     },
                     indent=2,
                 )
@@ -873,17 +910,23 @@ def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) ->
         except McpUnavailable as exc:
             http_errors.append(str(exc))
             logger.warning(
-                "MCP-HTTP fehlgeschlagen (%s) — Inbox-Fallback: %s", kind, exc
+                "MCP-HTTP fehlgeschlagen (%s/%s) — Inbox-Fallback: %s",
+                kind,
+                key,
+                exc,
             )
         except Exception as exc:  # noqa: BLE001
             http_errors.append(f"{type(exc).__name__}: {exc}")
             logger.warning(
-                "MCP-Executor Fehler (%s) — Inbox-Fallback: %s", kind, exc
+                "MCP-Executor Fehler (%s/%s) — Inbox-Fallback: %s",
+                kind,
+                key,
+                exc,
             )
 
     # Fallback: agent / Cursor fills inbox while we poll
     try:
-        return _poll_mcp_inbox(run_dir, kind, out, wait_s=wait_s)
+        return _poll_mcp_inbox(run_dir, key, out, wait_s=wait_s)
     except McpUnavailable as exc:
         detail = f"{exc}"
         if http_errors:
@@ -895,41 +938,101 @@ def _invoke_mcp(kind: str, payload: dict[str, Any], run_dir: Path, out: Path) ->
         raise McpUnavailable(detail) from exc
 
 
+# Choice-step stills: 720p = 1 MCP credit / cheaper HTTP than 1080p (see docs/cost-mcp-vs-api.md).
+SCENE_OPTION_RESOLUTION = "720p"
+
+# Distinct framing/light cues + seeds so three real options are not identical.
+# prompt_lead is prepended (models weight the start); seed diversifies sampling.
+SCENE_OPTION_VARIANTS: tuple[tuple[str, str, int], ...] = (
+    (
+        "Warm Amber",
+        "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, "
+        "engerer Ausschnitt auf den Herd, weniger Fensterfläche. ",
+        10421,
+    ),
+    (
+        "Cooler Night",
+        "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, "
+        "weiterer Raumblick, Kamin kleiner im Bild. ",
+        20422,
+    ),
+    (
+        "Closer Fire",
+        "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger "
+        "Anker, Fensterregen nur weich im Hintergrund. ",
+        30423,
+    ),
+)
+
+
 def generate_scene_still(
     manifest: RunManifest,
     theme: Theme,
     *,
     force: bool = False,
     prefer_http: bool = False,
+    out_path: Path | None = None,
+    prompt_suffix: str = "",
+    prompt_prefix: str = "",
+    resolution: str | None = None,
+    seed: int | None = None,
+    inbox_key: str | None = None,
 ) -> Path:
-    """Generate or reuse raw/scene_still.png — MCP first, then HTTP."""
+    """Generate or reuse a scene still — MCP first, then HTTP.
+
+    Default out is raw/scene_still.png. Choice-step options pass distinct
+    out_path, prompt_prefix, seed, inbox_key and 720p resolution.
+    force=True skips reclaiming a prior inbox result (avoids identical copies).
+    """
     run_dir = Path(manifest.run_dir)
-    out = run_dir / "raw" / "scene_still.png"
+    out = Path(out_path) if out_path is not None else (run_dir / "raw" / "scene_still.png")
+    out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists() and not force:
         return out
 
     from .prompt_builder import prompts_for_generation
 
-    prompt = prompts_for_generation(run_dir, theme)["scene"]
+    base_prompt = prompts_for_generation(run_dir, theme)["scene"]
+    prefix = (prompt_prefix or "").strip()
+    suffix = (prompt_suffix or "").strip()
+    prompt = base_prompt
+    if prefix:
+        prompt = f"{prefix}{prompt}"
+    if suffix:
+        prompt = f"{prompt.rstrip()} {suffix}".strip()
+    res = (resolution or SCENE_OPTION_RESOLUTION).strip() or SCENE_OPTION_RESOLUTION
     http_model = resolve_image_model(theme)
-    mcp_payload = {
+    slot = (inbox_key or "scene").strip() or "scene"
+    mcp_payload: dict[str, Any] = {
         "model": "soul_cinematic",
         "prompt": prompt,
         "aspect_ratio": "16:9",
         "http_model": http_model,
-        "resolution": "1080p",
+        "resolution": res,
         "save_as": str(out),
+        "inbox_key": slot,
     }
-    http_payload = {
+    http_payload: dict[str, Any] = {
         "prompt": prompt,
         "aspect_ratio": "16:9",
-        "resolution": "1080p",
+        "resolution": res,
         "batch_size": 1,
         "enhance_prompt": True,
     }
+    if seed is not None:
+        mcp_payload["seed"] = int(seed)
+        http_payload["seed"] = int(seed)
 
     def via_mcp() -> Path:
-        result = _invoke_mcp("scene", mcp_payload, run_dir, out)
+        # force → never reclaim stale scene.result.json into a new option path
+        result = _invoke_mcp(
+            "scene",
+            mcp_payload,
+            run_dir,
+            out,
+            allow_inbox_claim=not force,
+            inbox_key=slot,
+        )
         request_id = str(result.get("request_id") or result.get("job_id") or "mcp-scene")
         (run_dir / "meta" / "scene_request_id.txt").write_text(
             request_id + "\n", encoding="utf-8"

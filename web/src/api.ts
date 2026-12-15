@@ -153,14 +153,14 @@ export function jobPhasesFor(
       { id: "save", label: "Speichern" },
     ];
   }
-  if (/audio|ambiente/.test(key)) {
+  if (/audio|ambiente|umgebungston/.test(key)) {
     return [
       { id: "queue", label: "Warteschlange" },
-      { id: "gen", label: "Audio erzeugen" },
+      { id: "gen", label: "Ton erzeugen" },
       { id: "save", label: "Speichern" },
     ];
   }
-  if (/draft|vorschau|preview|freigeben & draft/.test(key)) {
+  if (/draft|vorschau|preview|kurzvorschau/.test(key)) {
     return [
       { id: "queue", label: "Warteschlange" },
       { id: "render", label: "Rendern" },
@@ -168,11 +168,11 @@ export function jobPhasesFor(
       { id: "save", label: "Speichern" },
     ];
   }
-  if (/final-loop|1080/.test(key)) {
+  if (/final-loop|1080|endclip/.test(key)) {
     return [
       { id: "queue", label: "Warteschlange" },
       { id: "render", label: "1080p rendern" },
-      { id: "seam", label: "Seam-Check" },
+      { id: "seam", label: "Nahtprüfung" },
       { id: "save", label: "Speichern" },
     ];
   }
@@ -666,6 +666,21 @@ export type SceneOption = {
   url: string;
   sample?: boolean;
   is_sample?: boolean;
+  /** Changes each generate — used as mediaUrl cache-buster. */
+  cache_bust?: string | number | null;
+  seed?: number | null;
+  variant?: string | null;
+};
+
+export type AmbientAudioSource =
+  | "ffmpeg_piano"
+  | "seedance_clip"
+  | "higgsfield_seed_audio";
+
+export type AmbientAudioSourceOption = {
+  id: AmbientAudioSource;
+  label: string;
+  available: boolean;
 };
 
 export type AudioOption = {
@@ -687,6 +702,9 @@ export type ThumbOption = {
   label: string;
   url: string;
   file?: string;
+  preset?: string;
+  /** Changes each generate — mediaUrl cache-buster. */
+  cache_bust?: string | number | null;
   is_sample?: boolean;
 };
 
@@ -713,7 +731,8 @@ export type RunPayload = {
     draft_approved?: boolean | null;
     draft_error?: string | null;
     loop_final_approved?: boolean | null;
-    audio_source?: "clip" | "separate" | string | null;
+    audio_source?: "clip" | "separate" | "piano" | string | null;
+    ambient_audio_source?: AmbientAudioSource | string | null;
     finalize_mode?: string | null;
     is_sample_run?: boolean;
     allow_sample_export?: boolean;
@@ -737,6 +756,7 @@ export type RunPayload = {
     seedance?: string;
     thumbnail?: string;
   } | null;
+  assets?: Record<string, string>;
   status?: {
     stage?: string;
     scene_selected?: string | null;
@@ -745,9 +765,12 @@ export type RunPayload = {
     draft_approved?: boolean | null;
     loop_final_approved?: boolean | null;
     audio_source?: string | null;
+    ambient_audio_source?: string | null;
     finalize_mode?: string | null;
     is_sample_run?: boolean;
     allow_sample_export?: boolean;
+    has_loop?: boolean;
+    has_scene_still?: boolean;
   };
   research: {
     ok?: boolean;
@@ -879,6 +902,7 @@ export type RunPayload = {
     preview: string | null;
     draft: string | null;
     draft_seam: string | null;
+    loop?: string | null;
     music: string | null;
     music_seam: string | null;
     final_loop: string | null;
@@ -898,6 +922,14 @@ export const api = {
       access?: AccessStatus;
       openrouter_configured?: boolean;
       openrouter_default_model?: string;
+      higgsfield?: {
+        configured?: boolean;
+        seed_audio_available?: boolean;
+      };
+      ambient_audio_sources?: {
+        default: AmbientAudioSource | string;
+        options: AmbientAudioSourceOption[];
+      };
     }>("/api/health", undefined, "Zugänge prüfen…"),
   access: () =>
     request<AccessStatus>("/api/access", undefined, "Zugänge laden…"),
@@ -972,12 +1004,52 @@ export const api = {
       { method: "POST", body: JSON.stringify(body) },
       "Eigene Nische speichern…",
     ),
+  completeNicheLook: (body: {
+    keywords: string;
+    name?: string;
+    fill_name?: boolean;
+    model?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      look: string;
+      label_de?: string | null;
+      source?: string;
+      model?: string | null;
+      error?: string | null;
+      note?: string;
+      openrouter_configured?: boolean;
+    }>(
+      "/api/niches/complete-look",
+      { method: "POST", body: JSON.stringify(body) },
+      "Look vervollständigen…",
+    ),
+  deleteCustomNiche: (nicheId: string) =>
+    request<{ ok: boolean; id: string; deleted: boolean }>(
+      `/api/niches/custom/${encodeURIComponent(nicheId)}`,
+      { method: "DELETE" },
+      "Eigene Nische löschen…",
+    ),
   checkNiche: (body: { topic: string }) =>
     request<NicheCheck>(
       "/api/niches/check",
       { method: "POST", body: JSON.stringify(body) },
       "Nische prüfen…",
     ),
+  youtubeQuota: () =>
+    request<{
+      ok: boolean;
+      status: "available" | "exhausted" | "no_key" | string;
+      exhausted: boolean;
+      available: boolean;
+      message: string;
+      key_configured?: boolean;
+      source?: string;
+      day_pacific?: string;
+      http_status?: number | null;
+      error_reason?: string | null;
+      checked_at?: string | null;
+    }>("/api/youtube/quota", undefined, "YouTube-Quota…"),
   researchPreview: (body: { topic: string; force?: boolean }) =>
     request<ResearchPreview>(
       "/api/research/preview",
@@ -985,7 +1057,7 @@ export const api = {
         method: "POST",
         body: JSON.stringify({
           topic: body.topic,
-          force: body.force !== false,
+          force: body.force === true,
         }),
       },
       "Live-Recherche…",
@@ -1069,8 +1141,8 @@ export const api = {
         body: JSON.stringify(body ?? { test_mode: false, force: true }),
       },
       body?.test_mode
-        ? "Sample-Option erzeugen…"
-        : "Option generieren…",
+        ? "Beispielbilder erzeugen…"
+        : "Szenenbilder erzeugen…",
     ),
   selectScene: (runId: string, option_id: string) =>
     request<RunPayload>(
@@ -1093,11 +1165,35 @@ export const api = {
       { method: "PUT", body: JSON.stringify(body) },
       "Prompts speichern…",
     ),
-  generateAudio: (runId: string) =>
+  regeneratePrompts: (runId: string) =>
+    requestRunJob(
+      `/api/runs/${runId}/prompts/regenerate`,
+      { method: "POST" },
+      "Prompts neu erzeugen…",
+    ),
+  setAmbientAudioSource: (
+    runId: string,
+    ambient_source: AmbientAudioSource | string,
+  ) =>
+    request<RunPayload>(
+      `/api/runs/${runId}/audio/source`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ambient_source }),
+      },
+      "Audio-Quelle speichern…",
+    ),
+  generateAudio: (
+    runId: string,
+    body?: { ambient_source?: AmbientAudioSource | string },
+  ) =>
     requestRunJob(
       `/api/runs/${runId}/audio/generate`,
-      { method: "POST" },
-      "Ambiente-Audio erzeugen…",
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      },
+      "Umgebungston erzeugen…",
     ),
   approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
     approved
@@ -1107,7 +1203,7 @@ export const api = {
             method: "POST",
             body: JSON.stringify({ approved, music_gain_db }),
           },
-          "Audio freigeben & Draft bauen…",
+          "Audio freigeben und Kurzvorschau bauen…",
         )
       : request<RunPayload>(
           `/api/runs/${runId}/audio/approve`,
@@ -1129,6 +1225,12 @@ export const api = {
       { method: "POST", body: JSON.stringify({ clip_gain_db }) },
       "Clip-Lautstärke speichern…",
     ),
+  generateLoop: (runId: string) =>
+    requestRunJob(
+      `/api/runs/${runId}/loop/generate`,
+      { method: "POST" },
+      "Seedance-Clip erzeugen…",
+    ),
   generateHiggsfield: (
     runId: string,
     body?: { force_scene?: boolean; force_loop?: boolean; finalize?: boolean },
@@ -1142,7 +1244,7 @@ export const api = {
     requestRunJob(
       `/api/runs/${runId}/draft`,
       { method: "POST" },
-      "30s-Draft rendern…",
+      "Kurzvorschau rendern…",
     ),
   preview: (runId: string) =>
     requestRunJob(
@@ -1154,19 +1256,19 @@ export const api = {
     request<RunPayload>(
       `/api/runs/${runId}/preview/approve`,
       { method: "POST", body: JSON.stringify({ approved }) },
-      approved ? "Draft freigeben…" : "Draft ablehnen…",
+      approved ? "Kurzvorschau freigeben…" : "Kurzvorschau ablehnen…",
     ),
   finalLoop: (runId: string) =>
     requestRunJob(
       `/api/runs/${runId}/final-loop`,
       { method: "POST" },
-      "Final-Loop 1080p rendern…",
+      "1080p-Clip rendern…",
     ),
   approveFinalLoop: (runId: string, approved: boolean) =>
     request<RunPayload>(
       `/api/runs/${runId}/final-loop/approve`,
       { method: "POST", body: JSON.stringify({ approved }) },
-      approved ? "Final-Loop freigeben…" : "Final-Loop ablehnen…",
+      approved ? "1080p-Clip freigeben…" : "1080p-Clip ablehnen…",
     ),
   generateThumbnails: (runId: string) =>
     request<RunPayload>(
@@ -1497,10 +1599,20 @@ export type YouTubePrepare = {
   };
 };
 
-export function mediaUrl(path: string | null | undefined): string | undefined {
+/**
+ * Build a browser-fetchable media URL.
+ * Optional cacheBust (mtime / generate id) forces a fresh fetch when the
+ * same path is rewritten after Higgsfield regeneration.
+ */
+export function mediaUrl(
+  path: string | null | undefined,
+  cacheBust?: string | number | null,
+): string | undefined {
   if (!path) return undefined;
-  if (path.startsWith("http")) return path;
-  return `${API_BASE}${path}`;
+  const absolute = path.startsWith("http") ? path : `${API_BASE}${path}`;
+  if (cacheBust == null || cacheBust === "") return absolute;
+  const sep = absolute.includes("?") ? "&" : "?";
+  return `${absolute}${sep}v=${encodeURIComponent(String(cacheBust))}`;
 }
 
 /** Pipeline milestones for the global progress strip. */

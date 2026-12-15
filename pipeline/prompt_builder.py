@@ -7,10 +7,13 @@ Slot-Werte kommen von OpenRouter (kein YAML-/Theme-Prompt-Fallback).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from .models import Theme
+
+_PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 
 # Verbindliche Creator-Regeln — müssen in jedem generierten Prompt-Text stehen.
 CREATOR_SYSTEM_RULES = """\
@@ -70,11 +73,9 @@ SCENE_TEMPLATE = (
     "oder kühleres Licht — klarer Kontrast warm innen / kalt außen. "
     "Tageszeit und Licht: {licht}. "
     "Genau ein Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
-    "Wenn das Ankerobjekt Schrift zeigt: exakte deutsche Schreibweise "
-    "(z. B. „Glaube an dich selbst“, niemals „glabe“ oder englisch „self“). "
     "Die Kamera zeigt {perspektive}. "
     "Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. "
-    "Keine Personen, keine Menschen. Kein Text im Standbild (Text nur im Thumbnail)."
+    "Keine Personen, keine Menschen. Kein Text im Standbild."
 )
 
 SEEDANCE_TEMPLATE = (
@@ -89,7 +90,7 @@ SEEDANCE_TEMPLATE = (
     "Erkennbare Bewegung ist Pflicht (kein Standbild): nur {bewegte_elemente} "
     "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer. "
     "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
-    "Draft-Vorschau: 480p mit draft:true; Finalisierung später auf 1080p. "
+    "Draft-Vorschau in 480p; Finalisierung später auf 1080p. "
     + SOFT_AMBIENCE_AUDIO_RULE
     + " Gewünschte Atmosphäre: {geraeusche}. "
     + "Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt."
@@ -180,12 +181,33 @@ def enforce_hard_rules(text: str) -> str:
     return f"{body.rstrip()}{HARD_RULE_APPENDIX}"
 
 
-def fill_template(template: str, slots: dict[str, str]) -> str:
-    class _Safe(dict):
-        def __missing__(self, key: str) -> str:
-            return "{" + key + "}"
+def normalize_slots(slots: dict[str, str] | None) -> dict[str, str]:
+    """Sanitize all slot values before template fill (no trailing sentence closers)."""
+    from .llm import sanitize_prompt_slot
 
-    return template.format_map(_Safe(slots))
+    return {
+        str(k): sanitize_prompt_slot(str(v) if v is not None else "")
+        for k, v in (slots or {}).items()
+    }
+
+
+def fill_template(template: str, slots: dict[str, str]) -> str:
+    """
+    Fill placeholders. Missing keys raise — never leave raw ``{slot}`` residue.
+    Slot values are sanitized first so template punctuation does not double up.
+    """
+    clean = normalize_slots(slots)
+    try:
+        out = template.format_map(clean)
+    except KeyError as exc:
+        raise ValueError(f"Template-Platzhalter fehlt im Slot-Dict: {exc}") from exc
+    leftover = _PLACEHOLDER_RE.findall(out)
+    if leftover:
+        raise ValueError(f"Unersetzte Platzhalter im Prompt: {', '.join(leftover)}")
+    # Collapse accidental double sentence closers if a slot slipped through dirty.
+    out = re.sub(r"\.{2,}", ".", out)
+    out = re.sub(r"\s{2,}", " ", out)
+    return out.strip()
 
 
 def build_prompts(
@@ -201,7 +223,7 @@ def build_prompts(
     """
     topic_s = _norm(topic)
     look_s = _norm(look)
-    from .llm import generate_prompt_slots
+    from .llm import generate_prompt_slots, sanitize_prompt_slot
 
     if not use_llm_slots:
         raise RuntimeError("Prompt-Bau ohne LLM ist deaktiviert (kein YAML-Fallback).")
@@ -213,9 +235,16 @@ def build_prompts(
             or "OpenRouter konnte keine Prompt-Slots erzeugen (kein YAML-Fallback)."
         )
 
-    slots = dict(llm.get("slots") or {})
-    topic_out = _norm(llm.get("topic")) or topic_s or slots.get("thema") or "Loop"
-    look_out = _norm(llm.get("look")) or look_s or slots.get("look") or ""
+    slots = normalize_slots(dict(llm.get("slots") or {}))
+    topic_out = (
+        sanitize_prompt_slot(llm.get("topic"))
+        or topic_s
+        or slots.get("thema")
+        or "Loop"
+    )
+    look_out = (
+        sanitize_prompt_slot(llm.get("look")) or look_s or slots.get("look") or ""
+    )
     slots["thema"] = topic_out
     slots["look"] = look_out
 

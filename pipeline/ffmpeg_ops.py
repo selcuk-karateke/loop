@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +44,9 @@ def run_with_progress(
     """
     Run ffmpeg with -progress pipe:1 and report out_time seconds via on_progress.
     Callers should not already include -progress / -nostats.
+
+    stderr is drained on a side thread so a full pipe buffer cannot deadlock
+    ffmpeg while we only read stdout progress lines.
     """
     if on_progress is None:
         return run(cmd, check=check)
@@ -62,6 +66,23 @@ def run_with_progress(
         bufsize=1,
     )
     assert proc.stdout is not None
+    assert proc.stderr is not None
+
+    stderr_chunks: list[str] = []
+
+    def _drain_stderr() -> None:
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_chunks.append(chunk)
+        except Exception:  # noqa: BLE001 — drain must not raise into encode path
+            pass
+
+    drain = threading.Thread(target=_drain_stderr, name="ffmpeg-stderr-drain", daemon=True)
+    drain.start()
+
     last_emit = 0.0
     done_s = 0.0
     try:
@@ -95,10 +116,12 @@ def run_with_progress(
                 on_progress(done_s, duration_seconds)
             except Exception:  # noqa: BLE001 — progress must never break encode
                 pass
-        stderr = proc.stderr.read() if proc.stderr else ""
         code = proc.wait()
+        drain.join(timeout=5.0)
+        stderr = "".join(stderr_chunks)
     except Exception:
         proc.kill()
+        drain.join(timeout=2.0)
         raise
 
     if check and code != 0:
@@ -1157,40 +1180,48 @@ def make_thumbnail_variant(
     scene: Path,
     out_path: Path,
     *,
-    text: str,
-    warmth: float = 0.08,
-    contrast: float = 1.12,
-    saturation: float = 1.18,
+    preset: str = "warm",
+    text: str = "",
+    warmth: float | None = None,
+    contrast: float | None = None,
+    saturation: float | None = None,
 ) -> Path:
     """
-    Creator Titelbild: Szenenbild + Wärme/Kontrast + 2–4 Wörter Text.
-    Local ffmpeg path — same look even without a fresh Higgsfield call.
+    Creator Titelbild-Variante aus dem Szenenbild — ohne Text-Overlay.
+
+    Presets (visuell unterschiedlich):
+      warm     — wärmere Farbtemperatur
+      contrast — erhöhter Kontrast
+      close    — Crop/Zoom Richtung Bildmitte (nah)
     """
-    ffmpeg, _ = require_ffmpeg()
+    _ = (text, warmth, contrast, saturation)  # legacy kwargs; no text overlays
+    ffmpeg, _probe = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    # Escape drawtext specials
-    safe = (
-        (text or "")
-        .strip()
-        .replace("\\", "\\\\")
-        .replace(":", "\\:")
-        .replace("'", "\\'")
-    )
-    filters = [
-        "scale=1280:720:force_original_aspect_ratio=decrease",
-        "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
-        f"eq=contrast={contrast}:saturation={saturation}:brightness={warmth}",
-        "colorbalance=rs=0.06:gs=0.02:bs=-0.04",
-    ]
-    font = _find_drawtext_font()
-    if safe:
-        fontfile = f":fontfile={font}" if font else ""
-        filters.append(
-            "drawtext="
-            f"text='{safe}'{fontfile}:"
-            "fontsize=72:fontcolor=white:borderw=4:bordercolor=black@0.65:"
-            "x=(w-text_w)/2:y=h*0.78"
-        )
+    key = (preset or "warm").strip().lower()
+    if key in ("kontrast", "b", "contrast"):
+        # Full frame, punched contrast / slightly cooler midtones
+        filters = [
+            "scale=1280:720:force_original_aspect_ratio=decrease",
+            "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+            "eq=contrast=1.38:saturation=0.92:brightness=-0.03",
+            "colorbalance=rs=0.02:gs=0.0:bs=0.04:rm=0.0:bm=0.03",
+        ]
+    elif key in ("nah", "close", "c", "zoom"):
+        # Zoom toward center (~40% tighter), then grade lightly
+        filters = [
+            "scale=1920:1080:force_original_aspect_ratio=increase",
+            "crop=1280:720",
+            "eq=contrast=1.10:saturation=1.08:brightness=0.01",
+            "colorbalance=rs=0.04:gs=0.01:bs=-0.02",
+        ]
+    else:
+        # warm (default): amber bias, softer contrast
+        filters = [
+            "scale=1280:720:force_original_aspect_ratio=decrease",
+            "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+            "eq=contrast=1.06:saturation=1.18:brightness=0.05",
+            "colorbalance=rs=0.16:gs=0.06:bs=-0.12:rm=0.10:gm=0.03:bm=-0.08",
+        ]
     run(
         [
             ffmpeg,

@@ -146,8 +146,12 @@ def _ffmpeg_ok() -> bool:
         return False
 
 
-def access_status(*, probe_youtube: bool = True) -> dict[str, Any]:
-    """Return which pipeline accesses are set — never include secret values."""
+def access_status(*, probe_youtube: bool = False) -> dict[str, Any]:
+    """
+    Return which pipeline accesses are set — never include secret values.
+    Default: no YouTube search.list probe (quota). Pass probe_youtube=True
+    only for an intentional live check.
+    """
     load_project_env()
     items: list[dict[str, Any]] = []
     for spec in _ACCESS_DEFS:

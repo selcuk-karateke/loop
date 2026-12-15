@@ -1,0 +1,27 @@
+---
+description: Titelbild-Text-Overlay — optional, nie Auto-Phrasen; textfrei ist Loop-Standard
+alwaysApply: true
+---
+
+# Titelbild-Text-Overlay (Loop)
+
+Verbindlich für Thumbnail-/Titelbild-Generierung und UI (alle zukünftigen Runs).
+
+## Standard
+
+**Textfrei** ist die bewusste Loop-Standard-Entscheidung. Kein Pflicht-Overlay auf dem Titelbild.
+
+## Wenn Text
+
+Nur dann, und nur so:
+
+- genau **2–4 Wörter**
+- **themenbezogen**
+- **gut lesbar**
+- **manuell gewählt** (Creator / Nutzer)
+
+## Nicht tun
+
+- Auto-Phrasen aufs Thumbnail legen (z. B. „Tiefschlaf jetzt“, „Ruhige Nacht“, Topic-String als Overlay)
+- Langen Video-Titel oder Untertitel-Stil als Overlay erzwingen
+- Text-Overlays still in `make_thumbnail_variant` / Generate-Pfad wieder einbauen ohne explizite Nutzerwahl

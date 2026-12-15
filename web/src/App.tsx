@@ -4,8 +4,21 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Gauge,
+  Layers,
+  Plug,
+  Plus,
+  Sparkles,
+  SquarePlus,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   api,
   clearActivityError,
@@ -15,6 +28,8 @@ import {
   setActivityError,
   subscribeActivity,
   type AccessStatus,
+  type AmbientAudioSource,
+  type AmbientAudioSourceOption,
   type AudioOption,
   type Niche,
   type ResearchPreview,
@@ -24,6 +39,49 @@ import {
   type YouTubePrepare,
   type YouTubePublishResult,
 } from "./api";
+
+const DEFAULT_AMBIENT_AUDIO_SOURCE: AmbientAudioSource = "ffmpeg_piano";
+
+const AMBIENT_SOURCE_FALLBACK: AmbientAudioSourceOption[] = [
+  {
+    id: "ffmpeg_piano",
+    label: "FFmpeg-Klavier",
+    available: true,
+  },
+  {
+    id: "seedance_clip",
+    label: "Seedance-Clip (Video-Tonspur)",
+    available: true,
+  },
+  {
+    id: "higgsfield_seed_audio",
+    label: "Higgsfield Seed Audio",
+    available: false,
+  },
+];
+
+function normalizeAmbientSource(
+  value: string | null | undefined,
+): AmbientAudioSource {
+  if (
+    value === "seedance_clip" ||
+    value === "higgsfield_seed_audio" ||
+    value === "ffmpeg_piano"
+  ) {
+    return value;
+  }
+  return DEFAULT_AMBIENT_AUDIO_SOURCE;
+}
+
+function ambientSourceBlurb(source: AmbientAudioSource): string {
+  if (source === "seedance_clip") {
+    return "Umgebungston aus dem Seedance-Video (plus leiser Klavier-Layer).";
+  }
+  if (source === "higgsfield_seed_audio") {
+    return "Umgebungston über Higgsfield Seed Audio.";
+  }
+  return "Umgebungston = FFmpeg-Klavier (music_bed.profile.json).";
+}
 import { ActivityLog } from "./chrome/ActivityLog";
 import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
@@ -33,8 +91,8 @@ const STAGES = [
   { id: 2, title: "Recherche" },
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
-  { id: 5, title: "30s-Draft" },
-  { id: 6, title: "Final + Full" },
+  { id: 5, title: "Kurzvorschau" },
+  { id: 6, title: "Endclip & Langvideo" },
   { id: 7, title: "Ausgabe" },
 ] as const;
 
@@ -52,6 +110,54 @@ function clampWizardStep(raw: unknown): number {
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n)) return 1;
   return Math.min(7, Math.max(1, n));
+}
+
+/** Seedance / draft gate: raw loop must exist after scene pick. */
+function runHasLoop(run: RunPayload | null | undefined): boolean {
+  if (!run) return false;
+  if (run.status?.has_loop) return true;
+  if (run.urls?.loop) return true;
+  if (run.assets?.loop) return true;
+  return false;
+}
+
+/**
+ * Stepper unlock rules — no free jump past unfinished gates.
+ * 4 needs scene + loop video; later steps need prior approvals.
+ */
+function stepUnlocked(stepId: number, run: RunPayload | null): boolean {
+  if (stepId <= 1) return true;
+  if (!run) return false;
+  if (stepId === 2 || stepId === 3) return true;
+  const w = run.wizard ?? {};
+  // Cascading gates: later steps require earlier artefacts + approvals.
+  const sceneReady = Boolean(w.scene_selected) && runHasLoop(run);
+  if (stepId === 4) return sceneReady;
+  if (stepId === 5) return sceneReady && w.audio_approved === true;
+  if (stepId === 6) {
+    return sceneReady && w.audio_approved === true && w.preview_approved === true;
+  }
+  if (stepId === 7) {
+    return (
+      sceneReady &&
+      w.audio_approved === true &&
+      w.preview_approved === true &&
+      (w.loop_final_approved === true || Boolean(run.urls?.full))
+    );
+  }
+  return false;
+}
+
+/** Clamp resume/nav target to the furthest unlocked step. */
+function clampToUnlockedStep(
+  wanted: number,
+  run: RunPayload | null,
+): number {
+  const target = clampWizardStep(wanted);
+  for (let s = target; s >= 1; s -= 1) {
+    if (stepUnlocked(s, run)) return s;
+  }
+  return 1;
 }
 
 function nicheIdFromRun(run: RunPayload): string | null {
@@ -91,15 +197,15 @@ function friendlyDraftError(raw: string): string {
     /raw\/loop\.mp4|Video-Loop|Videoloop|Seedance-Videoloop fehlt/i.test(msg)
   ) {
     return (
-      "Seedance-Videoloop fehlt — meist MCP-Timeout (Inbox wartet auf Result) " +
-      "oder Higgsfield nicht verbunden. Unter Verbindungen MCP autorisieren, " +
-      "dann „Ambiente-Audio erzeugen“ erneut — oder Testmodus für Sample-Loop."
+      "Seedance-Videoclip fehlt — oft MCP-Timeout oder Higgsfield nicht verbunden. " +
+      "Unter Verbindungen MCP autorisieren, dann „Umgebungston erzeugen“ erneut — " +
+      "oder Testmodus mit Beispielclip."
     );
   }
   if (/MCP-Job .+ Timeout|MCP-Timeout|mcp_inbox/i.test(msg)) {
     return (
       "Seedance per MCP abgelaufen (Timeout/Inbox). " +
-      "Kein reiner UI-Fehler — Higgsfield-MCP verbinden oder Inbox-Result ablegen."
+      "Higgsfield-MCP verbinden oder Inbox-Result ablegen."
     );
   }
   return msg.replace(/^Audio ok,\s*/i, "");
@@ -174,6 +280,13 @@ export default function App() {
   const [topicPreview, setTopicPreview] = useState<ResearchPreview | null>(
     null,
   );
+  const [ytQuota, setYtQuota] = useState<{
+    status: string;
+    exhausted: boolean;
+    available: boolean;
+    message: string;
+    key_configured?: boolean;
+  } | null>(null);
   const [topicAccepted, setTopicAccepted] = useState(false);
   const [run, setRun] = useState<RunPayload | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -187,6 +300,8 @@ export default function App() {
   const jobPollAbortRef = useRef<AbortController | null>(null);
   /** Immediate UI label — set with flushSync on click, before any await. */
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  /** Bust browser cache for scene cards after Szenenbilder erzeugen. */
+  const [sceneMediaBust, setSceneMediaBust] = useState(() => Date.now());
 
   const busy = Boolean(pendingAction) || activity.busy || jobBusy;
   const error = localError || activity.lastError;
@@ -210,6 +325,11 @@ export default function App() {
     thumbnail_selected?: string | null;
   } | null>(null);
   const [musicGainDb, setMusicGainDb] = useState<number | null>(null);
+  const [ambientAudioSource, setAmbientAudioSource] =
+    useState<AmbientAudioSource>(DEFAULT_AMBIENT_AUDIO_SOURCE);
+  const [ambientSourceOptions, setAmbientSourceOptions] = useState<
+    AmbientAudioSourceOption[]
+  >(AMBIENT_SOURCE_FALLBACK);
   const [access, setAccess] = useState<AccessStatus | null>(null);
   const [testMode, setTestMode] = useState(false);
   const [mainPanel, setMainPanel] = useState<"pipeline" | "connections">(
@@ -280,6 +400,11 @@ export default function App() {
           setMinutes(h.full_minutes_default);
         }
         if (h.access) setAccess(h.access);
+        const opts = h.ambient_audio_sources?.options;
+        if (Array.isArray(opts) && opts.length > 0) {
+          setAmbientSourceOptions(opts);
+        }
+        // Selected source comes from the run; only keep DEFAULT until resume/create.
       })
       .catch((e: Error) => setLocalError(e.message));
     api.access().then(setAccess).catch(() => {
@@ -301,10 +426,16 @@ export default function App() {
           setSelectedNicheId(nicheIdFromRun(latest));
           setTopicAccepted(Boolean((latest.topic || "").trim()));
           setTopicPreview(null);
-          const resumeStep = clampWizardStep(latest.wizard?.step);
+          const resumeStep = clampToUnlockedStep(
+            latest.wizard?.step ?? 1,
+            latest,
+          );
           setStep(resumeStep);
           const gain = latest.wizard?.music_gain_db;
           if (typeof gain === "number") setMusicGainDb(gain);
+          setAmbientAudioSource(
+            normalizeAmbientSource(latest.wizard?.ambient_audio_source),
+          );
 
           const fullJob = latest.wizard?.full_job_id;
           if (!fullJob || resumeStep < 6) return;
@@ -322,7 +453,7 @@ export default function App() {
                   : 60;
             setJobProgress(pct);
             setJobProgressStep(
-              job.progress_step || job.step || "Final-Mix läuft",
+              job.progress_step || job.step || "Langvideo-Mix läuft",
             );
           });
         })
@@ -357,6 +488,12 @@ export default function App() {
       });
   }, [niches.length]);
 
+  // Quota-Schätzung im Recherche-Schritt (kein search.list)
+  useEffect(() => {
+    if (step !== 2) return;
+    void api.youtubeQuota().then(setYtQuota).catch(() => setYtQuota(null));
+  }, [step]);
+
   const clearForNewRun = () => {
     try {
       sessionStorage.setItem(SKIP_PREFERRED_RESUME_KEY, "1");
@@ -384,6 +521,7 @@ export default function App() {
 
   const goToStep = (id: number) => {
     if (busy) return;
+    if (!stepUnlocked(id, run)) return;
     setStep(id);
     if (!run) {
       void api
@@ -403,6 +541,9 @@ export default function App() {
           setTopicPreview(null);
           const gain = latest.wizard?.music_gain_db;
           if (typeof gain === "number") setMusicGainDb(gain);
+          setAmbientAudioSource(
+            normalizeAmbientSource(latest.wizard?.ambient_audio_source),
+          );
         })
         .catch(() =>
           setLocalError("Kein vorhandener Run — zuerst Schritt 1 starten."),
@@ -474,7 +615,7 @@ export default function App() {
           const failStep =
             job.progress_step || job.step || "Langvideo fehlgeschlagen";
           setJobProgressStep(failStep);
-          const msg = job.error ?? "Full-Render fehlgeschlagen";
+          const msg = job.error ?? "Langvideo fehlgeschlagen";
           setLocalError(msg);
           setActivityError(msg, failStep);
           stopPoll();
@@ -547,7 +688,7 @@ export default function App() {
                 : 60;
           setJobProgress(pct);
           setJobProgressStep(
-            job.progress_step || job.step || "Final-Mix läuft",
+            job.progress_step || job.step || "Langvideo-Mix läuft",
           );
         }
       })
@@ -794,7 +935,7 @@ export default function App() {
         setYtResult(res.youtube);
         if (res.youtube.thumbnail_set === false && res.youtube.thumbnail_error) {
           setLocalError(
-            `Upload ok, Thumbnail fehlgeschlagen: ${res.youtube.thumbnail_error}`,
+            `Upload ok, Titelbild fehlgeschlagen: ${res.youtube.thumbnail_error}`,
           );
         } else {
           setLocalError(null);
@@ -814,10 +955,12 @@ export default function App() {
   const thumbOptions: ThumbOption[] =
     run?.wizard?.thumbnail_options ?? output?.thumbnail_options ?? [];
 
+  const hasLoop = runHasLoop(run);
+
   const canNext = useMemo(() => {
     if (!run) return step === 1;
     const w = run.wizard ?? {};
-    if (step === 3) return Boolean(w.scene_selected);
+    if (step === 3) return Boolean(w.scene_selected) && runHasLoop(run);
     if (step === 4) return w.audio_approved === true;
     if (step === 5) return w.preview_approved === true;
     if (step === 6) return w.loop_final_approved === true;
@@ -910,8 +1053,16 @@ export default function App() {
         test_mode: testMode,
         force: true,
       });
+      setSceneMediaBust(Date.now());
       setRun(updated);
-    }, testMode ? "Sample-Option erzeugen…" : "Option generieren…");
+    }, testMode ? "Beispielbilder erzeugen…" : "Szenenbilder erzeugen…");
+
+  const regenPrompts = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.regeneratePrompts(run.run_id);
+      setRun(updated);
+    }, "Prompts neu erzeugen…");
 
   const pickScene = (id: string) =>
     wrap(async () => {
@@ -920,11 +1071,34 @@ export default function App() {
       setRun(updated);
     }, "Szene speichern…");
 
+  const genLoop = () =>
+    wrap(async () => {
+      if (!run) return;
+      const updated = await api.generateLoop(run.run_id);
+      setRun(updated);
+    }, "Seedance-Clip erzeugen…");
+
+  const pickAmbientSource = (source: AmbientAudioSource) =>
+    wrap(async () => {
+      if (!run) return;
+      setAmbientAudioSource(source);
+      const updated = await api.setAmbientAudioSource(run.run_id, source);
+      setRun(updated);
+      setAmbientAudioSource(
+        normalizeAmbientSource(updated.wizard?.ambient_audio_source ?? source),
+      );
+    }, "Tonquelle speichern…");
+
   const genAudio = () =>
     wrap(async () => {
       if (!run) return;
-      const updated = await api.generateAudio(run.run_id);
+      const updated = await api.generateAudio(run.run_id, {
+        ambient_source: ambientAudioSource,
+      });
       setRun(updated);
+      setAmbientAudioSource(
+        normalizeAmbientSource(updated.wizard?.ambient_audio_source),
+      );
       const gain = (updated.wizard as { music_gain_db?: number }).music_gain_db;
       if (typeof gain === "number") setMusicGainDb(gain);
       else {
@@ -935,7 +1109,7 @@ export default function App() {
           setMusicGainDb(musicOpt.gain_db);
         }
       }
-    }, "Ambiente-Audio erzeugen…");
+    }, "Umgebungston erzeugen…");
 
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
@@ -956,14 +1130,16 @@ export default function App() {
         const raw = e instanceof Error ? e.message : String(e);
         throw new Error(friendlyDraftError(raw));
       }
-    }, approved ? "Audio freigeben & Draft bauen…" : "Audio ablehnen…");
+    }, approved
+      ? "Audio freigeben und Kurzvorschau bauen…"
+      : "Audio ablehnen…");
 
   const makePreview = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.draft(run.run_id);
       setRun(updated);
-    }, "30s-Draft rendern…");
+    }, "Kurzvorschau rendern…");
 
   const decidePreview = (approved: boolean) =>
     wrap(async () => {
@@ -971,18 +1147,18 @@ export default function App() {
       const updated = await api.approvePreview(run.run_id, approved);
       setRun(updated);
       if (!approved) {
-        setLocalError("Draft abgelehnt — Schritt bleibt offen.");
+        setLocalError("Kurzvorschau abgelehnt — Schritt bleibt offen.");
         return;
       }
       setStep(6);
-    }, approved ? "Draft freigeben…" : "Draft ablehnen…");
+    }, approved ? "Kurzvorschau freigeben…" : "Kurzvorschau ablehnen…");
 
   const makeFinalLoop = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.finalLoop(run.run_id);
       setRun(updated);
-    }, "Final-Loop 1080p rendern…");
+    }, "1080p-Clip rendern…");
 
   const decideFinalLoop = (approved: boolean) =>
     wrap(async () => {
@@ -990,8 +1166,8 @@ export default function App() {
       const updated = await api.approveFinalLoop(run.run_id, approved);
       setRun(updated);
       if (!approved)
-        setLocalError("Final-Loop abgelehnt — Schritt bleibt offen.");
-    }, approved ? "Final-Loop freigeben…" : "Final-Loop ablehnen…");
+        setLocalError("1080p-Clip abgelehnt — Schritt bleibt offen.");
+    }, approved ? "1080p-Clip freigeben…" : "1080p-Clip ablehnen…");
 
   const startFull = () =>
     wrap(async () => {
@@ -1009,7 +1185,7 @@ export default function App() {
             ? res.job.progress
             : 60;
       setJobProgress(pct);
-      setJobProgressStep(res.job.progress_step || "Final-Mix vorbereiten");
+      setJobProgressStep(res.job.progress_step || "Langvideo-Mix vorbereiten");
     }, "Langvideo starten…");
 
   const pickThumb = (id: string) =>
@@ -1073,7 +1249,7 @@ export default function App() {
               className="text-left disabled:opacity-40"
             >
               <p className="font-heading text-sm font-semibold tracking-tight md:text-base">
-                Loop Studio{" "}
+                Loop{" "}
                 <span className="ml-1 align-middle rounded-full bg-panel px-2 py-0.5 text-[10px] font-medium text-ash ring-1 ring-mist/15">
                   Live
                 </span>
@@ -1100,9 +1276,12 @@ export default function App() {
               data-testid="new-run-btn"
               disabled={busy}
               onClick={() => clearForNewRun()}
-              className="rounded-lg bg-panel px-3 py-1.5 text-xs font-medium text-ash ring-1 ring-mist/15 transition hover:text-mist disabled:opacity-40"
+              title="Neuer Run"
+              aria-label="Neuer Run"
+              className="inline-flex items-center justify-center rounded-lg bg-panel p-2 text-ash ring-1 ring-mist/15 transition hover:text-mist disabled:opacity-40"
             >
-              Neuer Run
+              <SquarePlus className="size-4" aria-hidden />
+              <span className="sr-only">Neuer Run</span>
             </button>
             <ServicesMenu
               access={access}
@@ -1119,13 +1298,16 @@ export default function App() {
                 setServicesOpen(false);
                 setMainPanel("connections");
               }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+              title="Verbindungen"
+              aria-label="Verbindungen"
+              className={`inline-flex items-center justify-center rounded-lg p-2 transition disabled:opacity-40 ${
                 mainPanel === "connections"
                   ? "bg-ember text-ink"
                   : "bg-panel text-ash ring-1 ring-mist/15 hover:text-mist"
               }`}
             >
-              Verbindungen
+              <Plug className="size-4" aria-hidden />
+              <span className="sr-only">Verbindungen</span>
             </button>
           </div>
         </div>
@@ -1162,8 +1344,15 @@ export default function App() {
                     >
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !stepUnlocked(s.id, run)}
                         aria-current={isCurrent ? "step" : undefined}
+                        title={
+                          stepUnlocked(s.id, run)
+                            ? undefined
+                            : s.id === 4
+                              ? "Zuerst Szene wählen und Videoclip erzeugen"
+                              : "Vorherigen Schritt abschließen"
+                        }
                         onClick={() => {
                           setMainPanel("pipeline");
                           goToStep(s.id);
@@ -1352,20 +1541,23 @@ export default function App() {
           </section>
         ) : null}
         {mainPanel === "pipeline" && step === 1 && (
-          <section
-            className="mx-auto w-full max-w-5xl space-y-6 py-8"
-            data-testid="step-1-thema"
+          <StepShell
+            stepId={1}
+            title="Thema & Nische"
+            description="Nische wählen (Katalog oder eigene), Thema setzen, nehmen — Look kommt aus der gewählten Nische."
+            status={
+              run
+                ? "Run gestartet"
+                : selectedNicheId && topic.trim()
+                  ? topicAccepted
+                    ? "Bereit"
+                    : "Thema gesetzt"
+                  : selectedNicheId
+                    ? "Nische gewählt"
+                    : "Offen"
+            }
+            testId="step-1-thema"
           >
-            <div>
-              <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Thema & Nische
-              </h1>
-              <p className="mt-2 text-sm text-ash">
-                Nische wählen (Katalog oder eigene), Thema setzen, nehmen —
-                Look kommt aus der gewählten Nische.
-              </p>
-            </div>
-
             {error ? (
               <div className="job-error" role="alert">
                 <p className="text-sm text-red-100">{error}</p>
@@ -1391,11 +1583,29 @@ export default function App() {
                     data-testid="add-custom-niche-btn"
                     disabled={busy}
                     onClick={() => setShowCustomNicheForm((v) => !v)}
-                    className="rounded-md border border-mist/25 px-3 py-1.5 text-xs text-mist hover:border-ember/50 disabled:opacity-40"
+                    title={
+                      showCustomNicheForm
+                        ? "Formular schließen"
+                        : "Eigene Nische"
+                    }
+                    aria-label={
+                      showCustomNicheForm
+                        ? "Formular schließen"
+                        : "Eigene Nische"
+                    }
+                    aria-pressed={showCustomNicheForm}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-ember/40 bg-ember/10 px-2.5 py-1.5 text-xs text-mist hover:border-ember/60 disabled:opacity-40"
                   >
-                    {showCustomNicheForm
-                      ? "Formular schließen"
-                      : "Eigene Nische"}
+                    {showCustomNicheForm ? (
+                      <X className="size-3.5 shrink-0" aria-hidden />
+                    ) : (
+                      <Plus className="size-3.5 shrink-0" aria-hidden />
+                    )}
+                    <span className="hidden sm:inline">
+                      {showCustomNicheForm
+                        ? "Schließen"
+                        : "Eigene Nische"}
+                    </span>
                   </button>
                 </div>
                 {showCustomNicheForm ? (
@@ -1450,14 +1660,50 @@ export default function App() {
                       />
                     </label>
                     <label className="block space-y-1.5">
-                      <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                        Look
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-xs uppercase tracking-[0.18em] text-ash">
+                          Look
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="custom-niche-complete-look"
+                          disabled={busy || !customNicheLook.trim()}
+                          className="rounded-md border border-mist/20 px-2 py-0.5 text-[11px] font-medium text-mist disabled:opacity-40"
+                          onClick={() => {
+                            const keywords = customNicheLook.trim();
+                            if (!keywords) return;
+                            const fillName = !customNicheLabel.trim();
+                            void wrap(async () => {
+                              const res = await api.completeNicheLook({
+                                keywords,
+                                name: customNicheLabel.trim() || undefined,
+                                fill_name: fillName,
+                              });
+                              if (!res.ok || !res.look?.trim()) {
+                                throw new Error(
+                                  res.error ||
+                                    "Look-Vervollständigung fehlgeschlagen",
+                                );
+                              }
+                              setCustomNicheLook(res.look.trim());
+                              if (
+                                fillName &&
+                                res.label_de &&
+                                res.label_de.trim()
+                              ) {
+                                setCustomNicheLabel(res.label_de.trim());
+                              }
+                            }, "Look vervollständigen…");
+                          }}
+                        >
+                          Vervollständigen
+                        </button>
                       </span>
                       <textarea
                         className="min-h-[4.5rem] w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
                         value={customNicheLook}
                         data-testid="custom-niche-look"
-                        placeholder="Szene / Licht / keine Personen…"
+                        placeholder="Stichworte, z. B. zwei Monitore, Ananas, PC…"
                         required
                         onChange={(e) => setCustomNicheLook(e.target.value)}
                       />
@@ -1521,40 +1767,95 @@ export default function App() {
                     {niches.map((n) => {
                       const active = selectedNicheId === n.id;
                       const isCustom = Boolean(n.custom || n.source === "custom");
+                      const lookLine = (n.default_look || "").trim();
                       return (
-                        <button
+                        <div
                           key={n.id}
-                          type="button"
-                          data-testid={`niche-card-${n.id}`}
-                          disabled={busy}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSelectedNicheId(n.id);
-                            if (n.default_look) setLook(n.default_look);
-                            setTopicAccepted(false);
-                          }}
-                          className={`min-h-[6.5rem] rounded-xl border px-4 py-4 text-left transition disabled:opacity-40 ${
+                          className={`relative min-h-[6.5rem] rounded-xl border transition ${
                             active
                               ? "border-ember bg-ember/15 ring-2 ring-ember/40"
                               : "border-mist/15 bg-panel/50 hover:border-ember/40"
                           }`}
                         >
-                          <span className="flex items-start justify-between gap-2">
-                            <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
-                              {n.label_de}
+                          <button
+                            type="button"
+                            data-testid={`niche-card-${n.id}`}
+                            disabled={busy}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setSelectedNicheId(n.id);
+                              if (n.default_look) setLook(n.default_look);
+                              const nicheTopic = (n.default_topic || "").trim();
+                              if (nicheTopic) {
+                                setTopic(nicheTopic);
+                                setTopicPreview(null);
+                              }
+                              setTopicAccepted(false);
+                            }}
+                            className="w-full rounded-xl px-4 py-4 text-left disabled:opacity-40"
+                          >
+                            <span className="flex items-start justify-between gap-2">
+                              <span className="flex min-w-0 items-start gap-2">
+                                {isCustom ? (
+                                  <Sparkles
+                                    className="mt-0.5 size-4 shrink-0 text-ember"
+                                    aria-hidden
+                                  />
+                                ) : (
+                                  <Layers
+                                    className="mt-0.5 size-4 shrink-0 text-ash"
+                                    aria-hidden
+                                  />
+                                )}
+                                <span className="block font-heading text-base font-semibold text-mist sm:text-lg">
+                                  {n.label_de}
+                                </span>
+                              </span>
+                              {isCustom ? (
+                                <span
+                                  className="shrink-0 pr-7 text-[10px] uppercase tracking-[0.14em] text-ash"
+                                  title="Eigene Nische"
+                                >
+                                  Eigen
+                                </span>
+                              ) : null}
                             </span>
-                            {isCustom ? (
-                              <span className="shrink-0 text-[10px] uppercase tracking-[0.14em] text-ash">
-                                Eigen
+                            {lookLine ? (
+                              <span className="mt-2 block line-clamp-2 text-sm leading-snug text-ash">
+                                {lookLine}
+                              </span>
+                            ) : n.notes_de ? (
+                              <span className="mt-2 block line-clamp-2 text-sm leading-snug text-ash">
+                                {n.notes_de}
                               </span>
                             ) : null}
-                          </span>
-                          {n.notes_de ? (
-                            <span className="mt-2 block text-sm leading-snug text-ash">
-                              {n.notes_de}
-                            </span>
+                          </button>
+                          {isCustom ? (
+                            <button
+                              type="button"
+                              data-testid={`niche-delete-${n.id}`}
+                              disabled={busy}
+                              title="Eigene Nische löschen"
+                              aria-label={`Nische ${n.label_de} löschen`}
+                              className="absolute right-2 top-2 rounded-md p-1.5 text-ash hover:bg-mist/10 hover:text-ember disabled:opacity-40"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void wrap(async () => {
+                                  await api.deleteCustomNiche(n.id);
+                                  setNiches((prev) =>
+                                    prev.filter((x) => x.id !== n.id),
+                                  );
+                                  if (selectedNicheId === n.id) {
+                                    setSelectedNicheId(null);
+                                  }
+                                }, "Eigene Nische löschen…");
+                              }}
+                            >
+                              <Trash2 className="size-3.5" aria-hidden />
+                            </button>
                           ) : null}
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1644,7 +1945,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </section>
+          </StepShell>
         )}
 
         {step > 1 && !run ? (
@@ -1652,19 +1953,133 @@ export default function App() {
         ) : null}
 
         {mainPanel === "pipeline" && step === 2 && run && (
-          <section
-            className="mx-auto w-full max-w-3xl animate-rise space-y-6 py-6"
-            data-testid="step-2-research"
+          <StepShell
+            stepId={2}
+            title="Recherche"
+            description="Nische und Thema prüfen, dann Recherche starten — kein automatischer Abruf."
+            status={
+              (run.research.items ?? []).length > 0
+                ? `${(run.research.items ?? []).length} Treffer`
+                : "Offen"
+            }
+            testId="step-2-research"
           >
-            <div>
-              <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                2 · Recherche
-              </h1>
-              <p className="mt-2 text-sm text-ash">
-                Live-Recherche für „{run.topic}“.
+            {(() => {
+              const nicheFromRun =
+                niches.find((n) => n.id === (selectedNicheId || nicheIdFromRun(run))) ??
+                null;
+              const nicheLabel =
+                nicheFromRun?.label_de ||
+                run.niche?.matched_label_de ||
+                run.niche?.recommended_label_de ||
+                selectedNicheId ||
+                "—";
+              const topicLine = (run.topic || topic || "").trim() || "—";
+              const lookLine = (
+                run.look ||
+                look ||
+                nicheFromRun?.default_look ||
+                ""
+              ).trim();
+              return (
+                <div
+                  className="space-y-3 rounded-xl border border-mist/15 bg-panel/50 p-4"
+                  data-testid="research-confirm-preview"
+                >
+                  <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                    Vorschau — bitte bestätigen
+                  </p>
+                  <dl className="grid gap-2 text-sm sm:grid-cols-3">
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.14em] text-ash">
+                        Nische
+                      </dt>
+                      <dd className="mt-0.5 font-medium text-mist">{nicheLabel}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.14em] text-ash">
+                        Thema
+                      </dt>
+                      <dd className="mt-0.5 text-mist">{topicLine}</dd>
+                    </div>
+                    <div className="sm:col-span-1">
+                      <dt className="text-[11px] uppercase tracking-[0.14em] text-ash">
+                        Look
+                      </dt>
+                      <dd className="mt-0.5 line-clamp-2 text-ash">
+                        {lookLine || "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    data-testid="live-research-btn"
+                    disabled={busy || !run.topic.trim()}
+                    onClick={() =>
+                      wrap(async () => {
+                        const q = run.topic.trim();
+                        if (!q) {
+                          throw new Error("Thema fehlt für die Live-Recherche.");
+                        }
+                        const preview = await api.researchPreview({
+                          topic: q,
+                          force: false,
+                        });
+                        setTopicPreview(preview);
+                        const quotaHit = /429|quota|rate.?limit/i.test(
+                          String(
+                            preview.error_message ||
+                              preview.summary?.missing?.join(" ") ||
+                              "",
+                          ),
+                        );
+                        if (quotaHit) {
+                          setYtQuotaDismissed(false);
+                        }
+                        if (
+                          preview.error_message &&
+                          !preview.summary?.ok &&
+                          !quotaHit
+                        ) {
+                          setLocalError(preview.error_message);
+                        }
+                        const updated = await api.research(run.run_id, {
+                          force: false,
+                        });
+                        setRun(updated);
+                        void api
+                          .youtubeQuota()
+                          .then(setYtQuota)
+                          .catch(() => undefined);
+                      }, "Recherche starten…")
+                    }
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-ember px-4 py-2.5 text-sm font-semibold text-ink disabled:opacity-40 sm:w-auto"
+                  >
+                    {busy && statusLabel?.includes("Recherche") ? (
+                      <>
+                        <span className="spinner" aria-hidden />
+                        <span>{statusLabel}</span>
+                      </>
+                    ) : (
+                      "Recherche starten"
+                    )}
+                  </button>
+                </div>
+              );
+            })()}
+            {ytQuota ? (
+              <p
+                className={`rounded-lg border px-4 py-3 text-sm ${
+                  ytQuota.exhausted
+                    ? "border-ember/40 bg-ember/10 text-mist"
+                    : "border-mist/15 bg-panel/60 text-ash"
+                }`}
+                data-testid="youtube-quota-banner"
+                role="status"
+              >
+                {ytQuota.message}
               </p>
-            </div>
-
+            ) : null}
             <div
               className="space-y-4 rounded-xl border border-mist/15 bg-panel/50 p-5"
               data-testid="live-research-panel"
@@ -1672,105 +2087,82 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-heading text-xl text-mist">
-                    Live-Recherche
+                    Ergebnisse
                   </h2>
                   <p className="mt-1 text-sm text-ash">
-                    YouTube-Zahlen für das gewählte Thema.
+                    Nach „Recherche starten“ erscheinen Kennzahlen und Treffer.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  data-testid="live-research-btn"
-                  disabled={busy || !run.topic}
-                  onClick={() =>
-                    wrap(async () => {
-                      const q = run.topic.trim();
-                      if (!q) throw new Error("Thema fehlt für die Live-Recherche.");
-                      const preview = await api.researchPreview({
-                        topic: q,
-                        force: true,
-                      });
-                      setTopicPreview(preview);
-                      if (
-                        /429|quota|rate.?limit/i.test(
-                          String(
-                            preview.error_message ||
-                              preview.summary?.missing?.join(" ") ||
-                              "",
-                          ),
-                        )
-                      ) {
-                        setYtQuotaDismissed(false);
-                        void api.access().then(setAccess).catch(() => undefined);
-                      }
-                      if (preview.error_message && !preview.summary?.ok) {
-                        setLocalError(preview.error_message);
-                      }
-                      const updated = await api.research(run.run_id, {
-                        force: true,
-                      });
-                      setRun(updated);
-                    }, "Live-Recherche…")
-                  }
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-mist/30 bg-mist/10 px-4 py-2 text-sm text-mist hover:border-mist/50 disabled:opacity-40"
-                >
-                  {busy && statusLabel?.includes("Live-Recherche") ? (
-                    <>
-                      <span className="spinner" aria-hidden />
-                      <span>{statusLabel}</span>
-                    </>
-                  ) : (
-                    "Live-Recherche starten"
-                  )}
-                </button>
               </div>
 
-              {topicPreview ? (
-                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                      Keyword
-                    </dt>
-                    <dd className="mt-1 text-sm text-mist">
-                      {topicPreview.summary.keyword || run.topic}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                      Video-Anzahl
-                    </dt>
-                    <dd className="mt-1 font-heading text-xl text-mist">
-                      {topicPreview.summary.video_count}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                      Ø Views
-                    </dt>
-                    <dd className="mt-1 font-heading text-xl text-mist">
-                      {topicPreview.summary.avg_views != null
-                        ? topicPreview.summary.avg_views.toLocaleString("de-DE")
-                        : "—"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
-                      Konkurrenz
-                    </dt>
-                    <dd className="mt-1 text-sm text-mist">
-                      {topicPreview.summary.competition_label ?? "—"}
-                    </dd>
-                  </div>
-                </dl>
-              ) : (run.research.items ?? []).length === 0 ? (
-                <p className="text-sm text-ash">
-                  Noch keine Ergebnisse — „Live-Recherche starten“.
-                </p>
-              ) : (
-                <p className="text-sm text-ash">
-                  Vorhandene Run-Treffer unten — optional Live-Recherche für frische Zahlen.
-                </p>
-              )}
+              {(() => {
+                const items = run.research.items ?? [];
+                const views = items
+                  .map((i) => i.views)
+                  .filter((v): v is number => v != null && Number.isFinite(v));
+                const avgFromItems =
+                  views.length > 0
+                    ? Math.round(
+                        views.reduce((a, b) => a + Number(b), 0) / views.length,
+                      )
+                    : null;
+                const avgViews =
+                  topicPreview?.summary?.avg_views ?? avgFromItems;
+                const competition =
+                  topicPreview?.summary?.competition_label ?? null;
+                const videoCount =
+                  topicPreview?.summary?.video_count ?? items.length;
+                const keyword =
+                  topicPreview?.summary?.keyword || run.topic;
+                const hasMetrics =
+                  Boolean(topicPreview) || items.length > 0;
+                if (!hasMetrics) {
+                  return (
+                    <p className="text-sm text-ash">
+                      Noch keine Ergebnisse — „Live-Recherche starten“.
+                    </p>
+                  );
+                }
+                return (
+                  <dl
+                    className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                    data-testid="research-metrics"
+                  >
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Keyword
+                      </dt>
+                      <dd className="mt-1 text-sm text-mist">{keyword}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Video-Anzahl
+                      </dt>
+                      <dd className="mt-1 font-heading text-xl text-mist">
+                        {videoCount}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Ø Views
+                      </dt>
+                      <dd className="mt-1 font-heading text-xl text-mist">
+                        {avgViews != null
+                          ? avgViews.toLocaleString("de-DE")
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.16em] text-ash">
+                        Konkurrenz
+                      </dt>
+                      <dd className="mt-1 text-sm text-mist">
+                        {competition ?? "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                );
+              })()}
               {topicPreview &&
               topicPreview.summary?.avg_views == null &&
               !topicPreview.error_message ? (
@@ -1781,7 +2173,10 @@ export default function App() {
                 </p>
               ) : null}
 
-              {run.research.error_message ? (
+              {run.research.error_message &&
+              !/quota|kontingent|rate.?limit|429/i.test(
+                run.research.error_message,
+              ) ? (
                 <p className="rounded-lg border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
                   {run.research.error_message}
                 </p>
@@ -1798,48 +2193,67 @@ export default function App() {
                   (run.research.items ?? []).map((item) => (
                     <li
                       key={`${item.video_id ?? item.title}-${item.uploaded ?? ""}`}
-                      className="flex gap-3 border-b border-mist/10 pb-3 text-mist"
+                      className="flex gap-4 rounded-lg border border-mist/10 bg-panel/40 p-3 text-mist"
                     >
                       {item.thumbnail ? (
                         <img
                           src={item.thumbnail}
                           alt=""
-                          className="h-16 w-28 shrink-0 object-cover"
+                          className="h-20 w-36 shrink-0 rounded-md object-cover"
                           loading="lazy"
                           referrerPolicy="no-referrer"
                         />
-                      ) : null}
+                      ) : (
+                        <div
+                          className="flex h-20 w-36 shrink-0 items-center justify-center rounded-md border border-mist/10 bg-panel text-[11px] text-ash"
+                          aria-hidden
+                        >
+                          Kein Bild
+                        </div>
+                      )}
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{item.title}</p>
-                        <p className="mt-1 text-xs text-ash">
-                          {[
-                            item.channel,
-                            item.uploaded
-                              ? `Upload ${String(item.uploaded).slice(0, 10)}`
-                              : null,
-                            formatYtDuration(item.duration),
-                            item.views != null
-                              ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
-                              : null,
-                            item.likes != null
-                              ? `${Number(item.likes).toLocaleString("de-DE")} Likes`
-                              : null,
-                            item.comment_count != null
-                              ? `${Number(item.comment_count).toLocaleString("de-DE")} Kommentare`
-                              : null,
-                            item.category || null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                        <p className="font-medium leading-snug">{item.title}</p>
+                        <dl className="mt-2 grid gap-1 text-xs text-ash sm:grid-cols-2 lg:grid-cols-3">
+                          <div>
+                            <dt className="inline text-ash/70">Kanal: </dt>
+                            <dd className="inline text-mist">
+                              {item.channel || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline text-ash/70">Upload: </dt>
+                            <dd className="inline text-mist">
+                              {item.uploaded
+                                ? String(item.uploaded).slice(0, 10)
+                                : "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline text-ash/70">Dauer: </dt>
+                            <dd className="inline text-mist">
+                              {formatYtDuration(item.duration) || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline text-ash/70">Aufrufe: </dt>
+                            <dd className="inline text-mist">
+                              {item.views != null
+                                ? Number(item.views).toLocaleString("de-DE")
+                                : "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline text-ash/70">Likes: </dt>
+                            <dd className="inline text-mist">
+                              {item.likes != null
+                                ? Number(item.likes).toLocaleString("de-DE")
+                                : "—"}
+                            </dd>
+                          </div>
                           {item.is_sample ? (
-                            <span className="ml-2 text-ember">Beispiel</span>
+                            <div className="text-ember">Beispiel</div>
                           ) : null}
-                        </p>
-                        {item.description ? (
-                          <p className="mt-1 line-clamp-2 text-xs text-ash">
-                            {item.description}
-                          </p>
-                        ) : null}
+                        </dl>
                       </div>
                     </li>
                   ))
@@ -1853,17 +2267,17 @@ export default function App() {
               onNext={() => setStep(3)}
               nextLabel="Weiter zu Szenen"
             />
-          </section>
+          </StepShell>
         )}
 
         {mainPanel === "pipeline" && step === 3 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">3 · Szene wählen</h1>
-            <p className="text-ash">
-              Prompts prüfen, dann „Option generieren“ — Higgsfield erzeugt
-              Szenenbilder. Thumbnail: kurzer Text (2–4 Wörter). Ohne Guthaben
-              bleibt der Schritt offen.
-            </p>
+          <StepShell
+            stepId={3}
+            title="Szene wählen"
+            description="Prompts prüfen, dann Szenenbilder erzeugen. Titelbild-Varianten später in der Ausgabe (warm / Kontrast / nah). Ohne Guthaben bleibt der Schritt offen."
+            status={run.wizard?.scene_selected ? "Szene gewählt" : "Offen"}
+            testId="step-3-scene"
+          >
             <label className="flex items-start gap-2 text-sm text-ash">
               <input
                 type="checkbox"
@@ -1872,13 +2286,13 @@ export default function App() {
                 onChange={(e) => setTestMode(e.target.checked)}
               />
               <span>
-                Testmodus: nutzt lokale Sample-Bilder statt Higgsfield — nur zum
-                Durchklicken der Pipeline, nicht für echte Produktion.
+                Testmodus: lokale Beispielbilder statt Higgsfield — nur zum
+                Durchklicken, nicht für Produktion.
               </span>
             </label>
             <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
               <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                Prompts für diesen Run
+                Prompts für diesen Lauf
                 {run.wizard.prompt_source ? (
                   <span className="ml-2 normal-case tracking-normal text-mist/70">
                     ({run.wizard.prompt_source}
@@ -1890,7 +2304,7 @@ export default function App() {
                 [
                   ["scene", "Szenenbild · soul_cinematic"],
                   ["seedance", "Animation · Seedance"],
-                  ["thumbnail", "Thumbnail · Text optional, Wärme hoch"],
+                  ["thumbnail", "Titelbild · warm / Kontrast / nah"],
                 ] as const
               ).map(([key, label]) => {
                 const value =
@@ -1940,17 +2354,28 @@ export default function App() {
                 aria-busy={
                   busy &&
                   Boolean(
-                    statusLabel?.includes("Option") ||
-                      statusLabel?.includes("Sample"),
+                    statusLabel?.includes("Szenenbilder") ||
+                      statusLabel?.includes("Beispielbilder"),
                   )
                 }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                {testMode ? "Sample-Option erzeugen" : "Option generieren"}
+                {testMode ? "Beispielbilder erzeugen" : "Szenenbilder erzeugen"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={regenPrompts}
+                aria-busy={
+                  busy && Boolean(statusLabel?.includes("Prompts neu erzeugen"))
+                }
+                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
+              >
+                Prompts neu erzeugen
               </button>
             </div>
             <div className="-m-1 overflow-x-auto p-1">
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="mx-auto grid max-w-3xl grid-cols-3 gap-2 sm:gap-3">
                 {sceneOptions.map((opt) => {
                   const selected = run.wizard.scene_selected === opt.id;
                   return (
@@ -1959,26 +2384,32 @@ export default function App() {
                       type="button"
                       disabled={busy}
                       onClick={() => pickScene(opt.id)}
-                      className={`rounded-xl p-1 text-left transition disabled:opacity-40 ${
+                      className={`rounded-lg p-0.5 text-left transition disabled:opacity-40 ${
                         selected
                           ? "bg-ember/10 ring-2 ring-ember/40"
                           : "hover:bg-mist/5"
                       }`}
                     >
                       <div
-                        className={`overflow-hidden rounded-lg border bg-panel/40 ${
+                        className={`overflow-hidden rounded-md border bg-panel/40 ${
                           selected ? "border-ember/50" : "border-mist/15"
                         }`}
                       >
                         <img
-                          src={mediaUrl(opt.url)}
+                          key={`${opt.id}-${opt.cache_bust ?? sceneMediaBust}`}
+                          src={mediaUrl(
+                            opt.url,
+                            opt.cache_bust ?? sceneMediaBust,
+                          )}
                           alt={opt.label}
                           className="aspect-video w-full object-cover"
                         />
-                        <div className="px-3 py-3">
-                          <p className="font-medium text-mist">{opt.label}</p>
+                        <div className="px-1.5 py-1.5 sm:px-2 sm:py-2">
+                          <p className="truncate text-[11px] font-medium leading-snug text-mist sm:text-xs">
+                            {opt.label}
+                          </p>
                           {opt.sample ? (
-                            <p className="mt-1 text-xs text-ash">Sample-Daten</p>
+                            <p className="mt-0.5 text-[10px] text-ash">Beispiel</p>
                           ) : null}
                         </div>
                       </div>
@@ -1987,11 +2418,61 @@ export default function App() {
                 })}
               </div>
             </div>
+            {run.wizard?.scene_selected && !hasLoop ? (
+              <div
+                className="space-y-3 rounded-md border border-ember/40 bg-ember/10 px-4 py-3"
+                role="status"
+              >
+                <p className="text-sm text-mist">
+                  Szene gewählt — Seedance-Clip fehlt. Audio und Kurzvorschau
+                  brauchen ein Video mit Tonspur. Der alte Clip wurde beim
+                  Szenenwechsel verworfen.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={genLoop}
+                  aria-busy={
+                    busy && Boolean(statusLabel?.includes("Seedance-Clip"))
+                  }
+                  className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
+                >
+                  Seedance-Clip erzeugen
+                </button>
+              </div>
+            ) : null}
+            {run.wizard?.scene_selected && hasLoop ? (
+              <div className="space-y-2 rounded-md border border-mist/15 bg-panel/60 p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Seedance-Clip vorhanden
+                </p>
+                {run.urls.loop ? (
+                  <video
+                    className="aspect-video w-full rounded-md bg-black object-cover"
+                    controls
+                    src={mediaUrl(run.urls.loop)}
+                    poster={mediaUrl(run.urls.thumbnail)}
+                  />
+                ) : (
+                  <p className="text-sm text-mist">Videoclip liegt unter raw/</p>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={genLoop}
+                  className="rounded-md border border-mist/25 px-4 py-2 text-sm disabled:opacity-40"
+                >
+                  Seedance-Clip neu erzeugen
+                </button>
+              </div>
+            ) : null}
             {!canNext ? (
               <p className="text-xs text-ash" role="status">
                 {sceneOptions.length === 0
-                  ? "Weiter gesperrt — zuerst „Option generieren“ (oder Testmodus-Sample)."
-                  : "Weiter gesperrt — eine Szenen-Karte auswählen."}
+                  ? "Weiter gesperrt — zuerst Szenenbilder erzeugen (oder Testmodus)."
+                  : !run.wizard?.scene_selected
+                    ? "Weiter gesperrt — eine Szenen-Karte auswählen."
+                    : "Weiter gesperrt — zuerst Seedance-Clip erzeugen."}
               </p>
             ) : null}
             <Nav
@@ -2001,44 +2482,81 @@ export default function App() {
               onNext={() => setStep(4)}
               nextLabel="Weiter zu Audio"
             />
-          </section>
+          </StepShell>
         )}
 
         {mainPanel === "pipeline" && step === 4 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">4 · Audio prüfen</h1>
-            <p className="text-ash">
-              {run.wizard.audio_source === "clip"
-                ? "Umgebungston kommt aus dem Seedance-Video als eine Spur (nicht einzeln trennbar)."
-                : "Getrennte Tonspuren (Ambiente + Musik) — Lautstärke einzeln regelbar."}{" "}
-              Fehlt brauchbarer Ton: Testmodus oder erneut erzeugen.
-            </p>
-            {run.wizard.audio_source ? (
+          <StepShell
+            stepId={4}
+            title="Audio prüfen"
+            description={
+              ambientSourceBlurb(ambientAudioSource) +
+              " Fehlt brauchbarer Ton: Testmodus oder erneut erzeugen."
+            }
+            status={
+              run.wizard.audio_approved === true
+                ? "Freigegeben"
+                : audioOptions.length > 0
+                  ? "Prüfen"
+                  : "Offen"
+            }
+            testId="step-4-audio"
+          >
+            <fieldset className="space-y-2">
+              <legend className="text-xs uppercase tracking-[0.18em] text-ash">
+                Tonquelle
+              </legend>
+              <div
+                className="flex flex-wrap gap-2"
+                role="radiogroup"
+                aria-label="Tonquelle"
+              >
+                {ambientSourceOptions
+                  .filter((opt) => opt.available)
+                  .map((opt) => {
+                    const active = ambientAudioSource === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={busy}
+                        onClick={() => {
+                          if (active) return;
+                          void pickAmbientSource(opt.id);
+                        }}
+                        className={
+                          active
+                            ? "rounded-md border border-ember/50 bg-ember/10 px-3 py-2 text-sm text-mist"
+                            : "rounded-md border border-mist/20 px-3 py-2 text-sm text-ash hover:border-ember/40 disabled:opacity-40"
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+              </div>
               <p className="text-xs text-ash">
-                Audio-Quelle:{" "}
-                <span className="text-mist">
-                  {run.wizard.audio_source === "clip"
-                    ? "eine Spur aus dem Video (nur Gesamtgain vs. Musik)"
-                    : "Getrennte Tonspuren (Ambiente + Musik)"}
-                </span>
+                {ambientSourceBlurb(ambientAudioSource)}
               </p>
-            ) : null}
+            </fieldset>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={busy}
                 onClick={genAudio}
                 aria-busy={
-                  busy && Boolean(statusLabel?.includes("Ambiente-Audio"))
+                  busy && Boolean(statusLabel?.includes("Umgebungston"))
                 }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-40"
               >
-                Ambiente-Audio erzeugen
+                Umgebungston erzeugen
               </button>
             </div>
             {audioOptions.length === 0 ? (
               <p className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist">
-                Noch keine Audio-Dateien — zuerst „Ambiente-Audio erzeugen“.
+                Noch keine Audiodateien — zuerst „Umgebungston erzeugen“.
               </p>
             ) : null}
             <ul className="space-y-5">
@@ -2066,9 +2584,9 @@ export default function App() {
                       {opt.kind === "music"
                         ? "Musik"
                         : opt.kind === "clip"
-                          ? "Ambiente aus Video"
+                          ? "Ton aus Video"
                           : opt.kind === "ambience"
-                            ? "Ambiente"
+                            ? "Umgebungston"
                             : opt.kind}
                       )
                     </span>
@@ -2078,7 +2596,7 @@ export default function App() {
                   </p>
                   {opt.kind === "music" ? (
                     <p className="mt-1 text-xs text-ash">
-                      Leiser Klavier-Akkord unter dem Ambiente (eigene Spur,
+                      Leiser Klavier-Akkord unter dem Umgebungston (eigene Spur,
                       Lautstärke separat).
                     </p>
                   ) : null}
@@ -2119,13 +2637,13 @@ export default function App() {
                     </label>
                   ) : opt.kind === "music" ? (
                     <p className="mt-3 text-xs text-ash">
-                      Lautstärke erscheint nach „Ambiente-Audio erzeugen“.
+                      Lautstärke erscheint nach „Umgebungston erzeugen“.
                     </p>
                   ) : null}
                   {opt.kind === "clip" ? (
                     <label className="mt-4 block space-y-2">
                       <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                        Clip-Gesamtlautstärke (
+                        Gesamtlautstärke Clip (
                         {typeof run.wizard.clip_gain_db === "number"
                           ? run.wizard.clip_gain_db
                           : -3}{" "}
@@ -2185,7 +2703,7 @@ export default function App() {
               Boolean(run.urls.music)
             ) ? (
               <p className="text-xs text-ash" role="status">
-                „Ja“ gesperrt — zuerst „Ambiente-Audio erzeugen“ (URL muss da sein).
+                „Ja“ gesperrt — zuerst „Umgebungston erzeugen“.
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2201,7 +2719,7 @@ export default function App() {
                 onClick={() => decideAudio(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-40"
               >
-                Ja — Audio passt (Draft starten)
+                Ja — Audio passt (Kurzvorschau starten)
               </button>
               <button
                 type="button"
@@ -2221,27 +2739,33 @@ export default function App() {
               </p>
             ) : null}
             <Nav busy={busy} onBack={() => setStep(3)} hideNext />
-          </section>
+          </StepShell>
         )}
 
         {mainPanel === "pipeline" && step === 5 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">5 · 30s-Draft</h1>
-            <p className="text-ash">
-              30s-Draft in 480p mit mindestens zwei sichtbaren Loop-Übergängen (xfade).
-              Seam-Check zeigt drei Loops / zwei Übergänge klar (fadeblack, ohne Hochskalierung).
-              Musik-Übergang der 3-Minuten-WAV separat prüfen.
-            </p>
+          <StepShell
+            stepId={5}
+            title="Kurzvorschau"
+            description="30 Sekunden in 480p, mindestens zwei sichtbare Loop-Übergänge. Die Nahtprüfung zeigt drei Durchläufe mit zwei Übergängen. Musik-Übergang der 3-Minuten-Spur separat prüfen."
+            status={
+              run.wizard.preview_approved === true
+                ? "Freigegeben"
+                : run.urls?.draft || run.urls?.preview
+                  ? "Vorschau da"
+                  : "Offen"
+            }
+            testId="step-5-draft"
+          >
             {(run.generators?.length ?? 0) > 0 ? (
               <p className="text-xs leading-relaxed text-ash">
-                Generatoren:{" "}
+                Erzeugt mit:{" "}
                 {run.generators!
-                  .map((g) => `${g.artifact} → ${g.generator}`)
+                  .map((g) => `${g.artifact}: ${g.generator}`)
                   .join(" · ")}
               </p>
             ) : (
               <p className="text-xs text-ash">
-                Generatoren: Bild/Video → Higgsfield · Musik → music_gen · Schnitt → FFmpeg
+                Bild/Video: Higgsfield · Musik: music_gen · Schnitt: FFmpeg
               </p>
             )}
             {run.wizard.draft_error ? (
@@ -2257,16 +2781,18 @@ export default function App() {
                 type="button"
                 disabled={busy}
                 onClick={makePreview}
-                aria-busy={busy && Boolean(statusLabel?.includes("Draft"))}
+                aria-busy={
+                  busy && Boolean(statusLabel?.includes("Kurzvorschau"))
+                }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                30s-Draft erneut rendern
+                Kurzvorschau erneut rendern
               </button>
             </div>
             {(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <div className="space-y-2" data-testid="media-canvas">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Media Canvas · Seam-Check (≥2 Loop-Übergänge, 480p)
+                  Nahtprüfung (≥2 Loop-Übergänge, 480p)
                 </p>
                 <div className="media-canvas-frame">
                   <div className="media-canvas-inner">
@@ -2285,7 +2811,7 @@ export default function App() {
             {run.urls.music_seam ? (
               <div className="rounded-md border border-mist/10 bg-panel p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Musik-Übergang (Ende→Anfang der 3-Min-WAV)
+                  Musik-Übergang (Ende zum Anfang der 3-Min-Spur)
                 </p>
                 <audio
                   className="mt-3 w-full"
@@ -2296,15 +2822,16 @@ export default function App() {
             ) : null}
             {run.qc && Object.keys(run.qc).length > 0 ? (
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Stat label="QC" value={String(run.qc.passed)} />
+                <Stat label="Prüfung" value={String(run.qc.passed)} />
                 <Stat label="Dauer" value={`${Number(run.qc.duration_seconds ?? 0).toFixed(1)}s`} />
-                <Stat label="Freeze" value={String(run.qc.freeze_events ?? "—")} />
-                <Stat label="Silence" value={String(run.qc.silence_events ?? "—")} />
+                <Stat label="Standbild" value={String(run.qc.freeze_events ?? "—")} />
+                <Stat label="Stille" value={String(run.qc.silence_events ?? "—")} />
               </dl>
             ) : null}
             {!(run.urls.draft_seam || run.urls.draft || run.urls.preview) ? (
               <p className="text-xs text-ash" role="status">
-                „Ja“ gesperrt — zuerst „30s-Draft erneut rendern“ (oder Audio-Ja, das den Draft mitbaut).
+                „Ja“ gesperrt — zuerst Kurzvorschau rendern (oder Audio freigeben,
+                das die Vorschau mitbaut).
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2317,7 +2844,7 @@ export default function App() {
                 onClick={() => decidePreview(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                Ja — Draft freigeben
+                Ja — Kurzvorschau freigeben
               </button>
               <button
                 type="button"
@@ -2329,23 +2856,33 @@ export default function App() {
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />
-          </section>
+          </StepShell>
         )}
 
         {mainPanel === "pipeline" && step === 6 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">6 · Final-Loop & Langvideo</h1>
-            <p className="text-ash">
-              Zuerst denselben freigegebenen Draft in 1080p prüfen (
-              {run.wizard.finalize_mode === "higgsfield_same_draft"
-                ? "Higgsfield finalisiert denselben Draft"
-                : "lokal 1080p mit denselben soft xfade-Übergängen wie der Draft"}
-              ). Musik läuft separat und durchgehend darunter. Erst danach das
-              Langvideo ({run.duration_minutes} Min, ebenfalls weiche Übergänge).
-            </p>
+          <StepShell
+            stepId={6}
+            title="Endclip & Langvideo"
+            description={`Zuerst denselben freigegebenen Clip in 1080p prüfen (${
+              (run.wizard.finalize_mode || "higgsfield_same_draft") ===
+              "higgsfield_same_draft"
+                ? "Higgsfield Finalize-Draft auf 1080p; bei Fehler FFmpeg-Stretch"
+                : "lokal 1080p (FFmpeg-Stretch) mit denselben weichen Übergängen"
+            }). Musik läuft separat darunter. Danach das Langvideo (${run.duration_minutes} Min).`}
+            status={
+              run.wizard.loop_final_approved === true
+                ? "Freigegeben"
+                : run.urls?.full
+                  ? "Langvideo da"
+                  : run.urls?.final_loop
+                    ? "1080p-Clip da"
+                    : "Offen"
+            }
+            testId="step-6-final"
+          >
             {run.wizard.preview_approved !== true ? (
               <p className="text-xs text-ash" role="status">
-                Final-Loop gesperrt — zuerst 30s-Draft freigeben (Schritt 5).
+                1080p-Clip gesperrt — zuerst Kurzvorschau freigeben (Schritt 5).
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2353,23 +2890,25 @@ export default function App() {
                 type="button"
                 disabled={busy || run.wizard.preview_approved !== true}
                 onClick={makeFinalLoop}
-                aria-busy={busy && Boolean(statusLabel?.includes("Final-Loop"))}
+                aria-busy={
+                  busy && Boolean(statusLabel?.includes("1080p-Clip"))
+                }
                 className="inline-flex min-h-11 items-center gap-2 rounded-md border border-mist/20 px-4 py-2 text-sm hover:border-ember/50 disabled:opacity-50"
               >
-                {busy && statusLabel?.includes("Final-Loop") ? (
+                {busy && statusLabel?.includes("1080p-Clip") ? (
                   <>
                     <span className="spinner" aria-hidden />
                     <span>{statusLabel}</span>
                   </>
                 ) : (
-                  "Final-Loop 1080p rendern"
+                  "1080p-Clip rendern"
                 )}
               </button>
             </div>
             {(run.urls.final_loop_seam || run.urls.final_loop) ? (
               <div className="space-y-2">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                  Final-Loop Seam-Check (≥2×)
+                  Nahtprüfung 1080p (≥2×)
                 </p>
                 <video
                   className="aspect-video w-full rounded-md bg-black object-cover"
@@ -2380,13 +2919,12 @@ export default function App() {
             ) : null}
             {jobBusy ? (
               <p className="text-sm text-ash" data-testid="full-job-progress">
-                Fortschritt oben im Job-Panel — Prozent, Schritte und Zeit
-                laufen mit.
+                Fortschritt oben im Job-Panel — Prozent, Schritte und Zeit.
               </p>
             ) : null}
             {!run.urls.final_loop ? (
               <p className="text-xs text-ash" role="status">
-                „Ja“ gesperrt — zuerst „Final-Loop 1080p rendern“.
+                „Ja“ gesperrt — zuerst „1080p-Clip rendern“.
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2396,7 +2934,7 @@ export default function App() {
                 onClick={() => decideFinalLoop(true)}
                 className="rounded-md bg-ember px-5 py-3 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                Ja — Final-Loop freigeben
+                Ja — 1080p-Clip freigeben
               </button>
               <button
                 type="button"
@@ -2409,7 +2947,7 @@ export default function App() {
             </div>
             {run.wizard.loop_final_approved !== true ? (
               <p className="text-xs text-ash" role="status">
-                Langvideo gesperrt — Final-Loop zuerst freigeben.
+                Langvideo gesperrt — zuerst 1080p-Clip freigeben.
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2428,16 +2966,21 @@ export default function App() {
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(5)} hideNext />
-          </section>
+          </StepShell>
         )}
 
         {mainPanel === "pipeline" && step === 7 && run && (
-          <section className="animate-rise space-y-6">
-            <h1 className="font-display text-4xl text-glow">7 · Ausgabe & Download</h1>
-            <p className="text-ash">
-              Titelbild (2–4 Wörter, Wärme hoch) wählen, Titel/Beschreibung
-              kopieren, Dateien herunterladen. Unten: optional YouTube (OAuth).
-            </p>
+          <StepShell
+            stepId={7}
+            title="Ausgabe"
+            description="Titelbild wählen (warm / Kontrast / nah), Titel/Beschreibung kopieren, Dateien herunterladen. Unten: optional YouTube (OAuth)."
+            status={
+              run.wizard.thumbnail_selected || run.urls?.full
+                ? "Bereit"
+                : "Offen"
+            }
+            testId="step-7-output"
+          >
             <div
               className="space-y-4 rounded-md border border-ember/35 bg-ember/10 px-4 py-4"
               data-testid="title-image-section"
@@ -2445,11 +2988,11 @@ export default function App() {
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs uppercase tracking-[0.18em] text-ember">
-                    Titelbild / Thumbnail
+                    Titelbild
                   </p>
                   <p className="mt-1 text-sm text-mist">
-                    Aus dem Szenenbild: Wärme hoch, 2–4 Wörter Text, drei
-                    Varianten — wie im Creator-Video.
+                    Aus dem Szenenbild: drei Looks — warm, Kontrast, nah
+                    (Crop). Ohne Text-Overlay.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2489,7 +3032,8 @@ export default function App() {
                         }`}
                       >
                         <img
-                          src={mediaUrl(opt.url)}
+                          key={`${opt.id}-${opt.cache_bust ?? ""}`}
+                          src={mediaUrl(opt.url, opt.cache_bust)}
                           alt={opt.label}
                           className="aspect-video w-full object-cover"
                         />
@@ -2684,7 +3228,7 @@ export default function App() {
                     />
                   ) : (
                     <div className="flex aspect-video items-center justify-center rounded border border-dashed border-mist/20 text-sm text-ash">
-                      Kein 1080p-Video — Final-Loop / Langvideo erzeugen
+                      Kein 1080p-Video — Endclip oder Langvideo erzeugen
                     </div>
                   )}
                   <p className="text-xs text-ash">
@@ -2705,17 +3249,17 @@ export default function App() {
                 </div>
                 <div className="space-y-2">
                   <p className="text-xs uppercase tracking-[0.18em] text-ash">
-                    Thumbnail
+                    Titelbild
                   </p>
                   {ytPrepare?.thumbnail_url ? (
                     <img
                       src={mediaUrl(ytPrepare.thumbnail_url)}
-                      alt="YouTube Thumbnail"
+                      alt="YouTube-Titelbild"
                       className="aspect-video w-full rounded border border-mist/15 object-cover"
                     />
                   ) : (
                     <div className="flex aspect-video items-center justify-center rounded border border-dashed border-mist/20 text-sm text-ash">
-                      Kein Thumbnail
+                      Kein Titelbild
                     </div>
                   )}
                 </div>
@@ -2794,7 +3338,7 @@ export default function App() {
                     checked={ytAllowLowQuality}
                     onChange={(e) => setYtAllowLowQuality(e.target.checked)}
                   />
-                  Draft/Preview erlauben (niedrige Qualität)
+                  Kurzvorschau erlauben (niedrige Qualität)
                 </label>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-mist">
                   <span className="text-xs uppercase tracking-[0.18em] text-ash">
@@ -2956,9 +3500,9 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                       ytResult.quality || ytResult.source_quality,
                       ytResult.file_name,
                       ytResult.thumbnail_set === true
-                        ? "Thumbnail gesetzt"
+                        ? "Titelbild gesetzt"
                         : ytResult.thumbnail_set === false
-                          ? `Thumbnail fehlgeschlagen${
+                          ? `Titelbild fehlgeschlagen${
                               ytResult.thumbnail_error
                                 ? `: ${ytResult.thumbnail_error}`
                                 : ""
@@ -3100,7 +3644,7 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
             </div>
 
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />
-          </section>
+          </StepShell>
         )}
           </div>
 
@@ -3111,22 +3655,58 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
             >
               <CollapsibleCard
                 title="Job Progress"
-                description={
-                  busy
-                    ? statusLabel || "Job läuft"
-                    : "Bereit — Start über die Schritt-Aktionen"
-                }
+                description={(() => {
+                  if (error && !busy) {
+                    return errorStep
+                      ? `Fehler · ${errorStep}`
+                      : "Fehler — aufklappen für Details";
+                  }
+                  if (!busy) {
+                    return "Bereit — Start über die Schritt-Aktionen";
+                  }
+                  const step =
+                    statusLabel ||
+                    jobProgressStep ||
+                    activity.progressStep ||
+                    activity.label ||
+                    "Job läuft";
+                  const pct =
+                    typeof jobProgress === "number"
+                      ? jobProgress
+                      : activity.progressPercent;
+                  const pctLabel =
+                    typeof pct === "number" && Number.isFinite(pct) && pct > 0
+                      ? ` · ${Math.round(pct)}%`
+                      : "";
+                  return `${step}${pctLabel}`;
+                })()}
                 defaultOpen={false}
                 data-testid="job-progress-card"
                 headerActions={
                   <span
-                    className={`rounded-full px-2 py-0.5 text-xs ${
+                    className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
                       busy
                         ? "bg-ember text-ink"
-                        : "bg-panel text-ash ring-1 ring-mist/15"
+                        : error
+                          ? "bg-red-500/80 text-ink"
+                          : "bg-panel text-ash ring-1 ring-mist/15"
                     }`}
                   >
-                    {busy ? "läuft" : "bereit"}
+                    {busy
+                      ? (() => {
+                          const pct =
+                            typeof jobProgress === "number"
+                              ? jobProgress
+                              : activity.progressPercent;
+                          return typeof pct === "number" &&
+                            Number.isFinite(pct) &&
+                            pct > 0
+                            ? `${Math.round(pct)}%`
+                            : "läuft";
+                        })()
+                      : error
+                        ? "fehler"
+                        : "bereit"}
                   </span>
                 }
               >
@@ -3199,18 +3779,23 @@ function ServicesMenu({
 
   let summary = "Dienste…";
   let summaryTone = "bg-panel text-ash hover:text-mist";
+  let StatusIcon = Gauge;
   if (access) {
     if (missingRequired > 0) {
       summary = `${missingRequired} fehlen`;
       summaryTone = "bg-ember/15 text-ember hover:bg-ember/25";
+      StatusIcon = AlertTriangle;
     } else if (ytQuotaFresh) {
       summary = "YT Quota";
       summaryTone = "bg-panel text-ash hover:text-mist";
+      StatusIcon = Gauge;
     } else if (access.all_required_set) {
       summary = "Dienste ok";
       summaryTone = "bg-panel text-mist/80 hover:text-mist";
+      StatusIcon = CheckCircle2;
     } else {
       summary = "Dienste";
+      StatusIcon = Gauge;
     }
   }
 
@@ -3221,9 +3806,12 @@ function ServicesMenu({
         data-testid="services-menu-toggle"
         aria-expanded={open}
         onClick={onToggle}
-        className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${summaryTone}`}
+        title={summary}
+        aria-label={summary}
+        className={`inline-flex items-center justify-center rounded-md p-2 text-xs font-medium transition ${summaryTone}`}
       >
-        {summary}
+        <StatusIcon className="size-4" aria-hidden />
+        <span className="sr-only">{summary}</span>
       </button>
       {open ? (
         <div
@@ -3333,6 +3921,49 @@ function Nav({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** Einheitliche Schritt-Hülle: volle Breite, Titel links, Status rechts. */
+function StepShell({
+  stepId,
+  title,
+  description,
+  status,
+  testId,
+  children,
+}: {
+  stepId: number;
+  title: string;
+  description?: string;
+  status: string;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className="w-full animate-rise space-y-6"
+      data-testid={testId}
+      data-step={stepId}
+    >
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-mist/10 pb-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
+            {stepId} · {title}
+          </h1>
+          {description ? (
+            <p className="mt-2 max-w-3xl text-sm text-ash">{description}</p>
+          ) : null}
+        </div>
+        <p
+          className="shrink-0 rounded-md border border-mist/15 bg-panel/60 px-3 py-1.5 text-xs uppercase tracking-[0.14em] text-ash"
+          data-testid={`step-${stepId}-status`}
+        >
+          {status}
+        </p>
+      </header>
+      {children}
+    </section>
   );
 }
 

@@ -525,14 +525,14 @@ def build_final_loop(
     theme: Theme,
     *,
     music_gain_db: float | None = None,
-    finalize_mode: str = "local_ffmpeg_1080p",
+    finalize_mode: str = "higgsfield_same_draft",
 ) -> dict[str, Any]:
     """
     Short 1080p loop check — same soft xfade seams as the 480p draft.
     Creator: Seedance first+last frame loop, soft joins, separate continuous music.
     finalize_mode:
-      - higgsfield_same_draft: same Seedance draft finalized to 1080p at Higgsfield
-      - local_ffmpeg_1080p: local 1080p encode of the same loop + approved bed
+      - higgsfield_same_draft (default): Seedance finalize-draft → 1080p, then local mux
+      - local_ffmpeg_1080p: FFmpeg scale/pad stretch of the 480p loop (fallback)
     """
     run_dir = Path(manifest.run_dir)
     assets = discover_assets(run_dir)
@@ -565,15 +565,57 @@ def build_final_loop(
         assets, theme, music_gain_db=gain, clip_gain_db=clip_gain
     )
 
-    # Prefer Higgsfield-finalized 1080p raw loop when present
+    used_mode = finalize_mode
+    upscale_note = ""
+    # Prefer native Higgsfield 1080p (finalize-draft); fall back to FFmpeg stretch.
     hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
-    loop_src = hf_1080 if hf_1080.exists() else assets["loop"]
-    if finalize_mode == "higgsfield_same_draft" and not hf_1080.exists():
-        loop_src = assets["loop"]
+    loop_src = assets["loop"]
+    if finalize_mode == "higgsfield_same_draft":
+        if hf_1080.exists():
+            loop_src = hf_1080
+            upscale_note = "higgsfield finalize-draft (existing loop_1080p.mp4)"
+        else:
+            try:
+                from .higgsfield import (
+                    HiggsfieldError,
+                    api_key,
+                    finalize_seedance_draft,
+                    http_allowed,
+                )
+
+                if not http_allowed() or not api_key():
+                    raise HiggsfieldError(
+                        "Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY"
+                    )
+                # Writes 1080p and may promote to raw/loop.mp4 (keeps 480p as loop_draft_480p).
+                finalized = finalize_seedance_draft(
+                    manifest, out_name="loop_1080p.mp4"
+                )
+                assets = discover_assets(run_dir)
+                loop_src = Path(finalized) if Path(finalized).exists() else assets["loop"]
+                if hf_1080.exists():
+                    loop_src = hf_1080
+                upscale_note = (
+                    "higgsfield finalize-draft "
+                    "(bytedance/seedance-2.5/finalize-draft, resolution=1080p)"
+                )
+            except Exception as exc:  # noqa: BLE001
+                used_mode = "local_ffmpeg_1080p"
+                loop_src = assets["loop"]
+                upscale_note = (
+                    f"Fallback FFmpeg scale/pad 854→1080 "
+                    f"(Higgsfield-Finalize nicht nutzbar: {exc})"
+                )
+                manifest.notes.append(upscale_note)
+    else:
+        if hf_1080.exists():
+            loop_src = hf_1080
+        upscale_note = "local_ffmpeg_1080p (scale/pad)"
 
     # Same short unit idea as draft → ≥2 visible soft seams in ~30s
     loop_unit, unit_dur = _draft_loop_unit(run_dir, loop_src)
     unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    # Re-encode unit to 1920×1080 for xfade/mux (identity-ish if source already 1080p).
     ffmpeg_ops.encode_unit_1080p_video_only(loop_unit, unit_video, crf=18)
     unit_dur = ffmpeg_ops.media_duration(unit_video)
 
@@ -691,7 +733,9 @@ def build_final_loop(
         "final_loop": str(out_path),
         "final_unit": str(unit_mux),
         "seam_check": str(seam),
-        "finalize_mode": finalize_mode,
+        "finalize_mode": used_mode,
+        "finalize_mode_requested": finalize_mode,
+        "upscale": upscale_note,
         "qc": qc,
         "mix_preserved": True,
         "video_reencoded": "xfade_1080p",
@@ -700,8 +744,9 @@ def build_final_loop(
         "width": 1920,
         "height": 1080,
         "note": (
-            "Creator: Seedance-Loop mit softem xfade (wie Draft), "
-            "Musik separat durchgehend unter dem Video"
+            "Creator: Seedance-Loop mit softem xfade (wie Kurzvorschau), "
+            "Musik separat durchgehend unter dem Video. "
+            + (upscale_note or "")
         ),
     }
 

@@ -140,20 +140,45 @@ export function ActivityLog({
   }, [lines]);
 
   const streaming = Boolean(activity.busy || pendingAction || jobBusy);
+  const lastLine = lines[lines.length - 1];
+  const lastText = (lastLine?.text || "").trim();
+  const pct =
+    typeof jobProgress === "number"
+      ? jobProgress
+      : activity.progressPercent;
+  const pctBit =
+    streaming && typeof pct === "number" && Number.isFinite(pct) && pct > 0
+      ? `${Math.round(pct)}%`
+      : null;
+  const collapsedDesc = error
+    ? error
+    : lastText && !lastText.startsWith("# idle")
+      ? lastText
+      : streaming
+        ? pendingAction ||
+          jobProgressStep ||
+          activity.progressStep ||
+          activity.label ||
+          "Job aktiv…"
+        : "Echte Job-/API-Aktivität (kein Simulator).";
 
   return (
     <CollapsibleCard
       title="Live Log"
-      description="Echte Job-/API-Aktivität (kein Simulator)."
+      description={collapsedDesc}
       defaultOpen={false}
       data-testid="live-log-panel"
       headerActions={
         <span
-          className={`rounded-full px-2 py-0.5 text-xs ${
-            streaming ? "bg-ember text-ink" : "bg-panel text-ash ring-1 ring-mist/15"
+          className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+            error
+              ? "bg-red-500/80 text-ink"
+              : streaming
+                ? "bg-ember text-ink"
+                : "bg-panel text-ash ring-1 ring-mist/15"
           }`}
         >
-          {streaming ? "streaming" : "idle"}
+          {error ? "fehler" : streaming ? pctBit || "streaming" : "idle"}
         </span>
       }
     >

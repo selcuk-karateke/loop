@@ -9,3 +9,9 @@
    → `.cursor/rules/shop-manager-content-integration.mdc`, `docs/shop-manager-content-integration-plan.md`
 
 **Do not** blindly stitch systems together. Verify catalog, sales, settings, product care, funnels, integrations, channels first. **Do not** port Zero 1:1. Keep Loop runnable short-term; migrate only with a module spec.
+
+3. **Seamless clip joins:** Seedance start=end + short FFmpeg xfade first; motion bridges (frame-handoff / VACE/SAGE) as a separate job; RIFE over `minterpolate` if interpolating.  
+   → `.cursor/rules/seamless-video-transitions.mdc`
+
+4. **Titelbild-Text:** Overlay optional; Standard = textfrei. Wenn Text: genau 2–4 Wörter, themenbezogen, gut lesbar, manuell — keine Auto-Phrasen.  
+   → `.cursor/rules/thumbnail-text-overlay.mdc`

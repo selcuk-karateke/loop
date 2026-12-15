@@ -23,6 +23,7 @@ from .access import access_status, load_project_env
 from . import db as loop_db
 from .llm import (
     DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL,
+    complete_custom_niche_look,
     generate_look_examples,
     generate_look_variants_for_topic,
     openrouter_api_key,
@@ -50,6 +51,7 @@ from .higgsfield import generate_scene_still as hf_generate_scene
 from .higgsfield import generate_seedance_draft as hf_generate_loop
 from .higgsfield import http_allowed as hf_http_allowed
 from .higgsfield import last_transport as hf_last_transport
+from .higgsfield import seed_audio_available as hf_seed_audio_available
 from .higgsfield import transport_order as hf_transport_order
 from .manifest import (
     ROOT,
@@ -77,7 +79,12 @@ from .provenance import (
     write_provenance_sidecar,
 )
 from . import niches as niches_mod
-from .research import fetch_live_niche_scores, research_preview, research_topic
+from .research import (
+    fetch_live_niche_scores,
+    get_youtube_quota_status,
+    research_preview,
+    research_topic,
+)
 from .upload_defaults import (
     FULL_MINUTES_DEFAULT as _UPLOAD_MINUTES_DEFAULT,
     FULL_MINUTES_MAX,
@@ -263,6 +270,16 @@ _JOB_KIND_LABELS: dict[str, tuple[str, str, str]] = {
         "Szene / Higgsfield erzeugen",
         "Szene fertig",
     ),
+    "loop_generate": (
+        "Seedance in Warteschlange",
+        "Seedance-Clip erzeugen",
+        "Seedance-Clip fertig",
+    ),
+    "prompts_regenerate": (
+        "Prompts in Warteschlange",
+        "Prompts via OpenRouter erzeugen",
+        "Prompts fertig",
+    ),
     "audio_generate": (
         "Audio in Warteschlange",
         "Ambiente-Audio erzeugen",
@@ -418,10 +435,19 @@ class CreateNicheBody(BaseModel):
     live_keyword: str | None = None
 
 
+class CompleteNicheLookBody(BaseModel):
+    """Stichworte → sauberer default_look (OpenRouter). Optional Name vorschlagen."""
+
+    keywords: str = ""
+    name: str = ""
+    fill_name: bool = False
+    model: str | None = None
+
+
 class ResearchPreviewBody(BaseModel):
     topic: str = ""
-    # Default True: live YouTube pull for creator go/no-go (not stale snapshots)
-    force: bool = True
+    # Default False: 24h-Cache nutzen; force=true für frischen Pull
+    force: bool = False
 
 
 class ScenesGenerateBody(BaseModel):
@@ -446,6 +472,18 @@ class MusicGainBody(BaseModel):
 
 class ClipGainBody(BaseModel):
     clip_gain_db: float = Field(default=-3.0, ge=-40.0, le=6.0)
+
+
+AMBIENT_AUDIO_SOURCES = ("ffmpeg_piano", "seedance_clip", "higgsfield_seed_audio")
+DEFAULT_AMBIENT_AUDIO_SOURCE = "ffmpeg_piano"
+
+
+class AmbientAudioSourceBody(BaseModel):
+    ambient_source: str = Field(default=DEFAULT_AMBIENT_AUDIO_SOURCE)
+
+
+class AudioGenerateBody(BaseModel):
+    ambient_source: str | None = None
 
 
 class GenerateBody(BaseModel):
@@ -531,6 +569,36 @@ def _set_wizard(manifest: RunManifest, **kwargs: Any) -> None:
     manifest.research = research
 
 
+def _purge_scene_dependent_media(run_dir: Path) -> None:
+    """
+    Drop video/audio/draft artefacts derived from a previous scene still.
+    Prevents stale loop.mp4 / sfx_clip from surviving a scene re-pick.
+    Keeps music_bed (regenerated or gain-only on audio step).
+    """
+    raw = run_dir / "raw"
+    preview = run_dir / "preview"
+    for rel in (
+        raw / "loop.mp4",
+        raw / "loop_1080p.mp4",
+        raw / "loop_draft.mp4",
+        raw / "sfx_clip.wav",
+        raw / "sfx_clip.softened",
+        preview / "draft_30s.mp4",
+        preview / "preview.mp4",
+        preview / "draft_seam_check.mp4",
+        preview / "draft_bed.wav",
+        preview / "final_loop_1080p.mp4",
+        preview / "final_loop_seam_check.mp4",
+        preview / "final_unit_1080p.mp4",
+        preview / "final_unit_1080p_video.mp4",
+        preview / "music_seam_check.wav",
+    ):
+        try:
+            rel.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _invalidate_downstream(
     manifest: RunManifest,
     *,
@@ -550,6 +618,7 @@ def _invalidate_downstream(
             }
         )
         stages.extend(["draft", "final_loop"])
+        _purge_scene_dependent_media(Path(manifest.run_dir))
     if from_audio:
         clears.update(
             {
@@ -571,7 +640,8 @@ def _media_url(run_id: str, rel: str) -> str:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    access = access_status()
+    # No YouTube search.list probe — only key/tool presence (quota-safe).
+    access = access_status(probe_youtube=False)
     try:
         require_ffmpeg()
         ffmpeg_ok = True
@@ -597,6 +667,27 @@ def health() -> dict[str, Any]:
             "transport_order": hf_transport_order(),
             "open_api_key_set": bool(hf_api_key()),
             "last_transport": hf_last_transport(),
+            "seed_audio_available": hf_seed_audio_available(),
+        },
+        "ambient_audio_sources": {
+            "default": DEFAULT_AMBIENT_AUDIO_SOURCE,
+            "options": [
+                {
+                    "id": "ffmpeg_piano",
+                    "label": "FFmpeg-Klavier (music_bed.profile.json)",
+                    "available": True,
+                },
+                {
+                    "id": "seedance_clip",
+                    "label": "Seedance-Clip (Video-Tonspur)",
+                    "available": True,
+                },
+                {
+                    "id": "higgsfield_seed_audio",
+                    "label": "Higgsfield Seed Audio",
+                    "available": hf_seed_audio_available(),
+                },
+            ],
         },
         "access": access,
     }
@@ -604,8 +695,8 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/access")
 def get_access() -> dict[str, Any]:
-    """Which keys/tools are set — never returns secret values."""
-    return access_status()
+    """Which keys/tools are set — never returns secret values. No YouTube search probe."""
+    return access_status(probe_youtube=False)
 
 
 @app.get("/api/examples")
@@ -776,6 +867,41 @@ def api_create_niche(body: CreateNicheBody) -> dict[str, Any]:
     return {"niche": niche, "ok": True}
 
 
+@app.post("/api/niches/complete-look")
+def api_complete_niche_look(body: CompleteNicheLookBody) -> dict[str, Any]:
+    """Stichworte im Custom-Nischen-Formular zu einem default_look erweitern."""
+    keywords = str(body.keywords or "").strip()
+    if not keywords:
+        raise HTTPException(400, "Stichworte fehlen")
+    result = complete_custom_niche_look(
+        keywords=keywords,
+        name=str(body.name or ""),
+        fill_name=bool(body.fill_name),
+        model=body.model,
+    )
+    return {
+        "ok": bool(result.get("ok")),
+        "look": result.get("look") or "",
+        "label_de": result.get("label_de"),
+        "source": result.get("source") or "openrouter",
+        "model": result.get("model") or resolve_model(body.model),
+        "error": result.get("error"),
+        "note": result.get("note"),
+        "openrouter_configured": bool(openrouter_api_key()),
+    }
+
+
+@app.delete("/api/niches/custom/{niche_id}")
+def api_delete_custom_niche(niche_id: str) -> dict[str, Any]:
+    """Eigene Nische aus data/custom_niches.json entfernen — Katalog bleibt unangetastet."""
+    try:
+        return niches_mod.delete_custom_niche(niche_id)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 404 if "nicht gefunden" in msg else 400
+        raise HTTPException(status, msg) from exc
+
+
 @app.post("/api/niches/check")
 def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
     """Keyword-/Nischen-Check vor Run — matched empfohlene Nische oder empfiehlt Regen+Kamin."""
@@ -785,11 +911,21 @@ def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
     return niches_mod.check_niche(topic)
 
 
+@app.get("/api/youtube/quota")
+def api_youtube_quota() -> dict[str, Any]:
+    """
+    Einheits-Status aus dem letzten Data-API-Ergebnis:
+    verfügbar | aufgebraucht (Fallback) | kein Key.
+    Keine lokale Unit-Schätzung.
+    """
+    return get_youtube_quota_status()
+
+
 @app.post("/api/research/preview")
 def api_research_preview(body: ResearchPreviewBody) -> dict[str, Any]:
     """
     Live YouTube-Recherche vor Run-Start (kein Run nötig).
-    force=true (Default): frische Data-API + Views/Uploads, kein Snapshot-Zwang.
+    force=false nutzt 24h-Cache; force=true zieht frisch (bei Quota: HTML/Cache).
     Trends: nur kostenloser Google-Trends-Proxy (pytrends) — kein bezahltes Volume-API.
     """
     topic = str(body.topic or "").strip()
@@ -936,8 +1072,9 @@ def create_run(body: StartBody) -> dict[str, Any]:
         preview_approved=None,
         draft_approved=None,
         loop_final_approved=None,
-        finalize_mode="local_ffmpeg_1080p",
+        finalize_mode="higgsfield_same_draft",
         audio_source=None,
+        ambient_audio_source=DEFAULT_AMBIENT_AUDIO_SOURCE,
         is_sample_run=False,
         allow_sample_export=False,
         full_job_id=None,
@@ -1045,12 +1182,19 @@ def _seed_options(
     scenes = existing_scenes if (audio_only or has_real_scenes) else []
     if not audio_only and not has_real_scenes and test_mode and scene_file.exists():
         scenes = []
+        import time as _time
+
+        test_bust = int(_time.time())
         for i, label in enumerate(
             ["Warm Amber", "Cooler Night", "Closer Fire"], start=1
         ):
             opt_id = f"scene-{i}"
             dest = raw / f"scene_option_{i}.png"
             shutil.copy2(scene_file, dest)
+            try:
+                file_bust = int(dest.stat().st_mtime)
+            except OSError:
+                file_bust = test_bust
             scenes.append(
                 {
                     "id": opt_id,
@@ -1060,6 +1204,7 @@ def _seed_options(
                     "url": _media_url(manifest.run_id, f"raw/scene_option_{i}.png"),
                     "sample": True,
                     "is_sample": True,
+                    "cache_bust": file_bust,
                 }
             )
 
@@ -1148,20 +1293,38 @@ def _seed_options(
             if music_preview.exists()
             else "raw/music_bed.wav"
         )
-        note = (
-            "Klavier-Layer: leiser gehaltener Akkord unter dem Ambiente — "
-            "Kurzvorschau; volle WAV im Draft."
+        ambient_choice = str(
+            _wizard(manifest).get("ambient_audio_source") or DEFAULT_AMBIENT_AUDIO_SOURCE
         )
-        if music_prof:
+        if ambient_choice == "ffmpeg_piano":
             note = (
-                f"Klavier-Layer ({music_prof.get('label')}) · "
-                "pro Thema/Run anders — Kurzvorschau; volle WAV im Draft."
+                "Ambiente = FFmpeg-Klavier (music_bed.profile.json) — "
+                "Kurzvorschau; volle WAV im Draft."
             )
+            if music_prof:
+                note = (
+                    f"Ambiente = FFmpeg-Klavier ({music_prof.get('label')}) — "
+                    "Kurzvorschau; volle WAV im Draft."
+                )
+        else:
+            note = (
+                "Klavier-Layer: leiser gehaltener Akkord unter dem Ambiente — "
+                "Kurzvorschau; volle WAV im Draft."
+            )
+            if music_prof:
+                note = (
+                    f"Klavier-Layer ({music_prof.get('label')}) · "
+                    "pro Thema/Run anders — Kurzvorschau; volle WAV im Draft."
+                )
         audio.append(
             {
                 "id": "music-soft",
                 "role": "music",
-                "label": music_label,
+                "label": (
+                    f"Ambiente · {music_label}"
+                    if ambient_choice == "ffmpeg_piano"
+                    else music_label
+                ),
                 "kind": "music",
                 "gain_db": music_gain,
                 "file": "raw/music_bed.wav",
@@ -1323,6 +1486,9 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
             "draft_seam": _media_url(manifest.run_id, "preview/draft_seam_check.mp4")
             if (run_dir / "preview" / "draft_seam_check.mp4").exists()
             else None,
+            "loop": _media_url(manifest.run_id, "raw/loop.mp4")
+            if (run_dir / "raw" / "loop.mp4").exists()
+            else None,
             "music": _media_url(manifest.run_id, "raw/music_bed.wav")
             if (run_dir / "raw" / "music_bed.wav").exists()
             else None,
@@ -1368,12 +1534,17 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
             "draft_approved": wizard.get("draft_approved"),
             "loop_final_approved": wizard.get("loop_final_approved"),
             "audio_source": wizard.get("audio_source"),
+            "ambient_audio_source": wizard.get("ambient_audio_source")
+            or DEFAULT_AMBIENT_AUDIO_SOURCE,
             "mix_mode": mix_mode_for_assets(discovered),
-            "finalize_mode": wizard.get("finalize_mode", "local_ffmpeg_1080p"),
+            "finalize_mode": wizard.get("finalize_mode", "higgsfield_same_draft"),
             "is_sample_run": bool(wizard.get("is_sample_run")),
             "allow_sample_export": bool(wizard.get("allow_sample_export")),
             "clip_gain_db": wizard.get("clip_gain_db"),
             "music_gain_db": wizard.get("music_gain_db"),
+            "has_loop": (run_dir / "raw" / "loop.mp4").exists()
+            or (run_dir / "raw" / "loop_1080p.mp4").exists(),
+            "has_scene_still": (run_dir / "raw" / "scene_still.png").exists(),
         },
     }
 
@@ -1576,63 +1747,131 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
             "Optional: Testmodus für Sample-Kopien.",
         )
 
-    try:
-        scene_path = hf_generate_scene(
-            manifest, theme, force=body.force, prefer_http=False
-        )
-    except HiggsfieldError as exc:
-        msg = str(exc)
-        code = 402 if "not_enough_credits" in msg.lower() or "credit" in msg.lower() else 503
-        raise HTTPException(
-            code,
-            f"Higgsfield-MCP fehlgeschlagen: {msg}. "
-            "Kein Open-API-Fallback (setzt keine API-USD). Schritt bleibt offen.",
-        ) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(
-            500,
-            f"Higgsfield-Generierung fehlgeschlagen: {exc}. Schritt bleibt offen.",
-        ) from exc
+    from .higgsfield import (
+        SCENE_OPTION_RESOLUTION,
+        SCENE_OPTION_VARIANTS,
+    )
 
-    transport = hf_last_transport("scene") or "mcp"
-    # One real option (+ optional mild variants as same file until multi-gen)
-    dest1 = run_dir / "raw" / "scene_option_1.png"
-    shutil.copy2(scene_path, dest1)
-    scenes = [
-        {
-            "id": "scene-1",
-            "label": f"Higgsfield · soul ({transport})",
-            "prompt": theme.scene_prompt.strip(),
-            "file": "raw/scene_option_1.png",
-            "url": _media_url(manifest.run_id, "raw/scene_option_1.png"),
-            "sample": False,
-            "is_sample": False,
-        }
-    ]
-    # Thumbnails from real still (short text prompt already in theme)
+    raw = run_dir / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    # Drop stale shared inbox claim so option 2/3 cannot copy option 1's bytes.
+    stale_inbox = run_dir / "meta" / "mcp_inbox" / "scene.result.json"
+    if stale_inbox.is_file():
+        try:
+            stale_inbox.unlink()
+        except OSError:
+            pass
+
+    scenes: list[dict[str, Any]] = []
+    transport = "mcp"
+    last_error: Exception | None = None
+
+    import time as _time
+
+    cache_bust = int(_time.time())
+    for i, (label, prompt_lead, seed) in enumerate(SCENE_OPTION_VARIANTS, start=1):
+        dest = raw / f"scene_option_{i}.png"
+        inbox_key = f"scene_option_{i}"
+        try:
+            scene_path = hf_generate_scene(
+                manifest,
+                theme,
+                force=True,
+                prefer_http=False,
+                out_path=dest,
+                prompt_prefix=prompt_lead,
+                resolution=SCENE_OPTION_RESOLUTION,
+                seed=int(seed),
+                inbox_key=inbox_key,
+            )
+            if scene_path.resolve() != dest.resolve():
+                shutil.copy2(scene_path, dest)
+            transport = hf_last_transport("scene") or transport
+            prompt_text = f"{prompt_lead}{theme.scene_prompt.strip()}".strip()
+            # Per-file mtime preferred; batch time as fallback for UI cache-bust.
+            try:
+                file_bust = int(dest.stat().st_mtime)
+            except OSError:
+                file_bust = cache_bust
+            scenes.append(
+                {
+                    "id": f"scene-{i}",
+                    "label": f"{label} · soul ({transport}, {SCENE_OPTION_RESOLUTION})",
+                    "prompt": prompt_text,
+                    "file": f"raw/scene_option_{i}.png",
+                    "url": _media_url(manifest.run_id, f"raw/scene_option_{i}.png"),
+                    "sample": False,
+                    "is_sample": False,
+                    "resolution": SCENE_OPTION_RESOLUTION,
+                    "variant": label,
+                    "seed": int(seed),
+                    "inbox_key": inbox_key,
+                    "cache_bust": file_bust,
+                }
+            )
+        except HiggsfieldError as exc:
+            last_error = exc
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            break
+
+    if len(scenes) < 3:
+        msg = str(last_error) if last_error else "unbekannt"
+        if not scenes:
+            code = (
+                402
+                if "not_enough_credits" in msg.lower() or "credit" in msg.lower()
+                else 503
+            )
+            if isinstance(last_error, HiggsfieldError):
+                raise HTTPException(
+                    code,
+                    f"Higgsfield-MCP fehlgeschlagen: {msg}. "
+                    "Kein Open-API-Fallback (setzt keine API-USD). Schritt bleibt offen.",
+                ) from last_error
+            raise HTTPException(
+                500,
+                f"Higgsfield-Generierung fehlgeschlagen: {msg}. Schritt bleibt offen.",
+            ) from last_error
+        raise HTTPException(
+            503,
+            f"Nur {len(scenes)}/3 Szenen-Optionen erzeugt ({msg}). "
+            "Schritt bleibt offen — erneut „Option generieren“.",
+        ) from last_error
+
+    # Canonical still for downstream = first option until user picks
+    shutil.copy2(raw / "scene_option_1.png", raw / "scene_still.png")
+
+    # Thumbnails from first real still (selection step refreshes from chosen scene)
     thumbs: list[dict[str, Any]] = []
-    for i, label in enumerate(["A · warm", "B · kontrast", "C · nah"], start=1):
-        dest = run_dir / "raw" / f"thumb_variant_{i}.png"
-        shutil.copy2(scene_path, dest)
+    first = raw / "scene_option_1.png"
+    for i, thumb_label in enumerate(["A · warm", "B · kontrast", "C · nah"], start=1):
+        dest = raw / f"thumb_variant_{i}.png"
+        shutil.copy2(first, dest)
         thumbs.append(
             {
                 "id": f"thumb-{i}",
-                "label": label,
+                "label": thumb_label,
                 "file": f"raw/thumb_variant_{i}.png",
                 "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
                 "is_sample": False,
             }
         )
+    _invalidate_downstream(manifest, from_scene=True)
     _set_wizard(
         manifest,
         scene_options=scenes,
         thumbnail_options=thumbs,
+        scene_selected=None,
         step=3,
         test_mode=False,
         is_sample_run=False,
     )
     manifest.stage = Stage.assets
-    manifest.notes.append("scene options via Higgsfield Open API (soul)")
+    manifest.notes.append(
+        f"scene options ×3 via Higgsfield ({SCENE_OPTION_RESOLUTION}, soul)"
+    )
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -1653,6 +1892,58 @@ def get_prompts(run_id: str) -> dict[str, Any]:
             {k: str(merged.get(k) or "") for k in ("scene", "seedance", "thumbnail")}
         ),
     }
+
+
+@app.post("/api/runs/{run_id}/prompts/regenerate")
+def regenerate_prompts(run_id: str) -> dict[str, Any]:
+    """
+    Rebuild scene / seedance / thumbnail prompts via the same OpenRouter
+    build_and_write path used at run create — does not generate images.
+    """
+
+    def work() -> dict[str, Any]:
+        return _regenerate_prompts_sync(run_id)
+
+    return _spawn_run_job("prompts_regenerate", run_id, work)
+
+
+def _regenerate_prompts_sync(run_id: str) -> dict[str, Any]:
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    look = str(_wizard(manifest).get("look") or "")
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    try:
+        built = build_and_write(
+            run_dir, topic=manifest.topic, look=look, theme=theme
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+    if built.get("topic"):
+        topic = str(built["topic"])
+        theme.title = topic
+        theme.title_de = topic
+        manifest.topic = topic
+        manifest.title = topic
+
+    theme.scene_prompt = built["prompts"]["scene"]
+    theme.video_prompt = built["prompts"]["seedance"]
+    theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+    write_generation_plan(run_dir, theme, manifest.duration_minutes)
+    rules = hard_rules_report(built["prompts"])
+    _set_wizard(
+        manifest,
+        prompts=built["prompts"],
+        prompt_source=built.get("source"),
+        prompt_slots=built.get("slots") or {},
+        hard_rules=rules,
+        prompts_edited=False,
+        step=max(int(_wizard(manifest).get("step") or 3), 3),
+    )
+    save_manifest(manifest)
+    payload = _run_payload(manifest)
+    payload["hard_rules"] = rules
+    return payload
 
 
 @app.put("/api/runs/{run_id}/prompts")
@@ -1709,8 +2000,64 @@ def select_scene(run_id: str, body: SelectBody) -> dict[str, Any]:
     for i in range(1, 4):
         dest = run_dir / "raw" / f"thumb_variant_{i}.png"
         shutil.copy2(src, dest)
+    # Drop stale Seedance/draft media so Cooler Night cannot keep an old loop.
     _invalidate_downstream(manifest, from_scene=True)
+    test_mode = bool(_wizard(manifest).get("test_mode"))
+    if test_mode:
+        bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
+        loop_out = run_dir / "raw" / "loop.mp4"
+        if bundled.exists() and not loop_out.exists():
+            shutil.copy2(bundled, loop_out)
     _set_wizard(manifest, scene_selected=body.option_id, step=3)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/loop/generate")
+def generate_loop(run_id: str) -> dict[str, Any]:
+    """
+    Seedance draft from the selected scene still → raw/loop.mp4 (async job).
+    Required before Audio when no loop exists (or after a scene re-pick).
+    """
+
+    def work() -> dict[str, Any]:
+        return _generate_loop_sync(run_id)
+
+    return _spawn_run_job("loop_generate", run_id, work)
+
+
+def _generate_loop_sync(run_id: str) -> dict[str, Any]:
+    manifest = _load(run_id)
+    wizard = _wizard(manifest)
+    if not wizard.get("scene_selected"):
+        raise HTTPException(400, "Bitte zuerst eine Szene wählen")
+    scene = Path(manifest.run_dir) / "raw" / "scene_still.png"
+    if not scene.exists():
+        raise HTTPException(400, "scene_still.png fehlt — Szene erneut wählen")
+    theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+    test_mode = bool(wizard.get("test_mode"))
+    try:
+        _ensure_loop(
+            Path(manifest.run_dir),
+            manifest=manifest,
+            theme=theme,
+            allow_sample=test_mode,
+            force=True,
+        )
+    except HiggsfieldError as exc:
+        msg = str(exc)
+        code = 402 if "credit" in msg.lower() else 503
+        raise HTTPException(
+            code,
+            f"Seedance-Clip fehlgeschlagen: {msg}. Schritt bleibt offen.",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(500, str(exc)) from exc
+    manifest = _load(run_id)
+    _set_wizard(manifest, step=3)
+    manifest.notes.append("seedance: loop.mp4 aus gewählter Szene")
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -1734,79 +2081,149 @@ def _extract_clip_audio_if_present(run_dir: Path) -> bool:
     return True
 
 
+def _normalize_ambient_source(value: str | None) -> str:
+    raw = (value or "").strip() or DEFAULT_AMBIENT_AUDIO_SOURCE
+    if raw not in AMBIENT_AUDIO_SOURCES:
+        raise HTTPException(
+            400,
+            f"Unbekannte Ambiente-Quelle: {raw}. "
+            f"Erlaubt: {', '.join(AMBIENT_AUDIO_SOURCES)}",
+        )
+    if raw == "higgsfield_seed_audio" and not hf_seed_audio_available():
+        raise HTTPException(
+            503,
+            "Higgsfield Seed Audio ist in dieser Loop-API noch nicht angebunden "
+            "(MCP-Executor ohne seed_audio). Andere Quelle wählen.",
+        )
+    return raw
+
+
+@app.post("/api/runs/{run_id}/audio/source")
+def set_ambient_audio_source(
+    run_id: str, body: AmbientAudioSourceBody
+) -> dict[str, Any]:
+    """Persist ambient source choice (ffmpeg_piano | seedance_clip | higgsfield_seed_audio)."""
+    manifest = _load(run_id)
+    source = _normalize_ambient_source(body.ambient_source)
+    prev = _wizard(manifest).get("ambient_audio_source")
+    _set_wizard(manifest, ambient_audio_source=source, step=4)
+    if prev is not None and str(prev) != source:
+        _invalidate_downstream(manifest, from_audio=True)
+        _set_wizard(manifest, audio_approved=None)
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
 @app.post("/api/runs/{run_id}/audio/generate")
-def generate_audio(run_id: str) -> dict[str, Any]:
-    """Seedance + music bed (async job — poll GET /api/jobs/{id})."""
-    return _spawn_run_job("audio_generate", run_id, lambda: _generate_audio_sync(run_id))
+def generate_audio(
+    run_id: str, body: AudioGenerateBody | None = None
+) -> dict[str, Any]:
+    """Ambiente laut gewählter Quelle (async job — poll GET /api/jobs/{id})."""
+    body = body or AudioGenerateBody()
+
+    def work() -> dict[str, Any]:
+        return _generate_audio_sync(run_id, body)
+
+    return _spawn_run_job("audio_generate", run_id, work)
 
 
-def _generate_audio_sync(run_id: str) -> dict[str, Any]:
+def _generate_audio_sync(
+    run_id: str, body: AudioGenerateBody | None = None
+) -> dict[str, Any]:
+    body = body or AudioGenerateBody()
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     run_dir = Path(manifest.run_dir)
     run_raw = run_dir / "raw"
     test_mode = bool(_wizard(manifest).get("test_mode"))
-
-    try:
-        _ensure_loop(
-            run_dir, manifest=manifest, theme=theme, allow_sample=test_mode
-        )
-    except HiggsfieldError as exc:
-        msg = str(exc)
-        code = 402 if "credit" in msg.lower() else 503
-        hint = msg
-        if "timeout" in msg.lower() or "mcp" in msg.lower():
-            hint = (
-                f"{msg} — MCP-Timeout/Inbox, kein reiner Codefehler. "
-                "Higgsfield unter Verbindungen autorisieren oder "
-                "meta/mcp_inbox/loop.result.json ablegen."
-            )
-        raise HTTPException(
-            code,
-            f"Seedance/Ambiente-Audio fehlgeschlagen: {hint} Schritt bleibt offen.",
-        ) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(503, str(exc)) from exc
-
-    # Clip path: Seedance draft sound exists on the video → extract before approval
-    clip_extracted = _extract_clip_audio_if_present(run_dir)
-    has_separate = bool(
-        list(run_raw.glob("sfx_fireplace.*")) + list(run_raw.glob("sfx_rain.*"))
+    wizard = _wizard(manifest)
+    ambient_source = _normalize_ambient_source(
+        body.ambient_source or wizard.get("ambient_audio_source")
     )
+    _set_wizard(manifest, ambient_audio_source=ambient_source)
 
-    if not clip_extracted and not has_separate and test_mode:
-        seed_dirs = [
-            ROOT / "web" / "public" / "media",
-            ROOT / "seeds" / "audio",
-        ]
-        for seed in seed_dirs:
-            for name in ("sfx_fireplace.mp3", "sfx_rain.mp3"):
-                src = seed / name
-                if src.exists():
-                    shutil.copy2(src, run_raw / name)
-                    has_separate = True
+    clip_extracted = False
+    has_separate = False
 
-    if bool((theme.music or {}).get("enabled", True)):
-        # Rebuild when generator version changed; always ensure MP3 preview exists
+    if ambient_source == "seedance_clip":
+        # Prefer extract from existing loop — do not regenerate audio separately.
+        loop_path = run_raw / "loop.mp4"
+        if not loop_path.exists():
+            try:
+                _ensure_loop(
+                    run_dir, manifest=manifest, theme=theme, allow_sample=test_mode
+                )
+            except HiggsfieldError as exc:
+                msg = str(exc)
+                code = 402 if "credit" in msg.lower() else 503
+                hint = msg
+                if "timeout" in msg.lower() or "mcp" in msg.lower():
+                    hint = (
+                        f"{msg} — MCP-Timeout/Inbox, kein reiner Codefehler. "
+                        "Higgsfield unter Verbindungen autorisieren oder "
+                        "meta/mcp_inbox/loop.result.json ablegen."
+                    )
+                raise HTTPException(
+                    code,
+                    f"Seedance/Ambiente-Audio fehlgeschlagen: {hint} "
+                    "Schritt bleibt offen.",
+                ) from exc
+            except FileNotFoundError as exc:
+                raise HTTPException(503, str(exc)) from exc
+        clip_extracted = _extract_clip_audio_if_present(run_dir)
+        if not clip_extracted and test_mode:
+            seed_dirs = [
+                ROOT / "web" / "public" / "media",
+                ROOT / "seeds" / "audio",
+            ]
+            for seed in seed_dirs:
+                for name in ("sfx_fireplace.mp3", "sfx_rain.mp3"):
+                    src = seed / name
+                    if src.exists():
+                        shutil.copy2(src, run_raw / name)
+        if not clip_extracted and not (
+            list(run_raw.glob("sfx_fireplace.*")) + list(run_raw.glob("sfx_rain.*"))
+        ):
+            raise HTTPException(
+                503,
+                "Seedance-Clip hat keine nutzbare Tonspur — "
+                "andere Ambiente-Quelle wählen oder Loop neu erzeugen.",
+            )
+        # Soft underlayer still useful with clip ambience
+        if bool((theme.music or {}).get("enabled", True)):
+            ensure_music_bed(
+                run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+            )
+        note = "audio: Seedance-Clip extrahiert + Piano-Layer darunter"
+
+    elif ambient_source == "ffmpeg_piano":
         ensure_music_bed(
-            run_dir, theme, topic=manifest.topic, seed=manifest.run_id
+            run_dir, theme, topic=manifest.topic, seed=manifest.run_id, force=False
+        )
+        note = "audio: Ambiente = FFmpeg-Klavier (music_gen / music_bed.profile.json)"
+
+    else:  # higgsfield_seed_audio — gated above
+        raise HTTPException(
+            503,
+            "Higgsfield Seed Audio ist noch nicht angebunden.",
         )
 
     # Refresh audio option list without wiping real scene options
     _seed_options(manifest, theme, audio_only=True)
     music_gain = float((theme.music or {}).get("gain_db", -18.0))
-    audio_source = "clip" if clip_extracted else "separate"
-    note = (
-        "audio: Ambient-Clip + Piano-/Music-Layer darunter (3min music_bed.wav)"
-        if clip_extracted
-        else "audio: Ambient-Stems + Piano-/Music-Layer darunter (3min music_bed.wav)"
-    )
+    if ambient_source == "seedance_clip" and clip_extracted:
+        audio_source = "clip"
+    elif ambient_source == "ffmpeg_piano":
+        audio_source = "piano"
+    else:
+        audio_source = "separate"
     _invalidate_downstream(manifest, from_audio=True)
     _set_wizard(
         manifest,
         step=4,
         music_gain_db=_wizard(manifest).get("music_gain_db", music_gain),
         audio_source=audio_source,
+        ambient_audio_source=ambient_source,
         audio_approved=None,
         is_sample_run=test_mode or bool(_wizard(manifest).get("is_sample_run")),
     )
@@ -1893,7 +2310,12 @@ def _approve_audio_draft_sync(
     try:
         manifest = _load(run_id)
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-        _ensure_loop(Path(manifest.run_dir))
+        _ensure_loop(
+            Path(manifest.run_dir),
+            manifest=manifest,
+            theme=theme,
+            allow_sample=bool(_wizard(manifest).get("test_mode")),
+        )
         music_gain = float(
             saved_gain
             if saved_gain is not None
@@ -1936,10 +2358,17 @@ def _ensure_loop(
     manifest: RunManifest | None = None,
     theme: Any = None,
     allow_sample: bool = False,
+    force: bool = False,
 ) -> None:
-    if (run_dir / "raw" / "loop.mp4").exists():
+    loop_path = run_dir / "raw" / "loop.mp4"
+    if loop_path.exists() and not force:
         return
-    # Real path: Seedance via Open API when we have a scene
+    if force and loop_path.exists():
+        try:
+            loop_path.unlink()
+        except OSError:
+            pass
+    # Real path: Seedance when we have a scene + transport
     scene = run_dir / "raw" / "scene_still.png"
     if (
         manifest is not None
@@ -1949,21 +2378,21 @@ def _ensure_loop(
         and not allow_sample
     ):
         hf_generate_loop(
-            manifest, theme, scene_path=scene, force=False, prefer_http=False
+            manifest, theme, scene_path=scene, force=force, prefer_http=False
         )
-        if (run_dir / "raw" / "loop.mp4").exists():
+        if loop_path.exists():
             return
     if allow_sample:
         bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
         if bundled.exists():
-            shutil.copy2(bundled, run_dir / "raw" / "loop.mp4")
+            shutil.copy2(bundled, loop_path)
             return
     raise FileNotFoundError(
         "Seedance-Videoloop fehlt (raw/loop.mp4). "
         "Meist MCP-Timeout oder Inbox ohne Result "
         "(meta/mcp_inbox/loop.request.json wartet auf loop.result.json) — "
         "kein reiner Codefehler. Unter „Verbindungen“ Higgsfield-MCP "
-        "autorisieren, dann Ambiente-Audio erneut erzeugen; "
+        "autorisieren, dann „Seedance-Clip erzeugen“ in Schritt 3; "
         "oder Testmodus für Sample-Loop nutzen."
     )
 
@@ -2085,12 +2514,17 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
     _require_draft_qc_for_1080p(manifest)
     wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    # Prefer Higgsfield same-draft finalize when noted; else local 1080p encode
-    mode = wizard.get("finalize_mode") or "local_ffmpeg_1080p"
+    # Default: Higgsfield Seedance finalize-draft (1080p); FFmpeg stretch is fallback.
+    mode = wizard.get("finalize_mode") or "higgsfield_same_draft"
     if mode not in ("higgsfield_same_draft", "local_ffmpeg_1080p"):
-        mode = "local_ffmpeg_1080p"
+        mode = "higgsfield_same_draft"
     try:
-        _ensure_loop(Path(manifest.run_dir))
+        _ensure_loop(
+            Path(manifest.run_dir),
+            manifest=manifest,
+            theme=theme,
+            allow_sample=bool(wizard.get("test_mode")),
+        )
         result = build_final_loop(
             manifest,
             theme,
@@ -2102,10 +2536,11 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, str(exc)) from exc
     manifest = load_manifest(Path(manifest.run_dir))
+    effective = str(result.get("finalize_mode") or mode)
     _set_wizard(
         manifest,
         step=6,
-        finalize_mode=mode,
+        finalize_mode=effective,
         final_loop_result=result,
         loop_final_approved=None,
     )
@@ -2197,28 +2632,11 @@ def generate_higgsfield(run_id: str, body: GenerateBody | None = None) -> dict[s
     )
 
 
-def _thumbnail_phrases(topic: str) -> list[str]:
-    """2–4 word Creator phrases for Titelbild variants."""
-    t = (topic or "").strip()
-    base = [
-        "Schnell einschlafen",
-        "Tiefschlaf jetzt",
-        "Ruhige Nacht",
-    ]
-    # Prefer a short topic-derived line when possible
-    words = [w for w in re.split(r"[\s|/–,]+", t) if w]
-    if 2 <= len(words) <= 4:
-        base[0] = " ".join(words[:4])
-    elif len(words) > 4:
-        base[0] = " ".join(words[:3])
-    return base
-
-
 @app.post("/api/runs/{run_id}/thumbnails/generate")
 def generate_thumbnails(run_id: str) -> dict[str, Any]:
     """
-    Creator Gen-4: Titelbild aus Szenenbild — Wärme hoch, 2–4 Wörter Text,
-    drei Varianten zum Vergleichen (lokal per ffmpeg; prompt bleibt für HF).
+    Titelbild-Varianten aus dem Szenenbild (lokal per ffmpeg):
+    warm / Kontrast / nah — ohne Text-Overlay, visuell unterschiedlich.
     """
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
@@ -2233,30 +2651,27 @@ def generate_thumbnails(run_id: str) -> dict[str, Any]:
             400,
             "Kein Szenenbild — zuerst Szene erzeugen oder hochladen.",
         )
-    phrases = _thumbnail_phrases(manifest.topic or "")
     variants = [
-        ("A · warm + Text", phrases[0], 0.10, 1.10, 1.22),
-        ("B · Kontrast", phrases[1], 0.04, 1.22, 1.08),
-        ("C · nah + Text", phrases[2], 0.12, 1.15, 1.28),
+        ("A · warm", "warm"),
+        ("B · Kontrast", "contrast"),
+        ("C · nah", "close"),
     ]
     thumbs: list[dict[str, Any]] = []
-    for i, (label, text, warmth, contrast, sat) in enumerate(variants, start=1):
+    for i, (label, preset) in enumerate(variants, start=1):
         dest = raw / f"thumb_variant_{i}.png"
-        ffmpeg_ops.make_thumbnail_variant(
-            scene,
-            dest,
-            text=text,
-            warmth=warmth,
-            contrast=contrast,
-            saturation=sat,
-        )
+        ffmpeg_ops.make_thumbnail_variant(scene, dest, preset=preset)
+        try:
+            bust = int(dest.stat().st_mtime)
+        except OSError:
+            bust = i
         thumbs.append(
             {
                 "id": f"thumb-{i}",
-                "label": f"{label} · „{text}“",
+                "label": label,
                 "file": f"raw/thumb_variant_{i}.png",
                 "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
-                "text": text,
+                "preset": preset,
+                "cache_bust": bust,
                 "is_sample": False,
             }
         )

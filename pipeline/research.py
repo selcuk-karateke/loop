@@ -1,4 +1,4 @@
-"""YouTube research via Data API v3 (preferred) or HTML scrape (no key only)."""
+"""YouTube research via Data API v3 (preferred) or HTML scrape (fallback / no key)."""
 
 from __future__ import annotations
 
@@ -6,23 +6,32 @@ import hashlib
 import json
 import os
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlencode
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 from .access import load_project_env, project_root
 
 _UNICODE_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
 _YT_API = "https://www.googleapis.com/youtube/v3"
 CACHE_DIR = project_root() / "cache" / "youtube"
-_DEFAULT_CACHE_DAYS = 7
+# Aggregated keyword cache (24h default) — plus per-topic files under CACHE_DIR.
+SEARCH_INDEX_PATH = project_root() / "cache" / "youtube_search.json"
+QUOTA_PATH = project_root() / "cache" / "youtube_quota.json"
+_DEFAULT_CACHE_DAYS = 1.0  # 24 Stunden
+_QUOTA_LOCK = threading.Lock()
+_YT_DAILY_LIMIT_DEFAULT = 10_000
+_COST_SEARCH_LIST = 100
+_COST_VIDEOS_LIST = 1
 
 
 def _cache_ttl() -> timedelta:
-    """TTL for YouTube search cache (default 7 days; env YOUTUBE_RESEARCH_CACHE_DAYS)."""
+    """TTL for YouTube search cache (default 24h; env YOUTUBE_RESEARCH_CACHE_DAYS)."""
     load_project_env()
     raw = (os.environ.get("YOUTUBE_RESEARCH_CACHE_DAYS") or "").strip()
     try:
@@ -53,6 +62,162 @@ _LAST_YT_STATUS: dict[str, Any] = {
 def get_youtube_api_status() -> dict[str, Any]:
     """Public status snapshot for AccessBar — never includes API keys."""
     return dict(_LAST_YT_STATUS)
+
+
+def _pacific_now() -> datetime:
+    try:
+        return datetime.now(ZoneInfo("America/Los_Angeles"))
+    except Exception:  # noqa: BLE001
+        return datetime.now(timezone.utc)
+
+
+def _quota_day_key(when: datetime | None = None) -> str:
+    return (when or _pacific_now()).date().isoformat()
+
+
+def _youtube_daily_limit() -> int:
+    load_project_env()
+    raw = (os.environ.get("YOUTUBE_API_DAILY_LIMIT") or "").strip()
+    try:
+        n = int(raw) if raw else _YT_DAILY_LIMIT_DEFAULT
+    except ValueError:
+        n = _YT_DAILY_LIMIT_DEFAULT
+    return max(1, n)
+
+
+def _read_quota_file() -> dict[str, Any]:
+    if not QUOTA_PATH.is_file():
+        return {}
+    try:
+        raw = json.loads(QUOTA_PATH.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_quota_file(data: dict[str, Any]) -> None:
+    QUOTA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    QUOTA_PATH.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
+def record_youtube_quota_units(units: int, *, reason: str = "api") -> None:
+    """Accumulate Data-API call markers for the Pacific calendar day (internal)."""
+    if units <= 0:
+        return
+    day = _quota_day_key()
+    with _QUOTA_LOCK:
+        data = _read_quota_file()
+        if data.get("day") != day:
+            data = {
+                "day": day,
+                "used_units": 0,
+                "calls": [],
+                "limit": _youtube_daily_limit(),
+                "exhausted_day": None,
+            }
+        data["used_units"] = int(data.get("used_units") or 0) + int(units)
+        data["limit"] = _youtube_daily_limit()
+        calls = list(data.get("calls") or [])
+        calls.append(
+            {
+                "at": datetime.now(timezone.utc).isoformat(),
+                "units": int(units),
+                "reason": reason,
+            }
+        )
+        data["calls"] = calls[-80:]
+        _write_quota_file(data)
+
+
+def mark_youtube_quota_exhausted() -> None:
+    """Sticky flag for Pacific day — survives process restart until midnight PT."""
+    day = _quota_day_key()
+    with _QUOTA_LOCK:
+        data = _read_quota_file()
+        data["day"] = day
+        data["exhausted_day"] = day
+        data["exhausted_at"] = datetime.now(timezone.utc).isoformat()
+        _write_quota_file(data)
+
+
+def clear_youtube_quota_exhausted() -> None:
+    with _QUOTA_LOCK:
+        data = _read_quota_file()
+        if data.get("exhausted_day"):
+            data["exhausted_day"] = None
+            _write_quota_file(data)
+
+
+def _is_quota_failure(
+    *,
+    error_code: str | None = None,
+    error_reason: str | None = None,
+    error_message: str | None = None,
+) -> bool:
+    blob = " ".join(
+        str(x or "") for x in (error_code, error_reason, error_message)
+    ).casefold()
+    return any(
+        tok in blob
+        for tok in (
+            "quotaexceeded",
+            "dailylimitexceeded",
+            "ratelimitexceeded",
+            "quota",
+            "rate limit",
+            "ratelimit",
+        )
+    )
+
+
+def get_youtube_quota_status() -> dict[str, Any]:
+    """
+    Single-source YouTube quota status for the UI.
+    From last Data-API error and sticky Pacific-day exhausted flag — not unit guesses.
+    """
+    key_ok = bool(_youtube_api_key())
+    last = get_youtube_api_status()
+    day = _quota_day_key()
+    with _QUOTA_LOCK:
+        sticky = _read_quota_file().get("exhausted_day") == day
+    exhausted = sticky
+    if last.get("ok") is False:
+        exhausted = exhausted or _is_quota_failure(
+            error_code=str(last.get("error_code") or ""),
+            error_reason=str(last.get("error_reason") or ""),
+            error_message=str(last.get("message") or ""),
+        ) or int(last.get("http_status") or 0) == 429
+    if last.get("ok") is True:
+        exhausted = False
+    if not key_ok:
+        status = "no_key"
+        message = "Kein API-Key — HTML-Scrape aktiv"
+    elif exhausted:
+        status = "exhausted"
+        message = "Quota aufgebraucht, Fallback aktiv"
+    else:
+        status = "available"
+        message = "Quota verfügbar"
+    return {
+        "ok": True,
+        "status": status,
+        "exhausted": exhausted,
+        "available": status == "available",
+        "message": message,
+        "key_configured": key_ok,
+        "http_status": last.get("http_status"),
+        "error_reason": last.get("error_reason"),
+        "checked_at": last.get("checked_at"),
+        "day_pacific": day,
+        "source": "api_status",
+    }
+
+
+# Back-compat name (tests / old imports)
+def get_youtube_quota_estimate() -> dict[str, Any]:
+    return get_youtube_quota_status()
 
 
 def _set_yt_status(
@@ -219,11 +384,19 @@ def probe_youtube_api() -> dict[str, Any]:
         }
     )
     status, body = _http_json(f"{_YT_API}/search?{params}")
+    record_youtube_quota_units(_COST_SEARCH_LIST, reason="probe_search")
     if 200 <= status < 300:
+        clear_youtube_quota_exhausted()
         _set_yt_status(ok=True, http_status=status, message="YouTube Data API erreichbar")
         return get_youtube_api_status()
 
     parsed = _parse_api_error(status, body)
+    if _is_quota_failure(
+        error_code=parsed.get("error_code"),
+        error_reason=parsed.get("error_reason"),
+        error_message=parsed.get("message"),
+    ):
+        mark_youtube_quota_exhausted()
     _set_yt_status(
         ok=False,
         http_status=status,
@@ -369,8 +542,52 @@ def _read_youtube_cache(topic: str) -> dict[str, Any] | None:
     return _read_youtube_cache_file(topic)
 
 
+def _write_search_index(topic: str, envelope: dict[str, Any]) -> None:
+    """Update cache/youtube_search.json keyed by topic hash (24h index)."""
+    key = _cache_key(topic)
+    SEARCH_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        index = (
+            json.loads(SEARCH_INDEX_PATH.read_text(encoding="utf-8"))
+            if SEARCH_INDEX_PATH.is_file()
+            else {"entries": {}}
+        )
+    except (OSError, json.JSONDecodeError):
+        index = {"entries": {}}
+    if not isinstance(index, dict):
+        index = {"entries": {}}
+    entries = index.get("entries")
+    if not isinstance(entries, dict):
+        entries = {}
+    entries[key] = {
+        "topic": (topic or "").strip(),
+        "cached_at": envelope.get("cached_at"),
+        "expires_at": envelope.get("expires_at"),
+        "ttl_days": envelope.get("ttl_days"),
+        "query": envelope.get("query"),
+        "item_count": len((envelope.get("result") or {}).get("items") or []),
+        "source": (envelope.get("result") or {}).get("source"),
+        "file": str(_cache_path(topic).relative_to(project_root())).replace("\\", "/"),
+    }
+    # Drop expired entries from the index (keep files; reader still TTL-checks)
+    now = datetime.now(timezone.utc)
+    pruned: dict[str, Any] = {}
+    for k, row in entries.items():
+        if not isinstance(row, dict):
+            continue
+        exp = _parse_iso(row.get("expires_at"))
+        if exp and now > exp:
+            continue
+        pruned[k] = row
+    index["entries"] = pruned
+    index["updated_at"] = now.isoformat()
+    SEARCH_INDEX_PATH.write_text(
+        json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
 def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
-    """Persist successful API research to file + Postgres (quota saver)."""
+    """Persist successful research to file + index + Postgres (quota saver)."""
     if not result.get("ok") or not (result.get("items") or []):
         return
     now = datetime.now(timezone.utc)
@@ -408,6 +625,10 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
     path.write_text(
         json.dumps(envelope, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    try:
+        _write_search_index(topic_s, envelope)
+    except OSError:
+        pass
     try:
         from . import db as loop_db
 
@@ -497,6 +718,7 @@ def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, An
         }
     )
     status, body = _http_json(f"{_YT_API}/videos?{params}")
+    record_youtube_quota_units(_COST_VIDEOS_LIST, reason="videos_list")
     if status != 200:
         return {}
     raw_rows: list[tuple[str, dict[str, Any], str | None]] = []
@@ -570,6 +792,7 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
     }
 
     status, body = _http_json(search_url)
+    record_youtube_quota_units(_COST_SEARCH_LIST, reason="search_list")
     if status != 200:
         parsed = _parse_api_error(status, body)
         result["notes"].append(parsed["message"])
@@ -584,7 +807,34 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
             error_reason=parsed["error_reason"],
             message=parsed["message"],
         )
-        # Do NOT fall back to HTML scrape when a key was configured
+        # Quota / rate-limit: fall back to HTML scrape (titles, ids, thumbs).
+        if _is_quota_failure(
+            error_code=parsed.get("error_code"),
+            error_reason=parsed.get("error_reason"),
+            error_message=parsed.get("message"),
+        ):
+            mark_youtube_quota_exhausted()
+            html = _research_via_html(query)
+            items = list(html.get("items") or [])
+            if items:
+                html["notes"] = [
+                    "YouTube-API-Quota aufgebraucht — Fallback: HTML-Scrape "
+                    "(Titel/Links/Thumbnails, ohne zuverlässige Views/Likes).",
+                    *list(html.get("notes") or []),
+                    parsed["message"],
+                ]
+                html["source"] = "youtube_html_scrape_quota_fallback"
+                html["source_label"] = (
+                    "HTML-Scrape (Quota-Fallback) — Metadaten eingeschränkt"
+                )
+                html["ok"] = True
+                html["quota_fallback"] = True
+                html["api_error_message"] = parsed["message"]
+                # Quota-UI kommt nur von /api/youtube/quota — hier nicht duplizieren.
+                html["error_message"] = None
+                html["error_code"] = parsed.get("error_code")
+                html["error_reason"] = parsed.get("error_reason")
+                return html
         return result
 
     search_items = body.get("items") or []
@@ -643,6 +893,7 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
             f"{len(items)} Treffer via Data API "
             "(Titel, Kanal, Upload, Views, Thumb, Dauer, Likes, Kommentare, Kategorie)."
         )
+    clear_youtube_quota_exhausted()
     _set_yt_status(
         ok=True,
         http_status=200,
@@ -652,7 +903,10 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
 
 
 def _research_via_html(topic: str) -> dict[str, Any]:
-    """Fallback only when no API key is configured."""
+    """
+    HTML scrape of YouTube search results.
+    Used without API key, or as quota fallback (titles, video ids, thumbs).
+    """
     query = (topic or "").strip()
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
     result: dict[str, Any] = {
@@ -663,7 +917,7 @@ def _research_via_html(topic: str) -> dict[str, Any]:
         "notes": [],
         "ok": False,
         "source": "youtube_html_scrape",
-        "source_label": "YouTube-Suchseite (HTML-Scrape, kein API-Key)",
+        "source_label": "YouTube-Suchseite (HTML-Scrape)",
         "is_sample": False,
         "error_code": None,
         "error_reason": None,
@@ -674,58 +928,90 @@ def _research_via_html(topic: str) -> dict[str, Any]:
             url,
             headers={
                 "User-Agent": (
-                    "Mozilla/5.0 (compatible; loop-pipeline/0.2; +local)"
-                )
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
             },
         )
         with urlopen(req, timeout=20) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
-        titles: list[str] = []
+        items: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_titles: set[str] = set()
         marker = '"videoRenderer"'
         title_needle = '"title":{"runs":[{"text":"'
+        id_re = re.compile(r'"videoId":"([A-Za-z0-9_-]{6,})"')
+        channel_needle = '"ownerText":{"runs":[{"text":"'
         pos = 0
-        while len(titles) < 12:
+        while len(items) < 12:
             vr = html.find(marker, pos)
             if vr < 0:
                 break
-            window = html[vr : vr + 8000]
+            window = html[vr : vr + 12000]
+            pos = vr + len(marker)
+            title = ""
             ti = window.find(title_needle)
             if ti >= 0:
                 start_t = ti + len(title_needle)
                 end_t = window.find('"', start_t)
                 if end_t > start_t:
                     title = decode_scraped_text(window[start_t:end_t])
-                    if title and not is_junk_title(title) and title not in titles:
-                        titles.append(title)
-            pos = vr + len(marker)
+            if not title or is_junk_title(title) or title in seen_titles:
+                continue
+            vid_m = id_re.search(window)
+            video_id = vid_m.group(1) if vid_m else None
+            if video_id and video_id in seen_ids:
+                continue
+            channel = None
+            ci = window.find(channel_needle)
+            if ci >= 0:
+                start_c = ci + len(channel_needle)
+                end_c = window.find('"', start_c)
+                if end_c > start_c:
+                    channel = decode_scraped_text(window[start_c:end_c]) or None
+            thumb = (
+                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+                if video_id
+                else None
+            )
+            seen_titles.add(title)
+            if video_id:
+                seen_ids.add(video_id)
+            items.append(
+                {
+                    "title": title,
+                    "channel": channel,
+                    "views": None,
+                    "uploaded": None,
+                    "video_id": video_id,
+                    "thumbnail": thumb,
+                    "duration": None,
+                    "description": None,
+                    "likes": None,
+                    "comment_count": None,
+                    "category": None,
+                    "is_sample": False,
+                }
+            )
 
-        result["items"] = [
-            {
-                "title": t,
-                "channel": None,
-                "views": None,
-                "uploaded": None,
-                "video_id": None,
-                "thumbnail": None,
-                "duration": None,
-                "description": None,
-                "likes": None,
-                "comment_count": None,
-                "category": None,
-                "is_sample": False,
-            }
-            for t in titles
-        ]
+        result["items"] = items
         result["ok"] = True
-        if not titles:
+        if not items:
             result["notes"].append(
                 "No titles parsed from YouTube HTML — page markup may have changed."
             )
             result["is_sample"] = True
             result["source_label"] = "Keine Treffer — Beispieldaten nicht eingesetzt"
-        result["notes"].append(
-            "Kein YOUTUBE_API_KEY — HTML-Scrape ohne Views/Kanal."
-        )
+        elif not _youtube_api_key():
+            result["notes"].append(
+                "Kein YOUTUBE_API_KEY — HTML-Scrape (Titel/Thumb/Kanal soweit parsebar)."
+            )
+        else:
+            result["notes"].append(
+                "HTML-Scrape — Views/Likes/Dauer nur mit Data API verfügbar."
+            )
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         result["notes"].append(f"Research unavailable: {exc}")
         result["ok"] = False
@@ -2063,6 +2349,7 @@ def research_topic(
     global CACHE_TTL
     CACHE_TTL = _cache_ttl()
 
+    # 24h-Cache: Treffer → keine neue API-Anfrage (force umgeht nur bei frischem Pull).
     if topic_s and not force_refresh:
         cached = _read_youtube_cache(topic_s)
         if cached is not None:
@@ -2089,10 +2376,29 @@ def research_topic(
             result["cache_ttl_days"] = round(_cache_ttl().total_seconds() / 86400, 2)
             result["cache_origin"] = None
             _write_youtube_cache(topic_s, result)
+        elif force_refresh and topic_s and not (result.get("items") or []):
+            # API leer/Quota ohne HTML-Items → letzten Cache nutzen
+            cached = _read_youtube_cache(topic_s)
+            if cached and (cached.get("items") or []):
+                notes = list(cached.get("notes") or [])
+                err = result.get("error_message") or result.get("api_error_message")
+                if err:
+                    notes.insert(
+                        0,
+                        f"Live-Abruf fehlgeschlagen ({err}) — Cache (≤24h) genutzt.",
+                    )
+                cached = dict(cached)
+                cached["notes"] = notes
+                if err:
+                    cached["error_message"] = err
+                cached["from_cache"] = True
+                result = cached
     else:
         result = _research_via_html(topic_s)
         result["from_cache"] = False
         result["cache_origin"] = None
+        if result.get("ok") and (result.get("items") or []):
+            _write_youtube_cache(topic_s, result)
         _set_yt_status(
             ok=None,
             message="Kein API-Key — HTML-Scrape oder Recherche übersprungen",

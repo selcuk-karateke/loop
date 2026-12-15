@@ -50,7 +50,7 @@ export function CollapsibleCard({
                 {title}
               </h2>
               {description ? (
-                <p className="mt-1 text-sm text-ash">{description}</p>
+                <p className="mt-1 line-clamp-2 text-sm text-ash">{description}</p>
               ) : null}
             </span>
           </button>

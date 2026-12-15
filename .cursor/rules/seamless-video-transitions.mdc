@@ -1,0 +1,27 @@
+---
+description: Nahtlose Übergänge zwischen KI-Video-Clips — Stufenmodell für Loop
+alwaysApply: true
+---
+
+# Nahtlose Video-Übergänge (Loop-Pipeline)
+
+Verbindlich für alle Arbeiten an Übergangslogik (FFmpeg-Assemble, Seedance/Higgsfield, Loop-/Draft-/Final-Naht).
+
+## Vier Stufen
+
+1. **Seedance Start = Ende** — gleiches Still als First und Last Frame (bereits vorhanden). Basis für Closed-Loop-Clips.
+2. **Kurze Crossfades** — FFmpeg `xfade` (bereits vorhanden). Kaschiert Rest-Drift; reicht nicht bei großem Inhalts-Sprung.
+3. **Echte Motion-Brücken** — nur über Frame-Handoff (gerendertes End-/Start-Frame als Seedance-Endpunkte) oder generative Joiner (z. B. VACE, SAGE). Das ist ein **neuer, separater Job**, kein stiller Zusatz im bestehenden Draft/Final-Pfad.
+4. **Frame-Interpolation** — bei Bedarf **RIFE** statt FFmpeg `minterpolate` (KI-Kanten bleiben schärfer). Nicht als Ersatz für Frame-Handoff bei großen Sprüngen.
+
+## Loops (Ambient / Sleep)
+
+- **Standard:** Endpunkt-Frames matchen (Stufe 1) **plus** kurzer xfade (Stufe 2).
+- **Generative Joiner** (Stufe 3) nur, wenn ein einzelner Clip die Naht nicht trägt.
+- Finalize-Draft (480p→1080p) ist **kein** Seam-Fix — nur Auflösung.
+
+## Nicht tun
+
+- Crossfade allein bei sichtbarem Pop / großem Sprung als „fertig“ verkaufen.
+- VACE/SAGE oder RIFE ohne Spezifikation in den Kern-Assemble-Pfad quetschen.
+- Ping-Pong/Reverse als Ambient-Loop-Lösung (Bewegung rückwärts).

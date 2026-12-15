@@ -3,39 +3,39 @@ export const STAGE_COPY: Record<
   { description: string; whatNow: string; nextHint: string }
 > = {
   1: {
-    description: "Thema & Nische festlegen",
+    description: "Thema und Nische festlegen",
     whatNow:
-      "Nische wählen (Katalog oder eigene), Thema nehmen — Look kommt aus der Nische.",
+      "Nische wählen (Katalog oder eigene), Thema eingeben — Look kommt aus der Nische.",
     nextHint: "Weiter zur Recherche",
   },
   2: {
-    description: "Trends & Quellen",
-    whatNow: "Recherche prüfen, dann zu den Szenen.",
+    description: "Recherche",
+    whatNow: "Treffer prüfen, dann zu den Szenen.",
     nextHint: "Weiter zu Szenen",
   },
   3: {
-    description: "Shot-Plan prüfen",
-    whatNow: "Szene wählen und freigeben.",
+    description: "Szene wählen",
+    whatNow: "Szenenbild wählen und Clip erzeugen.",
     nextHint: "Weiter zu Audio",
   },
   4: {
-    description: "Voice & Ambiente",
-    whatNow: "Audio prüfen und freigeben.",
-    nextHint: "Weiter zum Draft",
+    description: "Ton prüfen",
+    whatNow: "Umgebungston prüfen und freigeben.",
+    nextHint: "Weiter zur Kurzvorschau",
   },
   5: {
-    description: "30s-Vorschau",
-    whatNow: "Draft erzeugen, prüfen und freigeben.",
-    nextHint: "Weiter zum Final",
+    description: "30-Sekunden-Vorschau",
+    whatNow: "Kurzvorschau erzeugen, prüfen und freigeben.",
+    nextHint: "Weiter zum Endclip",
   },
   6: {
-    description: "Full-Mix freigeben",
-    whatNow: "Final/Full starten und freigeben.",
+    description: "Endclip und Langvideo",
+    whatNow: "1080p-Clip und Langvideo erzeugen und freigeben.",
     nextHint: "Weiter zur Ausgabe",
   },
   7: {
-    description: "YouTube / Export",
-    whatNow: "Ausgabe prüfen und ggf. hochladen.",
+    description: "Ausgabe",
+    whatNow: "Dateien prüfen und ggf. hochladen.",
     nextHint: "Fertig",
   },
 };

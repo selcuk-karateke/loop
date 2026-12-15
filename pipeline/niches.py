@@ -374,6 +374,25 @@ def create_custom_niche(
         return _public_row(record, source="custom")
 
 
+def delete_custom_niche(niche_id: str) -> dict[str, Any]:
+    """
+    Remove a custom niche from data/custom_niches.json.
+    Raises ValueError if id missing, catalog-only, or not found among customs.
+    """
+    nid = (niche_id or "").strip()
+    if not nid:
+        raise ValueError("id fehlt")
+    if nid in _catalog_ids():
+        raise ValueError(f"Katalog-Nische „{nid}“ kann nicht gelöscht werden")
+    with _CUSTOM_LOCK:
+        existing = load_custom_niches()
+        kept = [n for n in existing if str(n.get("id")) != nid]
+        if len(kept) == len(existing):
+            raise ValueError(f"Eigene Nische „{nid}“ nicht gefunden")
+        _write_custom_niches(kept)
+        return {"ok": True, "id": nid, "deleted": True}
+
+
 def list_niches() -> list[dict[str, Any]]:
     """Public catalog + custom niches for UI — flat list, no category labels."""
     out: list[dict[str, Any]] = []
