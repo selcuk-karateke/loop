@@ -45,6 +45,24 @@ const TOPIC_SUGGESTIONS = [
   "Tiefsee-Glühen",
 ] as const;
 
+/** Session flag: „Neuer Run“ skips preferred restore until a new run starts. */
+const SKIP_PREFERRED_RESUME_KEY = "loop.skipPreferredResume";
+
+function clampWizardStep(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(7, Math.max(1, n));
+}
+
+function nicheIdFromRun(run: RunPayload): string | null {
+  const fromWizard = (run.wizard?.niche_id || "").trim();
+  if (fromWizard) return fromWizard;
+  const matched = (run.niche?.matched_niche_id || "").trim();
+  if (matched) return matched;
+  const recommended = (run.niche?.recommended_niche_id || "").trim();
+  return recommended || null;
+}
+
 /** Format YouTube contentDetails.duration (ISO-8601 PT…) for the list. */
 function formatYtDuration(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -261,50 +279,52 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
-    // Preferred run: do NOT auto-jump into mid-pipeline on reload (blocks fresh
-    // Thema nehmen). Only resume an in-flight Langvideo job. Intentional resume
-    // = user opens a later step via stepper (goToStep loads preferred when !run).
-    api
-      .preferredRun()
-      .then((latest) => {
-        const fullJob = (latest.wizard as { full_job_id?: string } | undefined)
-          ?.full_job_id;
-        const wizStep = Number(
-          (latest.wizard as { step?: number } | undefined)?.step,
-        );
-        if (!fullJob || !(Number.isFinite(wizStep) && Math.floor(wizStep) >= 6)) {
-          return;
-        }
-        return api.job(fullJob).then((job) => {
-          if (job.status !== "queued" && job.status !== "running") return;
+    // Reload restore: preferred/last run → wizard.step + niche/topic/research.
+    // „Neuer Run“ sets session skip until the next createRun.
+    const skipResume =
+      typeof sessionStorage !== "undefined" &&
+      sessionStorage.getItem(SKIP_PREFERRED_RESUME_KEY) === "1";
+    if (!skipResume) {
+      api
+        .preferredRun()
+        .then((latest) => {
           setRun(latest);
-          const gain = (latest.wizard as { music_gain_db?: number } | undefined)
-            ?.music_gain_db;
-          if (typeof gain === "number") setMusicGainDb(gain);
           setTopic(latest.topic || "");
-          setLook(latest.look || "");
+          setLook(latest.look || latest.wizard?.look || "");
           if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-          setStep(6);
-          setJobId(job.id);
-          setJobStatus(job.status);
-          setJobBusy(true);
-          setJobStartedAt((prev) => prev ?? Date.now());
-          const pct =
-            typeof job.progress_percent === "number"
-              ? job.progress_percent
-              : typeof job.progress === "number"
-                ? job.progress
-                : 60;
-          setJobProgress(pct);
-          setJobProgressStep(
-            job.progress_step || job.step || "Final-Mix läuft",
-          );
+          setSelectedNicheId(nicheIdFromRun(latest));
+          setTopicAccepted(Boolean((latest.topic || "").trim()));
+          setTopicPreview(null);
+          const resumeStep = clampWizardStep(latest.wizard?.step);
+          setStep(resumeStep);
+          const gain = latest.wizard?.music_gain_db;
+          if (typeof gain === "number") setMusicGainDb(gain);
+
+          const fullJob = latest.wizard?.full_job_id;
+          if (!fullJob || resumeStep < 6) return;
+          return api.job(fullJob).then((job) => {
+            if (job.status !== "queued" && job.status !== "running") return;
+            setJobId(job.id);
+            setJobStatus(job.status);
+            setJobBusy(true);
+            setJobStartedAt((prev) => prev ?? Date.now());
+            const pct =
+              typeof job.progress_percent === "number"
+                ? job.progress_percent
+                : typeof job.progress === "number"
+                  ? job.progress
+                  : 60;
+            setJobProgress(pct);
+            setJobProgressStep(
+              job.progress_step || job.step || "Final-Mix läuft",
+            );
+          });
+        })
+        .catch(() => {
+          clearActivityError();
+          /* no prior run — fine */
         });
-      })
-      .catch(() => {
-        clearActivityError();
-        /* no prior run — fine */
-      });
+    }
     api
       .listRuns()
       .then((res) => setPriorRuns(res.runs ?? []))
@@ -331,6 +351,31 @@ export default function App() {
       });
   }, [niches.length]);
 
+  const clearForNewRun = () => {
+    try {
+      sessionStorage.setItem(SKIP_PREFERRED_RESUME_KEY, "1");
+    } catch {
+      /* private mode / unavailable */
+    }
+    setRun(null);
+    setStep(1);
+    setTopic("");
+    setLook("");
+    setSelectedNicheId(null);
+    setTopicAccepted(false);
+    setTopicPreview(null);
+    setReuseFromRunId(null);
+    setJobId(null);
+    setJobStatus(null);
+    setJobBusy(false);
+    setJobProgress(null);
+    setJobProgressStep(null);
+    setJobStartedAt(null);
+    setLocalError(null);
+    clearActivityError();
+    setMainPanel("pipeline");
+  };
+
   const goToStep = (id: number) => {
     if (busy) return;
     setStep(id);
@@ -338,9 +383,19 @@ export default function App() {
       void api
         .preferredRun()
         .then((latest) => {
+          try {
+            sessionStorage.removeItem(SKIP_PREFERRED_RESUME_KEY);
+          } catch {
+            /* ignore */
+          }
           setRun(latest);
-          const gain = (latest.wizard as { music_gain_db?: number } | undefined)
-            ?.music_gain_db;
+          setTopic(latest.topic || "");
+          setLook(latest.look || latest.wizard?.look || "");
+          if (latest.duration_minutes) setMinutes(latest.duration_minutes);
+          setSelectedNicheId(nicheIdFromRun(latest));
+          setTopicAccepted(Boolean((latest.topic || "").trim()));
+          setTopicPreview(null);
+          const gain = latest.wizard?.music_gain_db;
           if (typeof gain === "number") setMusicGainDb(gain);
         })
         .catch(() =>
@@ -820,6 +875,7 @@ export default function App() {
         topic: topicValue,
         look: lookValue,
         minutes: duration,
+        niche_id: selectedNicheId,
         // Live-Recherche optional; bei vorhandenem Preview Cache nicht nochmal ziehen
         skip_research: Boolean(topicPreview),
         allow_niche_warning: true,
@@ -827,6 +883,11 @@ export default function App() {
           ? `runs/${reuseFromRunId}`
           : undefined,
       });
+      try {
+        sessionStorage.removeItem(SKIP_PREFERRED_RESUME_KEY);
+      } catch {
+        /* ignore */
+      }
       setRun(created);
       setReuseFromRunId(null);
       setStep(2);
@@ -1028,6 +1089,15 @@ export default function App() {
                 {run.run_id}
               </span>
             ) : null}
+            <button
+              type="button"
+              data-testid="new-run-btn"
+              disabled={busy}
+              onClick={() => clearForNewRun()}
+              className="rounded-lg bg-panel px-3 py-1.5 text-xs font-medium text-ash ring-1 ring-mist/15 transition hover:text-mist disabled:opacity-40"
+            >
+              Neuer Run
+            </button>
             <ServicesMenu
               access={access}
               open={servicesOpen}

@@ -699,6 +699,7 @@ export type RunPayload = {
   wizard: {
     step?: number;
     look?: string;
+    niche_id?: string | null;
     scene_options?: SceneOption[];
     audio_options?: AudioOption[];
     thumbnail_options?: ThumbOption[];
@@ -1006,6 +1007,7 @@ export const api = {
     topic: string;
     look: string;
     minutes: number;
+    niche_id?: string;
     reuse_assets_from?: string;
     skip_research?: boolean;
     allow_niche_warning?: boolean;

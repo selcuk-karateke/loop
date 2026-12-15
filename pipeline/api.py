@@ -393,6 +393,8 @@ class StartBody(BaseModel):
         default=FULL_MINUTES_DEFAULT, ge=FULL_MINUTES_MIN, le=FULL_MINUTES_MAX
     )
     theme_id: str | None = None
+    # Catalog niche id from step 1 (persisted for reload hydrate)
+    niche_id: str | None = None
     reuse_assets_from: str | None = None
     # Default: no auto-research on run start (topic already chosen in UI)
     skip_research: bool = True
@@ -859,10 +861,12 @@ def create_run(body: StartBody) -> dict[str, Any]:
         title=theme.title_de,
         description=theme.description_de,
     )
+    niche_id = (body.niche_id or "").strip() or None
     _set_wizard(
         manifest,
         look=body.look,
         step=1,
+        niche_id=niche_id,
         created_via="loop-ui",
         scene_options=[],
         audio_options=[],
