@@ -29,7 +29,7 @@ import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
 
 const STAGES = [
-  { id: 1, title: "Thema & Look" },
+  { id: 1, title: "Thema & Nische" },
   { id: 2, title: "Recherche" },
   { id: 3, title: "Szene wählen" },
   { id: 4, title: "Audio prüfen" },
@@ -876,7 +876,7 @@ export default function App() {
       if (niche?.default_look && !look.trim()) {
         setLook(niche.default_look);
       }
-      // Nischen-Check ist informativ — blockiert den Run-Start nicht mehr.
+      // Nischen-Match ist informativ — blockiert den Run-Start nicht mehr.
       const created = await api.createRun({
         topic: topicValue,
         look: lookValue,
@@ -1358,7 +1358,7 @@ export default function App() {
           >
             <div>
               <h1 className="font-heading text-3xl font-semibold tracking-tight text-mist">
-                Thema & Look
+                Thema & Nische
               </h1>
               <p className="mt-2 text-sm text-ash">
                 Nische wählen (Katalog oder eigene), Thema setzen, nehmen —
@@ -1451,7 +1451,7 @@ export default function App() {
                     </label>
                     <label className="block space-y-1.5">
                       <span className="text-xs uppercase tracking-[0.18em] text-ash">
-                        Default-Look
+                        Look
                       </span>
                       <textarea
                         className="min-h-[4.5rem] w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"

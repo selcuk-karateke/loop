@@ -932,7 +932,7 @@ export const api = {
     }>(
       "/api/examples/looks",
       { method: "POST", body: JSON.stringify(body) },
-      "Look-Varianten laden…",
+      "Look laden…",
     ),
   listNiches: (opts?: { live?: boolean; force?: boolean }) => {
     const live = opts?.live !== false;
@@ -976,7 +976,7 @@ export const api = {
     request<NicheCheck>(
       "/api/niches/check",
       { method: "POST", body: JSON.stringify(body) },
-      "Nischen-Check…",
+      "Nische prüfen…",
     ),
   researchPreview: (body: { topic: string; force?: boolean }) =>
     request<ResearchPreview>(
