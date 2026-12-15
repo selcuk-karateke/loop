@@ -604,6 +604,13 @@ export type ResearchPreview = {
     views: number | null;
     uploaded?: string | null;
     video_id?: string | null;
+    thumbnail?: string | null;
+    duration?: string | null;
+    description?: string | null;
+    likes?: number | null;
+    comment_count?: number | null;
+    category?: string | null;
+    is_sample?: boolean;
   }[];
   notes?: string[];
   source?: string;
@@ -746,6 +753,13 @@ export type RunPayload = {
       channel?: string | null;
       views: number | null;
       uploaded?: string | null;
+      video_id?: string | null;
+      thumbnail?: string | null;
+      duration?: string | null;
+      description?: string | null;
+      likes?: number | null;
+      comment_count?: number | null;
+      category?: string | null;
       is_sample?: boolean;
     }[];
     notes?: string[];

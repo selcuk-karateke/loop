@@ -427,12 +427,71 @@ def _write_youtube_cache(topic: str, result: dict[str, Any]) -> None:
         pass
 
 
+def _parse_int_stat(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _thumb_url(thumbnails: Any) -> str | None:
+    if not isinstance(thumbnails, dict):
+        return None
+    for key in ("medium", "high", "standard", "maxres", "default"):
+        node = thumbnails.get(key)
+        if isinstance(node, dict) and node.get("url"):
+            return str(node["url"])
+    return None
+
+
+def _description_snippet(text: Any, *, limit: int = 240) -> str | None:
+    if text is None:
+        return None
+    cleaned = " ".join(str(text).split()).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
+
+
+# categoryId → title; filled on demand via videoCategories.list
+_CATEGORY_TITLE_CACHE: dict[str, str] = {}
+
+
+def _resolve_category_titles(key: str, category_ids: list[str]) -> dict[str, str]:
+    wanted = [cid for cid in dict.fromkeys(category_ids) if cid]
+    missing = [cid for cid in wanted if cid not in _CATEGORY_TITLE_CACHE]
+    if missing:
+        params = urlencode(
+            {
+                "part": "snippet",
+                "id": ",".join(missing),
+                "key": key,
+            }
+        )
+        status, body = _http_json(f"{_YT_API}/videoCategories?{params}")
+        if status == 200:
+            for item in body.get("items") or []:
+                cid = str(item.get("id") or "").strip()
+                title = ((item.get("snippet") or {}).get("title") or "").strip()
+                if cid and title:
+                    _CATEGORY_TITLE_CACHE[cid] = title
+    return {
+        cid: _CATEGORY_TITLE_CACHE[cid]
+        for cid in wanted
+        if cid in _CATEGORY_TITLE_CACHE
+    }
+
+
 def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, Any]]:
     if not video_ids:
         return {}
     params = urlencode(
         {
-            "part": "statistics,snippet",
+            "part": "statistics,snippet,contentDetails",
             "id": ",".join(video_ids),
             "key": key,
         }
@@ -440,24 +499,45 @@ def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, An
     status, body = _http_json(f"{_YT_API}/videos?{params}")
     if status != 200:
         return {}
-    out: dict[str, dict[str, Any]] = {}
+    raw_rows: list[tuple[str, dict[str, Any], str | None]] = []
+    category_ids: list[str] = []
     for item in body.get("items") or []:
         vid = item.get("id")
         if not vid:
             continue
         stats = item.get("statistics") or {}
         sn = item.get("snippet") or {}
-        views_raw = stats.get("viewCount")
-        try:
-            views = int(views_raw) if views_raw is not None else None
-        except (TypeError, ValueError):
-            views = None
-        out[str(vid)] = {
-            "views": views,
-            "uploaded": sn.get("publishedAt"),
-            "channel": sn.get("channelTitle"),
-            "title": sn.get("title"),
-        }
+        details = item.get("contentDetails") or {}
+        category_id = sn.get("categoryId")
+        category_id_s = str(category_id).strip() if category_id is not None else None
+        if category_id_s:
+            category_ids.append(category_id_s)
+        raw_rows.append(
+            (
+                str(vid),
+                {
+                    "views": _parse_int_stat(stats.get("viewCount")),
+                    "likes": _parse_int_stat(stats.get("likeCount")),
+                    "comment_count": _parse_int_stat(stats.get("commentCount")),
+                    "uploaded": sn.get("publishedAt"),
+                    "channel": sn.get("channelTitle"),
+                    "title": sn.get("title"),
+                    "description": _description_snippet(sn.get("description")),
+                    "thumbnail": _thumb_url(sn.get("thumbnails")),
+                    "duration": details.get("duration"),
+                    "category_id": category_id_s,
+                },
+                category_id_s,
+            )
+        )
+
+    titles = _resolve_category_titles(key, category_ids)
+    out: dict[str, dict[str, Any]] = {}
+    for vid, row, category_id_s in raw_rows:
+        row["category"] = titles.get(category_id_s) if category_id_s else None
+        if row["category"] is None and category_id_s:
+            row["category"] = category_id_s
+        out[vid] = row
     return out
 
 
@@ -523,6 +603,12 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
                 "channel": sn.get("channelTitle"),
                 "uploaded": sn.get("publishedAt"),
                 "views": None,
+                "thumbnail": _thumb_url(sn.get("thumbnails")),
+                "duration": None,
+                "description": None,
+                "likes": None,
+                "comment_count": None,
+                "category": None,
                 "is_sample": False,
             }
         )
@@ -538,6 +624,12 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
                 "uploaded": extra.get("uploaded") or row["uploaded"],
                 "views": extra.get("views"),
                 "video_id": row["video_id"],
+                "thumbnail": extra.get("thumbnail") or row.get("thumbnail"),
+                "duration": extra.get("duration"),
+                "description": extra.get("description"),
+                "likes": extra.get("likes"),
+                "comment_count": extra.get("comment_count"),
+                "category": extra.get("category"),
                 "is_sample": False,
             }
         )
@@ -548,7 +640,8 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
         result["notes"].append("API ok, aber keine Videos gefunden.")
     else:
         result["notes"].append(
-            f"{len(items)} Treffer via Data API (Titel, Kanal, Upload, Views)."
+            f"{len(items)} Treffer via Data API "
+            "(Titel, Kanal, Upload, Views, Thumb, Dauer, Likes, Kommentare, Kategorie)."
         )
     _set_yt_status(
         ok=True,
@@ -612,6 +705,13 @@ def _research_via_html(topic: str) -> dict[str, Any]:
                 "channel": None,
                 "views": None,
                 "uploaded": None,
+                "video_id": None,
+                "thumbnail": None,
+                "duration": None,
+                "description": None,
+                "likes": None,
+                "comment_count": None,
+                "category": None,
                 "is_sample": False,
             }
             for t in titles

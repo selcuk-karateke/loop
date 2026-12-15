@@ -45,6 +45,20 @@ const TOPIC_SUGGESTIONS = [
   "Tiefsee-Glühen",
 ] as const;
 
+/** Format YouTube contentDetails.duration (ISO-8601 PT…) for the list. */
+function formatYtDuration(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso.trim());
+  if (!m) return iso;
+  const h = Number(m[1] || 0);
+  const min = Number(m[2] || 0);
+  const s = Number(m[3] || 0);
+  if (h > 0) {
+    return `${h}:${String(min).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${min}:${String(s).padStart(2, "0")}`;
+}
+
 /** Map mix gain_db (−∞…0) to HTMLMediaElement.volume (0…1). */
 function dbToLinearVolume(db: number): number {
   if (!Number.isFinite(db)) return 1;
@@ -1572,26 +1586,50 @@ export default function App() {
                 ) : (
                   (run.research.items ?? []).map((item) => (
                     <li
-                      key={`${item.title}-${item.uploaded ?? ""}`}
-                      className="border-b border-mist/10 pb-3 text-mist"
+                      key={`${item.video_id ?? item.title}-${item.uploaded ?? ""}`}
+                      className="flex gap-3 border-b border-mist/10 pb-3 text-mist"
                     >
-                      <p className="font-medium">{item.title}</p>
-                      <p className="mt-1 text-xs text-ash">
-                        {[
-                          item.channel,
-                          item.uploaded
-                            ? `Upload ${String(item.uploaded).slice(0, 10)}`
-                            : null,
-                          item.views != null
-                            ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                        {item.is_sample ? (
-                          <span className="ml-2 text-ember">Beispiel</span>
+                      {item.thumbnail ? (
+                        <img
+                          src={item.thumbnail}
+                          alt=""
+                          className="h-16 w-28 shrink-0 object-cover"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium">{item.title}</p>
+                        <p className="mt-1 text-xs text-ash">
+                          {[
+                            item.channel,
+                            item.uploaded
+                              ? `Upload ${String(item.uploaded).slice(0, 10)}`
+                              : null,
+                            formatYtDuration(item.duration),
+                            item.views != null
+                              ? `${Number(item.views).toLocaleString("de-DE")} Aufrufe`
+                              : null,
+                            item.likes != null
+                              ? `${Number(item.likes).toLocaleString("de-DE")} Likes`
+                              : null,
+                            item.comment_count != null
+                              ? `${Number(item.comment_count).toLocaleString("de-DE")} Kommentare`
+                              : null,
+                            item.category || null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          {item.is_sample ? (
+                            <span className="ml-2 text-ember">Beispiel</span>
+                          ) : null}
+                        </p>
+                        {item.description ? (
+                          <p className="mt-1 line-clamp-2 text-xs text-ash">
+                            {item.description}
+                          </p>
                         ) : null}
-                      </p>
+                      </div>
                     </li>
                   ))
                 )}
