@@ -2094,6 +2094,11 @@ export default function App() {
               ). Musik läuft separat und durchgehend darunter. Erst danach das
               Langvideo ({run.duration_minutes} Min, ebenfalls weiche Übergänge).
             </p>
+            {run.wizard.preview_approved !== true ? (
+              <p className="text-xs text-ash" role="status">
+                Final-Loop gesperrt — zuerst 30s-Draft freigeben (Schritt 5).
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2130,6 +2135,11 @@ export default function App() {
                 laufen mit.
               </p>
             ) : null}
+            {!run.urls.final_loop ? (
+              <p className="text-xs text-ash" role="status">
+                „Ja“ gesperrt — zuerst „Final-Loop 1080p rendern“.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2148,6 +2158,11 @@ export default function App() {
                 Nein — Schritt bleibt offen
               </button>
             </div>
+            {run.wizard.loop_final_approved !== true ? (
+              <p className="text-xs text-ash" role="status">
+                Langvideo gesperrt — Final-Loop zuerst freigeben.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -2588,6 +2603,18 @@ export default function App() {
                       : "Ohne Ja kein Upload"}
                   </span>
                 </div>
+                {!ytOAuth?.authorized ? (
+                  <p
+                    className="w-full text-xs text-ember"
+                    role="status"
+                    data-testid="youtube-oauth-blocked"
+                  >
+                    Upload gesperrt —{" "}
+                    {!ytOAuth || ytOAuth.configured === false
+                      ? "OAuth-Client fehlt (YOUTUBE_OAUTH_CLIENT_ID / SECRET). Kein Fake-Publish."
+                      : "YouTube verbinden (OAuth). Kein Fake-Publish."}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   data-testid="youtube-publish-btn"
