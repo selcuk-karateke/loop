@@ -549,6 +549,9 @@ export type Niche = {
   hint_volume?: string | null;
   hint_competition?: string | null;
   live?: NicheLiveScores | null;
+  /** catalog | custom — custom niches are user-defined */
+  source?: "catalog" | "custom" | string;
+  custom?: boolean;
 };
 
 export type NicheCheck = {
@@ -941,6 +944,8 @@ export const api = {
     return request<{
       niches: Niche[];
       default_niche_id: string;
+      catalog_count?: number;
+      custom_count?: number;
       note?: string;
       live_scores?: {
         ok?: boolean;
@@ -953,6 +958,20 @@ export const api = {
       } | null;
     }>(`/api/niches?${q}`, undefined, "Nischen laden…");
   },
+  createNiche: (body: {
+    id?: string;
+    label_de: string;
+    default_look: string;
+    keywords?: string[];
+    notes_de?: string;
+    default_topic?: string;
+    live_keyword?: string;
+  }) =>
+    request<{ niche: Niche; ok: boolean }>(
+      "/api/niches",
+      { method: "POST", body: JSON.stringify(body) },
+      "Eigene Nische speichern…",
+    ),
   checkNiche: (body: { topic: string }) =>
     request<NicheCheck>(
       "/api/niches/check",
