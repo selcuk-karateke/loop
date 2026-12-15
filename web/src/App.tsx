@@ -1542,9 +1542,13 @@ export default function App() {
                     </dd>
                   </div>
                 </dl>
-              ) : (
+              ) : (run.research.items ?? []).length === 0 ? (
                 <p className="text-sm text-ash">
                   Noch keine Ergebnisse — „Live-Recherche starten“.
+                </p>
+              ) : (
+                <p className="text-sm text-ash">
+                  Vorhandene Run-Treffer unten — optional Live-Recherche für frische Zahlen.
                 </p>
               )}
 
@@ -1557,7 +1561,6 @@ export default function App() {
               <ul className="space-y-3" data-testid="research-results">
                 {(run.research.items ?? []).length === 0 ? (
                   <li className="text-sm text-ash">
-                    {topicPreview ? "Keine Treffer in der Run-Recherche." : null}
                     {(run.research.notes ?? []).map((n) => (
                       <div key={n}>{n}</div>
                     ))}
