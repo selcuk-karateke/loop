@@ -2,14 +2,25 @@
 
 Bewertung (Volumen, Konkurrenz, Wachstum) kommt live aus YouTube-Suche
 über research.fetch_live_niche_scores — nicht aus eingefrorenen Video-Zahlen.
+
+Custom niches: persisted under data/custom_niches.json (survives reload).
+Catalog NICHE_CATALOG stays fixed; custom entries are merged on list/get.
 """
 
 from __future__ import annotations
 
+import json
+import re
+import threading
 import unicodedata
+from pathlib import Path
 from typing import Any
 
-from .manifest import normalize_topic
+from .manifest import ROOT, normalize_topic, slugify
+
+_CUSTOM_LOCK = threading.Lock()
+CUSTOM_NICHES_PATH = ROOT / "data" / "custom_niches.json"
+_CUSTOM_PRIORITY_BASE = 1000
 
 
 def _fold(text: str) -> str:
@@ -20,6 +31,17 @@ def _fold(text: str) -> str:
         .replace("ü", "ue")
         .replace("ß", "ss")
     )
+
+
+def _normalize_niche_id(raw: str) -> str:
+    """ASCII id: slugify + allow underscores already present."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    # Prefer slugify; keep underscore segments from user input.
+    s = s.replace("_", "-")
+    out = slugify(s).replace("-", "_")
+    return out.strip("_") or ""
 
 
 # Struktur-Katalog (Labels + Keywords). Keine Volumen-/Konkurrenz-Zahlen,
@@ -212,25 +234,154 @@ WEAK_TRAP_TERMS = [
 ]
 
 
+def _catalog_ids() -> set[str]:
+    return {str(n["id"]) for n in NICHE_CATALOG}
+
+
+def _public_row(n: dict[str, Any], *, source: str) -> dict[str, Any]:
+    return {
+        "id": n["id"],
+        "priority": int(n.get("priority") or _CUSTOM_PRIORITY_BASE),
+        "label_de": n["label_de"],
+        "label_en": n.get("label_en") or n["label_de"],
+        "live_keyword": n.get("live_keyword") or n.get("default_topic") or n["label_de"],
+        "default_topic": n.get("default_topic") or n["label_de"],
+        "default_look": n.get("default_look") or "",
+        "keywords": list(n.get("keywords") or []),
+        "notes_de": n.get("notes_de") or "",
+        "hint_volume": None,
+        "hint_competition": None,
+        "source": source,
+        "custom": source == "custom",
+    }
+
+
+def _ensure_custom_store() -> Path:
+    path = CUSTOM_NICHES_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(
+            json.dumps({"niches": []}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    return path
+
+
+def load_custom_niches() -> list[dict[str, Any]]:
+    """Raw custom niche records from disk (empty list if missing/invalid)."""
+    path = CUSTOM_NICHES_PATH
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = raw.get("niches") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        nid = str(item.get("id") or "").strip()
+        label = str(item.get("label_de") or "").strip()
+        look = str(item.get("default_look") or "").strip()
+        if not nid or not label or not look:
+            continue
+        out.append(dict(item))
+    return out
+
+
+def _write_custom_niches(niches: list[dict[str, Any]]) -> None:
+    path = _ensure_custom_store()
+    path.write_text(
+        json.dumps({"niches": niches}, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def get_niche(niche_id: str | None) -> dict[str, Any] | None:
+    """Catalog or custom niche by id (public-shaped row), or None."""
+    nid = (niche_id or "").strip()
+    if not nid:
+        return None
+    for n in NICHE_CATALOG:
+        if n["id"] == nid:
+            return _public_row(n, source="catalog")
+    for n in load_custom_niches():
+        if str(n.get("id")) == nid:
+            return _public_row(n, source="custom")
+    return None
+
+
+def create_custom_niche(
+    *,
+    niche_id: str | None = None,
+    label_de: str,
+    default_look: str,
+    keywords: list[str] | None = None,
+    notes_de: str | None = None,
+    default_topic: str | None = None,
+    live_keyword: str | None = None,
+) -> dict[str, Any]:
+    """
+    Persist a user niche. Raises ValueError on validation / id conflict.
+    Does not modify NICHE_CATALOG.
+    """
+    label = (label_de or "").strip()
+    look = (default_look or "").strip()
+    if not label:
+        raise ValueError("label_de fehlt")
+    if not look:
+        raise ValueError("default_look fehlt")
+
+    nid = _normalize_niche_id(niche_id or "") or _normalize_niche_id(label)
+    if not nid:
+        raise ValueError("id ungültig")
+    if not re.fullmatch(r"[a-z0-9_]+", nid):
+        raise ValueError("id darf nur a-z, 0-9 und _ enthalten")
+
+    kw_raw = keywords if keywords is not None else []
+    if not isinstance(kw_raw, list):
+        raise ValueError("keywords muss eine Liste sein")
+    kw = [str(k).strip() for k in kw_raw if str(k).strip()]
+    notes = (notes_de or "").strip()
+    topic = (default_topic or label).strip()
+    live_kw = (live_keyword or topic).strip()
+
+    with _CUSTOM_LOCK:
+        if nid in _catalog_ids():
+            raise ValueError(f"id „{nid}“ ist eine Katalog-Nische")
+        existing = load_custom_niches()
+        if any(str(n.get("id")) == nid for n in existing):
+            raise ValueError(f"id „{nid}“ existiert bereits")
+        priority = _CUSTOM_PRIORITY_BASE + len(existing)
+        record = {
+            "id": nid,
+            "priority": priority,
+            "label_de": label,
+            "label_en": label,
+            "live_keyword": live_kw,
+            "default_topic": topic,
+            "default_look": look,
+            "keywords": kw,
+            "match_terms": list(kw),
+            "notes_de": notes,
+            "custom": True,
+        }
+        existing.append(record)
+        _write_custom_niches(existing)
+        return _public_row(record, source="custom")
+
+
 def list_niches() -> list[dict[str, Any]]:
-    """Public catalog for UI — flat list, no category labels."""
+    """Public catalog + custom niches for UI — flat list, no category labels."""
     out: list[dict[str, Any]] = []
     for n in sorted(NICHE_CATALOG, key=lambda x: int(x["priority"])):
-        out.append(
-            {
-                "id": n["id"],
-                "priority": n["priority"],
-                "label_de": n["label_de"],
-                "label_en": n["label_en"],
-                "live_keyword": n.get("live_keyword") or n["default_topic"],
-                "default_topic": n["default_topic"],
-                "default_look": n["default_look"],
-                "keywords": list(n["keywords"]),
-                "notes_de": n["notes_de"],
-                "hint_volume": None,
-                "hint_competition": None,
-            }
-        )
+        out.append(_public_row(n, source="catalog"))
+    for n in load_custom_niches():
+        out.append(_public_row(n, source="custom"))
+    out.sort(key=lambda x: (0 if not x.get("custom") else 1, int(x["priority"])))
     return out
 
 

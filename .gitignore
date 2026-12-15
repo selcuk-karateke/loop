@@ -30,6 +30,9 @@ runs/*/out/
 !web/public/media/**
 .pytest_cache/
 .ruff_cache/
+# User-defined niches (runtime persistence)
+data/custom_niches.json
+!data/.gitkeep
 # YouTube research cache (24h TTL) — keep folder, ignore payloads
 cache/youtube/*.json
 cache/google_trends/*.json

@@ -406,6 +406,18 @@ class NicheCheckBody(BaseModel):
     topic: str = ""
 
 
+class CreateNicheBody(BaseModel):
+    """User-defined niche (persisted under data/custom_niches.json)."""
+
+    id: str | None = None
+    label_de: str = ""
+    default_look: str = ""
+    keywords: list[str] | None = None
+    notes_de: str | None = None
+    default_topic: str | None = None
+    live_keyword: str | None = None
+
+
 class ResearchPreviewBody(BaseModel):
     topic: str = ""
     # Default True: live YouTube pull for creator go/no-go (not stale snapshots)
@@ -668,17 +680,22 @@ def examples_looks(body: LookVariantsBody) -> dict[str, Any]:
 @app.get("/api/niches")
 def api_niches(live: bool = False, force: bool = False) -> dict[str, Any]:
     """
-    Nischen-Katalog. Mit live=true: Volumen/Konkurrenz/Wachstum aus YouTube-Suche.
+    Nischen-Katalog + Custom-Nischen.
+    Mit live=true: Volumen/Konkurrenz/Wachstum aus YouTube-Suche (Katalog).
     Default live=false (nur Struktur). Keine festen Snapshot-Zahlen.
     Bei Quota: klarer Fehler, kein Fallback auf Katalog-Snapshots.
     """
     catalog = niches_mod.list_niches()
+    custom_count = sum(1 for n in catalog if n.get("custom"))
     payload: dict[str, Any] = {
         "niches": catalog,
         "default_niche_id": "rain_fireplace",
+        "catalog_count": len(catalog) - custom_count,
+        "custom_count": custom_count,
         "note": (
             "Zahlen nur aus Live-YouTube-Suche (Views). "
-            "Keine festen Snapshot-Zahlen aus dem Katalog."
+            "Keine festen Snapshot-Zahlen aus dem Katalog. "
+            "Custom-Nischen unter data/custom_niches.json."
         ),
         "live_scores": None,
     }
@@ -690,21 +707,40 @@ def api_niches(live: bool = False, force: bool = False) -> dict[str, Any]:
     for niche in catalog:
         row = dict(niche)
         live_row = by_id.get(niche["id"]) or {}
-        row["live"] = {
-            "available": bool(live_row.get("available")),
-            "live": bool(live_row.get("live")),
-            "from_cache": bool(live_row.get("from_cache")),
-            "volume_0_100": live_row.get("volume_0_100"),
-            "volume_label": live_row.get("volume_label"),
-            "competition_0_100": live_row.get("competition_0_100"),
-            "competition_label": live_row.get("competition_label"),
-            "growth_0_100": live_row.get("growth_0_100"),
-            "growth_label": live_row.get("growth_label"),
-            "avg_views": live_row.get("avg_views"),
-            "video_count": live_row.get("video_count"),
-            "live_keyword": live_row.get("live_keyword") or niche.get("live_keyword"),
-            "error": live_row.get("error"),
-        }
+        # Custom niches are not in the live catalog scorer — leave live null/empty.
+        if niche.get("custom") and not live_row:
+            row["live"] = {
+                "available": False,
+                "live": False,
+                "from_cache": False,
+                "volume_0_100": None,
+                "volume_label": None,
+                "competition_0_100": None,
+                "competition_label": None,
+                "growth_0_100": None,
+                "growth_label": None,
+                "avg_views": None,
+                "video_count": None,
+                "live_keyword": niche.get("live_keyword"),
+                "error": None,
+            }
+        else:
+            row["live"] = {
+                "available": bool(live_row.get("available")),
+                "live": bool(live_row.get("live")),
+                "from_cache": bool(live_row.get("from_cache")),
+                "volume_0_100": live_row.get("volume_0_100"),
+                "volume_label": live_row.get("volume_label"),
+                "competition_0_100": live_row.get("competition_0_100"),
+                "competition_label": live_row.get("competition_label"),
+                "growth_0_100": live_row.get("growth_0_100"),
+                "growth_label": live_row.get("growth_label"),
+                "avg_views": live_row.get("avg_views"),
+                "video_count": live_row.get("video_count"),
+                "live_keyword": live_row.get("live_keyword")
+                or niche.get("live_keyword"),
+                "error": live_row.get("error"),
+            }
         # Never surface frozen hints
         row["hint_volume"] = None
         row["hint_competition"] = None
@@ -720,6 +756,24 @@ def api_niches(live: bool = False, force: bool = False) -> dict[str, Any]:
         "note": scores.get("note"),
     }
     return payload
+
+
+@app.post("/api/niches")
+def api_create_niche(body: CreateNicheBody) -> dict[str, Any]:
+    """Create a custom niche (JSON under data/custom_niches.json). Catalog unchanged."""
+    try:
+        niche = niches_mod.create_custom_niche(
+            niche_id=body.id,
+            label_de=body.label_de,
+            default_look=body.default_look,
+            keywords=body.keywords,
+            notes_de=body.notes_de,
+            default_topic=body.default_topic,
+            live_keyword=body.live_keyword,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"niche": niche, "ok": True}
 
 
 @app.post("/api/niches/check")
@@ -841,14 +895,22 @@ def create_run(body: StartBody) -> dict[str, Any]:
     topic = normalize_topic(body.topic)
     body.topic = topic
 
+    niche_id = (body.niche_id or "").strip() or None
+    resolved_niche = niches_mod.get_niche(niche_id) if niche_id else None
+    if niche_id and resolved_niche is None:
+        raise HTTPException(400, f"Unbekannte Nische: {niche_id}")
+    # Custom + catalog: fill look from niche.default_look when client omits look.
+    look = (body.look or "").strip()
+    if not look and resolved_niche:
+        look = str(resolved_niche.get("default_look") or "").strip()
+    body.look = look
+
     # Nischen-Check nur speichern — blockiert create_run nicht mehr.
     niche_check = niches_mod.check_niche(topic)
 
     theme = load_theme(theme_id=body.theme_id, topic=topic)
-    if body.look.strip():
-        theme.description_de = (
-            f"{theme.description_de.strip()}\nLook: {body.look.strip()}"
-        )
+    if look:
+        theme.description_de = f"{theme.description_de.strip()}\nLook: {look}"
 
     run_dir = new_run_dir(topic)
     manifest = RunManifest(
@@ -861,10 +923,9 @@ def create_run(body: StartBody) -> dict[str, Any]:
         title=theme.title_de,
         description=theme.description_de,
     )
-    niche_id = (body.niche_id or "").strip() or None
     _set_wizard(
         manifest,
-        look=body.look,
+        look=look,
         step=1,
         niche_id=niche_id,
         created_via="loop-ui",
