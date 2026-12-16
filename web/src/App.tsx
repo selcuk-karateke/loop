@@ -2866,8 +2866,8 @@ export default function App() {
             description={`Zuerst denselben freigegebenen Clip in 1080p prüfen (${
               (run.wizard.finalize_mode || "higgsfield_same_draft") ===
               "higgsfield_same_draft"
-                ? "Higgsfield Finalize-Draft auf 1080p; bei Fehler FFmpeg-Stretch"
-                : "lokal 1080p (FFmpeg-Stretch) mit denselben weichen Übergängen"
+                ? "Higgsfield Finalize-Draft → raw/loop_1080p.mp4 (native); nur bei Fehler FFmpeg-Upscale"
+                : "lokal 1080p (FFmpeg-Upscale) mit denselben weichen Übergängen"
             }). Musik läuft separat darunter. Danach das Langvideo (${run.duration_minutes} Min).`}
             status={
               run.wizard.loop_final_approved === true

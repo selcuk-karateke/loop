@@ -1140,7 +1140,14 @@ def generate_seedance_draft(
 
     def via_mcp() -> Path:
         result = _invoke_mcp("loop", mcp_payload, run_dir, out)
-        request_id = str(result.get("request_id") or result.get("job_id") or "mcp-loop")
+        raw_id = str(result.get("request_id") or result.get("job_id") or "")
+        request_id = _first_uuid(raw_id) or _first_uuid(json.dumps(result)) or raw_id
+        if not request_id or request_id in {"mcp-loop", "mcp-scene"}:
+            raise HiggsfieldError(
+                "MCP Seedance-Draft ohne echte Job-UUID — "
+                "Finalize-Draft (1080p) wäre danach unmöglich. "
+                f"Rohantwort: {str(result)[:400]}"
+            )
         (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
             request_id + "\n", encoding="utf-8"
         )
@@ -1220,23 +1227,142 @@ def generate_seedance_draft(
     )
 
 
+def resolve_seedance_draft_id(
+    manifest: RunManifest,
+    draft_request_id: str | None = None,
+) -> str:
+    """
+    Resolve a real Seedance draft UUID for finalize-draft.
+    Rejects placeholders like ``mcp-loop`` that cannot be finalized.
+    """
+    candidates: list[str] = []
+    if draft_request_id:
+        candidates.append(str(draft_request_id).strip())
+    run_dir = Path(manifest.run_dir)
+    id_path = run_dir / "meta" / "seedance_draft_request_id.txt"
+    if id_path.is_file():
+        candidates.append(id_path.read_text(encoding="utf-8").strip())
+    for job in reversed(list(manifest.jobs or [])):
+        kind = str(getattr(job, "kind", "") or "")
+        job_id = str(getattr(job, "job_id", "") or "").strip()
+        if kind in {"loop", "seedance", "loop_draft"} and job_id:
+            candidates.append(job_id)
+    for entry in reversed(list(getattr(manifest, "provenance", None) or [])):
+        kind = str(getattr(entry, "kind", "") or "")
+        rid = str(getattr(entry, "request_id", "") or "").strip()
+        if kind == "loop" and rid:
+            candidates.append(rid)
+    # Provenance sidecar may still carry the HTTP draft id
+    try:
+        prov = run_dir / "meta" / "provenance.json"
+        if prov.is_file():
+            data = json.loads(prov.read_text(encoding="utf-8"))
+            entries = data if isinstance(data, list) else (data.get("assets") or [])
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("kind") or "") != "loop":
+                    continue
+                rid = str(entry.get("request_id") or "").strip()
+                if rid:
+                    candidates.append(rid)
+    except Exception:  # noqa: BLE001
+        pass
+
+    placeholders = {"", "mcp-loop", "mcp-scene", "none", "null"}
+    for raw in candidates:
+        if not raw or raw.casefold() in placeholders:
+            continue
+        uuid = _first_uuid(raw)
+        if uuid:
+            return uuid
+        if _UUID_RE.fullmatch(raw):
+            return raw
+    raise HiggsfieldError(
+        "Keine gültige Seedance draft_id (UUID) für Finalize. "
+        "Draft muss mit draft:true gelaufen sein und "
+        "meta/seedance_draft_request_id.txt muss eine echte Job-UUID enthalten "
+        "(nicht nur 'mcp-loop')."
+    )
+
+
+def write_loop_1080p_meta(
+    run_dir: Path,
+    *,
+    path: Path,
+    native: bool,
+    source: str,
+    draft_id: str | None = None,
+    note: str = "",
+) -> Path:
+    """Persist how raw/loop_1080p.mp4 was produced (native vs upscale)."""
+    meta_dir = Path(run_dir) / "meta"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "path": str(path),
+        "native": bool(native),
+        "source": source,
+        "draft_id": draft_id,
+        "note": note,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    try:
+        from .ffmpeg_ops import video_stream_size
+
+        w, h = video_stream_size(path)
+        payload["width"] = w
+        payload["height"] = h
+    except Exception:  # noqa: BLE001
+        payload["width"] = None
+        payload["height"] = None
+    out = meta_dir / "loop_1080p.json"
+    out.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return out
+
+
+def read_loop_1080p_meta(run_dir: Path) -> dict[str, Any] | None:
+    path = Path(run_dir) / "meta" / "loop_1080p.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def finalize_seedance_draft(
     manifest: RunManifest,
     *,
     draft_request_id: str | None = None,
     out_name: str = "loop_1080p.mp4",
 ) -> Path:
-    """Finalize a completed Seedance draft to 1080p via official API."""
+    """
+    Finalize a completed Seedance draft to native 1080p via Open API.
+
+    Durable artefacts:
+      - raw/loop_1080p.mp4  (canonical native 1080 — always kept)
+      - raw/loop_draft_480p.mp4 (480p draft backup)
+      - raw/loop.mp4        (updated copy of 1080 for legacy readers)
+      - meta/loop_1080p.json
+    """
+    import shutil
+
     run_dir = Path(manifest.run_dir)
-    if not draft_request_id:
-        id_path = run_dir / "meta" / "seedance_draft_request_id.txt"
-        if not id_path.exists():
-            raise HiggsfieldError("Keine seedance_draft_request_id.txt")
-        draft_request_id = id_path.read_text(encoding="utf-8").strip()
+    if not http_allowed() or not api_key():
+        raise HiggsfieldError(
+            "Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY"
+        )
+
+    draft_id = resolve_seedance_draft_id(manifest, draft_request_id)
+    (run_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
+        draft_id + "\n", encoding="utf-8"
+    )
 
     submitted = submit(
         FINALIZE_MODEL,
-        {"draft_id": draft_request_id, "resolution": "1080p"},
+        {"draft_id": draft_id, "resolution": "1080p"},
     )
     request_id = str(submitted.get("request_id") or "")
     if not request_id:
@@ -1248,15 +1374,30 @@ def finalize_seedance_draft(
     url = _video_url_from_status(result)
     out = run_dir / "raw" / out_name
     download_url(url, out)
-    # Prefer finalized loop as main loop when replacing
+
     loop_main = run_dir / "raw" / "loop.mp4"
-    # Keep draft as loop_draft.mp4 if we overwrite loop.mp4
+    draft_copy = run_dir / "raw" / "loop_draft_480p.mp4"
+    # Backup 480p draft before promoting — never destroy loop_1080p via replace()
     if loop_main.exists() and out.resolve() != loop_main.resolve():
-        draft_copy = run_dir / "raw" / "loop_draft_480p.mp4"
-        if not draft_copy.exists():
-            draft_copy.write_bytes(loop_main.read_bytes())
-        out.replace(loop_main)
-        out = loop_main
+        try:
+            from .ffmpeg_ops import is_sub_1080_source
+
+            if is_sub_1080_source(loop_main) and not draft_copy.exists():
+                shutil.copy2(loop_main, draft_copy)
+        except Exception:  # noqa: BLE001
+            if not draft_copy.exists():
+                shutil.copy2(loop_main, draft_copy)
+        # Promote for legacy paths that only read loop.mp4 — keep out durable
+        shutil.copy2(out, loop_main)
+
+    write_loop_1080p_meta(
+        run_dir,
+        path=out,
+        native=True,
+        source="higgsfield_finalize",
+        draft_id=draft_id,
+        note="bytedance/seedance-2.5/finalize-draft → 1080p",
+    )
 
     manifest.jobs.append(
         JobRecord(
@@ -1274,12 +1415,134 @@ def finalize_seedance_draft(
         kind="loop",
         source="higgsfield_http",
         model=FINALIZE_MODEL,
-        settings={"draft_id": draft_request_id, "resolution": "1080p"},
-        inputs={"draft_request_id": draft_request_id},
+        settings={"draft_id": draft_id, "resolution": "1080p"},
+        inputs={"draft_request_id": draft_id},
         request_id=request_id,
     )
     write_provenance_sidecar(manifest)
     return out
+
+
+def ensure_native_1080_loop(
+    manifest: RunManifest,
+    *,
+    finalize_mode: str = "higgsfield_same_draft",
+    allow_ffmpeg_fallback: bool = True,
+) -> dict[str, Any]:
+    """
+    Ensure ``raw/loop_1080p.mp4`` exists for assemble/final-loop/full.
+
+    Order:
+      1) Existing native loop_1080p.mp4
+      2) loop.mp4 already ≥1080 (legacy finalize moved file) → restore copy
+      3) Higgsfield finalize-draft when mode requests it
+      4) Optional FFmpeg upscale into loop_1080p.mp4 (marked non-native)
+    """
+    import shutil
+
+    from .ffmpeg_ops import (
+        encode_unit_1080p_video_only,
+        is_sub_1080_source,
+        video_stream_size,
+    )
+
+    run_dir = Path(manifest.run_dir)
+    raw = run_dir / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    out_1080 = raw / "loop_1080p.mp4"
+    loop_main = raw / "loop.mp4"
+    mode = (finalize_mode or "higgsfield_same_draft").strip() or "higgsfield_same_draft"
+
+    def _ok_native(path: Path, source: str, note: str = "") -> dict[str, Any]:
+        write_loop_1080p_meta(
+            run_dir, path=path, native=True, source=source, note=note
+        )
+        w, h = video_stream_size(path)
+        return {
+            "path": path,
+            "source": source,
+            "native": True,
+            "note": note,
+            "width": w,
+            "height": h,
+            "finalize_mode": mode,
+        }
+
+    # 1) Durable native artefact
+    if out_1080.exists() and not is_sub_1080_source(out_1080):
+        meta = read_loop_1080p_meta(run_dir) or {}
+        return _ok_native(
+            out_1080,
+            str(meta.get("source") or "loop_1080p_existing"),
+            note=str(meta.get("note") or "existing native loop_1080p.mp4"),
+        )
+
+    # 2) Legacy: finalize used to move 1080p onto loop.mp4 and delete loop_1080p
+    if loop_main.exists() and not is_sub_1080_source(loop_main):
+        shutil.copy2(loop_main, out_1080)
+        return _ok_native(
+            out_1080,
+            "loop_mp4_restored",
+            note="Restored loop_1080p.mp4 from already-1080 loop.mp4 (legacy finalize)",
+        )
+
+    finalize_error: Exception | None = None
+    if mode == "higgsfield_same_draft":
+        try:
+            finalized = finalize_seedance_draft(manifest, out_name="loop_1080p.mp4")
+            if finalized.exists() and not is_sub_1080_source(finalized):
+                # Keep canonical name even if finalize wrote elsewhere
+                if finalized.resolve() != out_1080.resolve():
+                    shutil.copy2(finalized, out_1080)
+                return _ok_native(
+                    out_1080,
+                    "higgsfield_finalize",
+                    note="finalize-draft 1080p",
+                )
+            raise HiggsfieldError(
+                f"Finalize lieferte keine native 1080p-Datei: {finalized}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            finalize_error = exc
+            if not allow_ffmpeg_fallback:
+                raise
+
+    # 4) FFmpeg upscale fallback (explicitly non-native)
+    src = loop_main if loop_main.exists() else None
+    if src is None:
+        for name in ("loop_draft_480p.mp4", "video_loop.mp4", "clip.mp4"):
+            cand = raw / name
+            if cand.exists():
+                src = cand
+                break
+    if src is None or not src.exists():
+        msg = "Kein Loop-Video für 1080p-Pfad (raw/loop.mp4 fehlt)."
+        if finalize_error:
+            msg = f"{msg} Finalize ebenfalls fehlgeschlagen: {finalize_error}"
+        raise HiggsfieldError(msg)
+
+    encode_unit_1080p_video_only(src, out_1080)
+    note = "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native)"
+    if finalize_error:
+        note = f"{note}; Finalize: {finalize_error}"
+    write_loop_1080p_meta(
+        run_dir,
+        path=out_1080,
+        native=False,
+        source="ffmpeg_upscale",
+        note=note,
+    )
+    w, h = video_stream_size(out_1080)
+    return {
+        "path": out_1080,
+        "source": "ffmpeg_upscale",
+        "native": False,
+        "note": note,
+        "width": w,
+        "height": h,
+        "finalize_mode": "local_ffmpeg_1080p",
+        "finalize_error": str(finalize_error) if finalize_error else None,
+    }
 
 
 def generate_assets(

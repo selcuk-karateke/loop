@@ -577,10 +577,12 @@ def _purge_scene_dependent_media(run_dir: Path) -> None:
     """
     raw = run_dir / "raw"
     preview = run_dir / "preview"
+    meta = run_dir / "meta"
     for rel in (
         raw / "loop.mp4",
         raw / "loop_1080p.mp4",
         raw / "loop_draft.mp4",
+        raw / "loop_draft_480p.mp4",
         raw / "sfx_clip.wav",
         raw / "sfx_clip.softened",
         preview / "draft_30s.mp4",
@@ -591,7 +593,11 @@ def _purge_scene_dependent_media(run_dir: Path) -> None:
         preview / "final_loop_seam_check.mp4",
         preview / "final_unit_1080p.mp4",
         preview / "final_unit_1080p_video.mp4",
+        preview / "full_unit_1080p_push.mp4",
+        preview / "final_unit_1080p_push.mp4",
         preview / "music_seam_check.wav",
+        meta / "loop_1080p.json",
+        meta / "seedance_finalize_request_id.txt",
     ):
         try:
             rel.unlink(missing_ok=True)

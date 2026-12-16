@@ -18,7 +18,8 @@ from .music_gen import (
 
 REQUIRED_RAW = {
     "scene": ("scene_still.png", "scene_still.jpg", "scene.png"),
-    "loop": ("loop.mp4", "video_loop.mp4", "clip.mp4"),
+    # Prefer durable native 1080 artefact from finalize-draft when present.
+    "loop": ("loop_1080p.mp4", "loop.mp4", "video_loop.mp4", "clip.mp4"),
     "sfx": (),  # handled separately
 }
 
@@ -633,61 +634,45 @@ def build_final_loop(
         assets, theme, music_gain_db=gain, clip_gain_db=clip_gain
     )
 
-    used_mode = finalize_mode
-    upscale_note = ""
-    # Prefer native Higgsfield 1080p (finalize-draft); fall back to FFmpeg stretch.
-    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
-    loop_src = assets["loop"]
-    if finalize_mode == "higgsfield_same_draft":
-        if hf_1080.exists():
-            loop_src = hf_1080
-            upscale_note = "higgsfield finalize-draft (existing loop_1080p.mp4)"
-        else:
-            try:
-                from .higgsfield import (
-                    HiggsfieldError,
-                    api_key,
-                    finalize_seedance_draft,
-                    http_allowed,
-                )
+    # Durable native 1080 via finalize-draft (keeps raw/loop_1080p.mp4).
+    from .higgsfield import ensure_native_1080_loop
 
-                if not http_allowed() or not api_key():
-                    raise HiggsfieldError(
-                        "Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY"
-                    )
-                # Writes 1080p and may promote to raw/loop.mp4 (keeps 480p as loop_draft_480p).
-                finalized = finalize_seedance_draft(
-                    manifest, out_name="loop_1080p.mp4"
-                )
-                assets = discover_assets(run_dir)
-                loop_src = Path(finalized) if Path(finalized).exists() else assets["loop"]
-                if hf_1080.exists():
-                    loop_src = hf_1080
-                upscale_note = (
-                    "higgsfield finalize-draft "
-                    "(bytedance/seedance-2.5/finalize-draft, resolution=1080p)"
-                )
-            except Exception as exc:  # noqa: BLE001
-                used_mode = "local_ffmpeg_1080p"
-                loop_src = assets["loop"]
-                upscale_note = (
-                    f"Fallback FFmpeg scale/pad 854→1080 "
-                    f"(Higgsfield-Finalize nicht nutzbar: {exc})"
-                )
-                manifest.notes.append(upscale_note)
-    else:
-        if hf_1080.exists():
-            loop_src = hf_1080
-        upscale_note = "local_ffmpeg_1080p (scale/pad)"
+    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", True))
+    if finalize_mode == "local_ffmpeg_1080p":
+        allow_fallback = True
+    ensured = ensure_native_1080_loop(
+        manifest,
+        finalize_mode=finalize_mode,
+        allow_ffmpeg_fallback=allow_fallback,
+    )
+    loop_src = Path(ensured["path"])
+    used_mode = (
+        "higgsfield_same_draft"
+        if ensured.get("native")
+        else str(ensured.get("finalize_mode") or "local_ffmpeg_1080p")
+    )
+    upscale_note = str(ensured.get("note") or "")
+    if upscale_note and upscale_note not in (manifest.notes or []):
+        manifest.notes.append(upscale_note)
+    assets = discover_assets(run_dir)
 
     # Same short unit idea as draft → ≥2 visible soft seams in ~30s
     loop_unit, unit_dur = _draft_loop_unit(run_dir, loop_src)
     unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
-    source_was_sub_1080 = ffmpeg_ops.is_sub_1080_source(loop_unit)
-    # Re-encode unit to 1920×1080 for xfade/mux (identity-ish if source already 1080p).
-    ffmpeg_ops.encode_unit_1080p_video_only(
-        loop_unit, unit_video, crf=ENCODE_CRF, preset=ENCODE_PRESET
+    source_was_sub_1080 = (not bool(ensured.get("native"))) or ffmpeg_ops.is_sub_1080_source(
+        loop_unit
     )
+    # Rebuild unit whenever source is newer than cached unit (stale upscale fix).
+    rebuild_unit = True
+    if unit_video.exists():
+        try:
+            rebuild_unit = unit_video.stat().st_mtime < loop_src.stat().st_mtime
+        except OSError:
+            rebuild_unit = True
+    if rebuild_unit:
+        ffmpeg_ops.encode_unit_1080p_video_only(
+            loop_unit, unit_video, crf=ENCODE_CRF, preset=ENCODE_PRESET
+        )
     unit_dur = ffmpeg_ops.media_duration(unit_video)
     if source_was_sub_1080:
         note = (
@@ -806,7 +791,8 @@ def build_final_loop(
     qc = ffmpeg_ops.qc_preview(seam)
     qc["loop_transitions"] = seam_repeats - 1
     qc["xfade_seconds"] = xfade
-    qc["native_1080_source"] = not source_was_sub_1080
+    qc["native_1080_source"] = bool(ensured.get("native")) and not source_was_sub_1080
+    qc["loop_1080_source"] = ensured.get("source")
     qc["extend_method"] = "xfade"
     qc["width"] = 1920
     qc["height"] = 1080
@@ -835,6 +821,8 @@ def build_final_loop(
         "seam_check": str(seam),
         "finalize_mode": used_mode,
         "finalize_mode_requested": finalize_mode,
+        "native_1080": bool(ensured.get("native")),
+        "loop_1080_path": str(loop_src),
         "upscale": upscale_note,
         "qc": qc,
         "mix_preserved": True,
@@ -943,21 +931,39 @@ def build_full(
 
     _progress(45, "1080p-Loop-Einheit vorbereiten")
     unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
-    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
-    loop_src = assets["loop"]
-    if hf_1080.exists():
-        loop_src = hf_1080
-    elif not unit.exists():
+    from .higgsfield import ensure_native_1080_loop
+
+    finalize_mode = str(
+        wizard.get("finalize_mode") or "higgsfield_same_draft"
+    )
+    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", True))
+    if finalize_mode == "local_ffmpeg_1080p":
+        allow_fallback = True
+    ensured = ensure_native_1080_loop(
+        manifest,
+        finalize_mode=finalize_mode,
+        allow_ffmpeg_fallback=allow_fallback,
+    )
+    loop_src = Path(ensured["path"])
+    if ensured.get("note") and str(ensured["note"]) not in (manifest.notes or []):
+        manifest.notes.append(str(ensured["note"]))
+    if not ensured.get("native"):
         note = (
-            "Langvideo: kein raw/loop_1080p.mp4 — Unit aus Draft-Auflösung "
-            "(Upscale). Finalize-Draft vor Full bevorzugen."
+            "Langvideo: loop_1080p nicht native — Finalize-Draft empfohlen "
+            "(HIGGSFIELD_ALLOW_HTTP=1 + API-Key + gültige draft UUID)."
         )
         if note not in (manifest.notes or []):
             manifest.notes.append(note)
-    if not unit.exists():
-        # Prefer short unit for multiple soft seams (same as Draft/Final-Loop)
-        loop_unit, _ = _draft_loop_unit(run_dir, loop_src)
-        if ffmpeg_ops.is_sub_1080_source(loop_unit):
+
+    loop_unit, _ = _draft_loop_unit(run_dir, loop_src)
+    rebuild_unit = True
+    if unit.exists():
+        try:
+            rebuild_unit = unit.stat().st_mtime < loop_src.stat().st_mtime
+        except OSError:
+            rebuild_unit = True
+    if rebuild_unit:
+        if ffmpeg_ops.is_sub_1080_source(loop_unit) and not ensured.get("native"):
             manifest.notes.append(
                 "1080p unit via lanczos upscale (sub-1080 source)"
             )
@@ -1104,4 +1110,7 @@ def build_full(
         "encode_crf": ENCODE_CRF,
         "encode_preset": ENCODE_PRESET,
         "variation_units": len(variation_units),
+        "native_1080": bool(ensured.get("native")),
+        "loop_1080_source": ensured.get("source"),
+        "loop_1080_path": str(loop_src),
     }
