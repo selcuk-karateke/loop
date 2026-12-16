@@ -23,7 +23,9 @@ REQUIRED_RAW = {
 }
 
 DRAFT_SECONDS = 30.0
-MUSIC_SECONDS = 180.0
+MUSIC_SECONDS = 180.0  # music bed generator length (loopable stem)
+# Soft creator block length — independent of full video minutes.
+CREATOR_BLOCK_SECONDS = 120.0
 # Seedance draft:true is 480p — never upscale the 30s Prüfvorschau to 720p.
 DRAFT_WIDTH = 854
 DRAFT_HEIGHT = 480
@@ -31,6 +33,12 @@ DRAFT_HEIGHT = 480
 DRAFT_MIN_REPEATS = 3
 # Short unit so a 30s window can contain multiple visible loop transitions.
 DRAFT_LOOP_UNIT_SECONDS = 5.0
+# Ambient crossfade defaults (see ffmpeg_ops + seamless-video-transitions rule).
+DRAFT_XFADE_SECONDS = 1.0
+FULL_XFADE_SECONDS = 1.5
+SEAM_QC_XFADE_SECONDS = 0.4
+ENCODE_CRF = 18
+ENCODE_PRESET = "slow"
 
 
 def _first_existing(folder: Path, names: tuple[str, ...]) -> Path | None:
@@ -298,7 +306,9 @@ def mix_mode_for_assets(assets: dict[str, Path]) -> str:
     return "none"
 
 
-def _repeats_for_duration(clip_dur: float, target: float, xfade: float = 0.5) -> int:
+def _repeats_for_duration(
+    clip_dur: float, target: float, xfade: float = FULL_XFADE_SECONDS
+) -> int:
     if clip_dur <= xfade + 0.2:
         return max(DRAFT_MIN_REPEATS, int(math.ceil(target / max(clip_dur, 0.1))))
     # target ≈ clip*r - xfade*(r-1)
@@ -366,7 +376,7 @@ def build_draft_30s(
         clip_gain_db=float(clip_gain) if clip_gain is not None else None,
     )
     loop_unit, unit_dur = _draft_loop_unit(run_dir, assets["loop"])
-    xfade = 0.5
+    xfade = DRAFT_XFADE_SECONDS
     repeats = _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=xfade)
     seam_repeats = DRAFT_MIN_REPEATS  # exactly ≥2 seams for the Prüfvorschau
     bed_path = run_dir / "preview" / "draft_bed.wav"
@@ -408,7 +418,8 @@ def build_draft_30s(
     # Seam-Check: 3 Loops / 2 Übergänge — fadeblack = sichtbar + ohne Geisterbild-Doppelfläche
     seam_path = run_dir / "preview" / "draft_seam_check.mp4"
     seam_bed = run_dir / "preview" / "draft_seam_bed.wav"
-    seam_dur = unit_dur * seam_repeats - xfade * (seam_repeats - 1) + 0.5
+    seam_xfade = SEAM_QC_XFADE_SECONDS
+    seam_dur = unit_dur * seam_repeats - seam_xfade * (seam_repeats - 1) + 0.5
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
         out_path=seam_bed,
@@ -421,7 +432,7 @@ def build_draft_30s(
         audio_bed=seam_bed,
         out_path=seam_path,
         repeats=seam_repeats,
-        xfade_seconds=0.4,
+        xfade_seconds=seam_xfade,
         width=DRAFT_WIDTH,
         height=DRAFT_HEIGHT,
         transition="fadeblack",
@@ -435,6 +446,7 @@ def build_draft_30s(
     qc = ffmpeg_ops.qc_preview(seam_path)
     qc["draft_width"] = DRAFT_WIDTH
     qc["draft_height"] = DRAFT_HEIGHT
+    qc["xfade_seconds"] = xfade
     qc["loop_transitions"] = seam_repeats - 1
     qc["draft_repeats"] = repeats
     qc["draft_unit_seconds"] = unit_dur
@@ -518,6 +530,62 @@ def build_preview(manifest: RunManifest, theme: Theme) -> dict[str, Any]:
         "qc": result["qc"],
         "thumbnail": str(thumb_out) if thumb_out else None,
     }
+
+
+def _scene_variation_units(
+    run_dir: Path,
+    *,
+    primary_unit: Path,
+    unit_dur: float,
+) -> list[Path]:
+    """
+    Build Ken-Burns units from alternate scene_option_*.png for soft chapter variety.
+    Always includes primary_unit first. Extra options → distinct pans.
+    """
+    units: list[Path] = [primary_unit]
+    raw = run_dir / "raw"
+    options = sorted(raw.glob("scene_option_*.png"))
+    pans = ("left", "up", "center")
+    zooms = (1.035, 1.028, 1.04)
+    out_dir = run_dir / "full"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dur = max(2.0, min(float(unit_dur), float(DRAFT_LOOP_UNIT_SECONDS)))
+    for i, opt in enumerate(options):
+        # Skip regenerating a Ken Burns of the exact selected still when it is
+        # already represented by the Seedance primary unit (option_1 → still).
+        if i == 0 and len(options) > 1:
+            continue
+        dest = out_dir / f"kenburns_scene_{i + 1}.mp4"
+        if not dest.exists():
+            ffmpeg_ops.ken_burns_from_still(
+                opt,
+                dest,
+                duration_seconds=dur,
+                zoom_end=zooms[i % len(zooms)],
+                pan=pans[i % len(pans)],
+                crf=ENCODE_CRF,
+                preset=ENCODE_PRESET,
+            )
+        if dest.exists() and dest.resolve() != primary_unit.resolve():
+            units.append(dest)
+    # Single-scene fallback: add one push variant from scene_still for variety
+    if len(units) == 1:
+        still = raw / "scene_still.png"
+        if still.exists():
+            dest = out_dir / "kenburns_push_variant.mp4"
+            if not dest.exists():
+                ffmpeg_ops.ken_burns_from_still(
+                    still,
+                    dest,
+                    duration_seconds=dur,
+                    zoom_end=1.03,
+                    pan="center",
+                    crf=ENCODE_CRF,
+                    preset=ENCODE_PRESET,
+                )
+            if dest.exists():
+                units.append(dest)
+    return units
 
 
 def build_final_loop(
@@ -615,11 +683,36 @@ def build_final_loop(
     # Same short unit idea as draft → ≥2 visible soft seams in ~30s
     loop_unit, unit_dur = _draft_loop_unit(run_dir, loop_src)
     unit_video = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    source_was_sub_1080 = ffmpeg_ops.is_sub_1080_source(loop_unit)
     # Re-encode unit to 1920×1080 for xfade/mux (identity-ish if source already 1080p).
-    ffmpeg_ops.encode_unit_1080p_video_only(loop_unit, unit_video, crf=18)
+    ffmpeg_ops.encode_unit_1080p_video_only(
+        loop_unit, unit_video, crf=ENCODE_CRF, preset=ENCODE_PRESET
+    )
     unit_dur = ffmpeg_ops.media_duration(unit_video)
+    if source_was_sub_1080:
+        note = (
+            "1080p unit from sub-1080 source (lanczos upscale) — "
+            "prefer Higgsfield finalize-draft for native 1080p"
+        )
+        if note not in (manifest.notes or []):
+            manifest.notes.append(note)
+        if not upscale_note:
+            upscale_note = note
+    # Rescue near-static units with a subtle push-in (does not replace Seedance motion).
+    if ffmpeg_ops.clip_looks_static(unit_video):
+        pushed = run_dir / "preview" / "final_unit_1080p_push.mp4"
+        ffmpeg_ops.apply_subtle_push_in(
+            unit_video,
+            pushed,
+            zoom_end=1.03,
+            crf=ENCODE_CRF,
+            preset=ENCODE_PRESET,
+        )
+        unit_video = pushed
+        unit_dur = ffmpeg_ops.media_duration(unit_video)
+        manifest.notes.append("Ken-Burns push-in applied (static unit rescue)")
 
-    xfade = 0.5
+    xfade = FULL_XFADE_SECONDS
     repeats = _repeats_for_duration(unit_dur, DRAFT_SECONDS, xfade=xfade)
     seam_repeats = DRAFT_MIN_REPEATS
 
@@ -639,10 +732,11 @@ def build_final_loop(
         out_path=video_xfade,
         repeats=repeats,
         xfade_seconds=xfade,
-        width=1920,
-        height=1080,
+        width=None,  # already 1080p unit
+        height=None,
         transition="fade",
-        crf=18,
+        crf=ENCODE_CRF,
+        preset=ENCODE_PRESET,
     )
     out_path = run_dir / "preview" / "final_loop_1080p.mp4"
     ffmpeg_ops.mux_video_copy_with_audio(
@@ -667,9 +761,10 @@ def build_final_loop(
     )
     trimmed.replace(out_path)
 
-    # Seam-Check like draft: fadeblack, ≥2 soft transitions
+    # Seam-Check like draft: fadeblack, ≥2 soft transitions (QC-visible)
+    seam_xfade = SEAM_QC_XFADE_SECONDS
     seam_bed = run_dir / "preview" / "final_loop_seam_bed.wav"
-    seam_dur = unit_dur * seam_repeats - xfade * (seam_repeats - 1) + 0.5
+    seam_dur = unit_dur * seam_repeats - seam_xfade * (seam_repeats - 1) + 0.5
     ffmpeg_ops.mix_ambient_audio(
         sources=sources,
         out_path=seam_bed,
@@ -682,11 +777,12 @@ def build_final_loop(
         loop_clip=unit_video,
         out_path=seam_video,
         repeats=seam_repeats,
-        xfade_seconds=0.4,
-        width=1920,
-        height=1080,
+        xfade_seconds=seam_xfade,
+        width=None,
+        height=None,
         transition="fadeblack",
-        crf=18,
+        crf=ENCODE_CRF,
+        preset=ENCODE_PRESET,
     )
     seam = run_dir / "preview" / "final_loop_seam_check.mp4"
     ffmpeg_ops.mux_video_copy_with_audio(
@@ -709,9 +805,13 @@ def build_final_loop(
 
     qc = ffmpeg_ops.qc_preview(seam)
     qc["loop_transitions"] = seam_repeats - 1
+    qc["xfade_seconds"] = xfade
+    qc["native_1080_source"] = not source_was_sub_1080
     qc["extend_method"] = "xfade"
     qc["width"] = 1920
     qc["height"] = 1080
+    qc["encode_crf"] = ENCODE_CRF
+    qc["encode_preset"] = ENCODE_PRESET
     (run_dir / "meta" / "qc_final_loop.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )
@@ -784,9 +884,11 @@ def build_full(
         )
         assets = discover_assets(run_dir)
 
-    minutes = minutes or manifest.duration_minutes or int(theme.full.get("default_minutes", 60))
+    minutes = minutes or manifest.duration_minutes or int(
+        theme.full.get("default_minutes", 60)
+    )
     target_seconds = minutes * 60
-    xfade = 0.5
+    xfade = FULL_XFADE_SECONDS
 
     wizard = (manifest.research or {}).get("wizard") or {}
     music_gain = wizard.get("music_gain_db")
@@ -841,22 +943,53 @@ def build_full(
 
     _progress(45, "1080p-Loop-Einheit vorbereiten")
     unit = run_dir / "preview" / "final_unit_1080p_video.mp4"
+    hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
+    loop_src = assets["loop"]
+    if hf_1080.exists():
+        loop_src = hf_1080
+    elif not unit.exists():
+        note = (
+            "Langvideo: kein raw/loop_1080p.mp4 — Unit aus Draft-Auflösung "
+            "(Upscale). Finalize-Draft vor Full bevorzugen."
+        )
+        if note not in (manifest.notes or []):
+            manifest.notes.append(note)
     if not unit.exists():
-        loop_src = assets["loop"]
-        hf_1080 = run_dir / "raw" / "loop_1080p.mp4"
-        if hf_1080.exists():
-            loop_src = hf_1080
         # Prefer short unit for multiple soft seams (same as Draft/Final-Loop)
         loop_unit, _ = _draft_loop_unit(run_dir, loop_src)
-        ffmpeg_ops.encode_unit_1080p_video_only(loop_unit, unit, crf=18)
+        if ffmpeg_ops.is_sub_1080_source(loop_unit):
+            manifest.notes.append(
+                "1080p unit via lanczos upscale (sub-1080 source)"
+            )
+        ffmpeg_ops.encode_unit_1080p_video_only(
+            loop_unit, unit, crf=ENCODE_CRF, preset=ENCODE_PRESET
+        )
+
+    if unit.exists() and ffmpeg_ops.clip_looks_static(unit):
+        pushed = run_dir / "preview" / "full_unit_1080p_push.mp4"
+        ffmpeg_ops.apply_subtle_push_in(
+            unit,
+            pushed,
+            zoom_end=1.03,
+            crf=ENCODE_CRF,
+            preset=ENCODE_PRESET,
+        )
+        shutil.copy2(pushed, unit)
+        note = "Ken-Burns push-in on full unit (static rescue)"
+        if note not in (manifest.notes or []):
+            manifest.notes.append(note)
 
     unit_dur = ffmpeg_ops.media_duration(unit)
-    # Creator: zwei- bis dreiminütigen Loop mit weichen Übergängen
-    block_target = float(MUSIC_SECONDS)
+    # Scene variation: Ken Burns from alternate scene_option_*.png when present
+    variation_units = _scene_variation_units(
+        run_dir, primary_unit=unit, unit_dur=unit_dur
+    )
+    # Creator: ~2 min soft-loop block (independent of full minutes)
+    block_target = float(CREATOR_BLOCK_SECONDS)
     block_repeats = _repeats_for_duration(unit_dur, block_target, xfade=xfade)
     block = run_dir / "full" / "creator_loop_block_1080p.mp4"
     block_ok = False
-    if block.exists():
+    if block.exists() and len(variation_units) <= 1:
         try:
             block_ok = ffmpeg_ops.media_duration(block) >= block_target * 0.85
         except Exception:  # noqa: BLE001
@@ -864,7 +997,7 @@ def build_full(
     if block_ok:
         _progress(74, "Creator-Loop-Block vorhanden — überspringen")
     else:
-        _progress(60, "Creator-Loop-Block (2–3 Min, xfade)")
+        _progress(60, "Creator-Loop-Block (xfade + Szenenvariation)")
 
         def _block_prog(done: float, total: float | None) -> None:
             tot = float(total or block_target)
@@ -872,17 +1005,37 @@ def build_full(
             pct = 60 + int(round(frac * 14))  # 60→74
             _progress(pct, _minute_label("Creator-Loop-Block", done, tot))
 
-        ffmpeg_ops.build_xfade_repeated_video(
-            loop_clip=unit,
-            out_path=block,
-            repeats=block_repeats,
-            xfade_seconds=xfade,
-            width=None,  # already 1080p unit
-            height=None,
-            transition="fade",
-            crf=18,
-            on_progress=_block_prog,
-        )
+        if len(variation_units) > 1:
+            playlist = [
+                variation_units[i % len(variation_units)]
+                for i in range(block_repeats)
+            ]
+            ffmpeg_ops.build_xfade_clip_sequence(
+                playlist,
+                block,
+                xfade_seconds=xfade,
+                transition="fade",
+                crf=ENCODE_CRF,
+                preset=ENCODE_PRESET,
+                on_progress=_block_prog,
+            )
+            manifest.notes.append(
+                f"Scene variation: {len(variation_units)} units × "
+                f"{block_repeats} slots, xfade={xfade}s"
+            )
+        else:
+            ffmpeg_ops.build_xfade_repeated_video(
+                loop_clip=unit,
+                out_path=block,
+                repeats=block_repeats,
+                xfade_seconds=xfade,
+                width=None,  # already 1080p unit
+                height=None,
+                transition="fade",
+                crf=ENCODE_CRF,
+                preset=ENCODE_PRESET,
+                on_progress=_block_prog,
+            )
     block_dur = ffmpeg_ops.media_duration(block)
     # Creator: soft seams live INSIDE the 2–3 min block. Extending to 1.5–3h is
     # timeline duplication — stream-copy concat (seconds), not another xfade
@@ -947,4 +1100,8 @@ def build_full(
         "video_reencode": False,
         "music_continuous_separate": True,
         "xfade_seconds": xfade,
+        "creator_block_seconds": block_target,
+        "encode_crf": ENCODE_CRF,
+        "encode_preset": ENCODE_PRESET,
+        "variation_units": len(variation_units),
     }

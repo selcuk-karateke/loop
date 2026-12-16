@@ -405,7 +405,7 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
 class StartBody(BaseModel):
     topic: str = ""
     look: str = ""
-    # Guru: Langvideo 90–180 min
+    # Langvideo 60–180 min (Default 60 / 1 Hour)
     minutes: int = Field(
         default=FULL_MINUTES_DEFAULT, ge=FULL_MINUTES_MIN, le=FULL_MINUTES_MAX
     )
@@ -1099,7 +1099,10 @@ def create_run(body: StartBody) -> dict[str, Any]:
     body.minutes = clamp_full_minutes(body.minutes)
     manifest.duration_minutes = body.minutes
     manifest.title = format_youtube_title(
-        topic=topic, scene_hint=body.look, purpose="Zum Schlafen"
+        topic=topic,
+        scene_hint=body.look,
+        purpose="Zum Schlafen",
+        duration_minutes=body.minutes,
     )
     niche_summary = {
         "ok": niche_check.get("ok"),

@@ -1,4 +1,4 @@
-"""Guru Upload-Defaults: Länge, Titel-Formel, Ads, Thumbnail-Wärme.
+"""Upload-Defaults: Länge, Titel (Suchintention), Ads, Thumbnail-Wärme.
 
 Creator-Transkript: Midroll aus, Pre-Roll an.
 YouTube Data API kann Monetarisierungs-Schalter nicht setzen — wir speichern
@@ -10,10 +10,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Langvideo-Fenster laut Guru-Formel
-FULL_MINUTES_MIN = 90
+# Langvideo-Fenster: Default 60 Min (1 Hour), Max weiter 180 wählbar
+FULL_MINUTES_MIN = 60
 FULL_MINUTES_MAX = 180
-FULL_MINUTES_DEFAULT = 180
+FULL_MINUTES_DEFAULT = 60
 
 # Creator ads intent (Studio; not flipped by Data API videos.insert)
 ADS_PREROLL = "on"
@@ -27,35 +27,62 @@ def clamp_full_minutes(minutes: int | None) -> int:
     return max(FULL_MINUTES_MIN, min(FULL_MINUTES_MAX, m))
 
 
+def format_duration_label(minutes: int | None) -> str:
+    """Search-facing duration token (VidIQ-style: '1 Hour', '3 Hours')."""
+    m = int(minutes or FULL_MINUTES_DEFAULT)
+    if m >= 180:
+        return "3 Hours"
+    if m >= 120:
+        return "2 Hours"
+    if m >= 90:
+        return "90 Min"
+    if m >= 60:
+        return "1 Hour"
+    if m >= 30:
+        return f"{m} Min"
+    return f"{m} Min"
+
+
 def format_youtube_title(
     *,
     topic: str,
     scene_hint: str = "",
     purpose: str = "Zum Schlafen",
+    duration_minutes: int | None = None,
 ) -> str:
     """
-    Titel-Formel: Versprechen + ohne Midroll + Szene + Zweck.
-    Beispiel: Regen & Kamin | Ohne Midroll | Warme Kabine | Zum Schlafen
+    Suchintention vor Branding (VidIQ-Style):
+      {Topic-Keywords} | {1 Hour} | {Intent}
+    Beispiel: Regen & Kamin Sounds | 1 Hour | Zum Schlafen
+
+    „Ohne Midroll“ bleibt in Beschreibung/Tags — nicht Titel-Lead.
     """
-    promise = re.sub(r"\s+", " ", (topic or "").strip()) or "Ambient Loop"
-    # Keep first clause as „Versprechen“
+    promise = re.sub(r"\s+", " ", (topic or "").strip()) or "Ambient Sleep Sounds"
     if "—" in promise:
         promise = promise.split("—", 1)[0].strip()
     if " - " in promise and len(promise) > 60:
         promise = promise.split(" - ", 1)[0].strip()
+    # Soft append of scene only when it adds search tokens not already in topic
     scene = re.sub(r"\s+", " ", (scene_hint or "").strip())
-    if not scene:
-        scene = "Ruhige Szene"
-    # Shorten scene hint
-    if len(scene) > 40:
-        scene = scene[:37].rstrip() + "…"
-    purpose_s = re.sub(r"\s+", " ", (purpose or "Zum Schlafen").strip()) or "Zum Schlafen"
-    parts = [promise, "Ohne Midroll", scene, purpose_s]
+    if scene and scene.casefold() not in promise.casefold() and len(scene) <= 28:
+        # Prefer searchable compound: keep topic dominant
+        if not any(
+            tok and tok in promise.casefold()
+            for tok in re.findall(r"[a-zäöüß]{4,}", scene.casefold())
+        ):
+            pass  # scene used only as weak hint below if title short
+    purpose_s = (
+        re.sub(r"\s+", " ", (purpose or "Zum Schlafen").strip()) or "Zum Schlafen"
+    )
+    dur = format_duration_label(duration_minutes)
+    # Primary search shape
+    parts = [promise, dur, purpose_s]
     title = " | ".join(parts)
+    # If still very short, weave scene hint for extra tokens
+    if len(title) < 40 and scene and scene.casefold() not in title.casefold():
+        title = " | ".join([promise, scene[:40], dur, purpose_s])
     if len(title) > TITLE_MAX:
-        # Drop scene first if too long
-        title = " | ".join([promise, "Ohne Midroll", purpose_s])
-    # SEO autofix: soft-shorten while keeping calm/topic keywords
+        title = " | ".join([promise, dur, purpose_s])
     try:
         from .publish.youtube_metadata import shorten_youtube_title
 
@@ -76,11 +103,19 @@ def format_youtube_description(
     base_description: str = "",
     duration_minutes: int | None = None,
 ) -> str:
-    """Description: Midroll aus, Pre-Roll an (Creator-Absicht) + SEO lead/chapters."""
+    """Description: search lead + duration + Midroll-Absicht + SEO chapters."""
     base = (base_description or "").strip()
+    topic_s = (topic or "").strip() or "Ambient"
+    dur = format_duration_label(duration_minutes)
+    minutes = int(duration_minutes or FULL_MINUTES_DEFAULT)
     lines = [
-        base or f"Loop-Video: {topic.strip() or 'Ambient'}.",
+        base
+        or (
+            f"{topic_s} — {dur} Ambient zum Schlafen und Entspannen. "
+            f"Weiche Sounds, sanfte Bewegung, keine Stimme."
+        ),
         "",
+        f"Dauer: {minutes} Minuten ({dur}).",
         "Ohne Midroll — durchgehende Atmosphäre zum Entspannen und Einschlafen.",
         "Pre-Roll an (Creator-Einstellung) · Midroll aus.",
         "Sanfte Bewegung, keine Stimme, keine harten Schnitte.",
@@ -92,7 +127,7 @@ def format_youtube_description(
         text, _ = ensure_description_seo(
             text,
             topic=topic,
-            duration_minutes=duration_minutes,
+            duration_minutes=duration_minutes or FULL_MINUTES_DEFAULT,
         )
         if not text.endswith("\n"):
             text += "\n"
@@ -138,7 +173,7 @@ def upload_decisions_defaults() -> dict[str, Any]:
         "full_minutes_min": FULL_MINUTES_MIN,
         "full_minutes_max": FULL_MINUTES_MAX,
         "full_minutes_default": FULL_MINUTES_DEFAULT,
-        "title_formula": "versprechen | ohne Midroll | szene | zweck",
+        "title_formula": "search_intent | duration | purpose",
         "preroll": ads["preroll"],
         "midroll": ads["midroll"],
         "midroll_seconds": ads["midroll_seconds"],

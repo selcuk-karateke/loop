@@ -947,19 +947,20 @@ SCENE_OPTION_VARIANTS: tuple[tuple[str, str, int], ...] = (
     (
         "Warm Amber",
         "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, "
-        "engerer Ausschnitt auf den Herd, weniger Fensterfläche. ",
+        "engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung "
+        "als Anker. ",
         10421,
     ),
     (
         "Cooler Night",
         "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, "
-        "weiterer Raumblick, Kamin kleiner im Bild. ",
+        "weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar. ",
         20422,
     ),
     (
         "Closer Fire",
         "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger "
-        "Anker, Fensterregen nur weich im Hintergrund. ",
+        "Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund. ",
         30423,
     ),
 )

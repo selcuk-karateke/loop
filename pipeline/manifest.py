@@ -121,7 +121,7 @@ def synthesize_theme(topic: str | None = None, *, theme_id: str | None = None) -
             "music_under_ambient_db": 6.0,
         },
         preview={"loops": 3, "show_transitions": 2, "draft_seconds": 30},
-        full={"default_minutes": 180, "minutes_min": 90, "minutes_max": 180},
+        full={"default_minutes": 60, "minutes_min": 60, "minutes_max": 180},
     )
 
 
@@ -206,16 +206,24 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
     scene_hint = look
     if not scene_hint:
         scene_hint = "Ruhige Szene"
-    # Prefer Guru title formula unless the user already set a custom title
-    # that already contains the midroll marker.
+    # Search-intent title (duration token). Refresh brand-old „Ohne Midroll“ leads.
     raw_title = (manifest.title or theme.title_de or "").strip()
-    if "ohne midroll" in raw_title.casefold():
+    folded = raw_title.casefold()
+    has_duration = any(
+        tip in folded
+        for tip in ("1 hour", "2 hours", "3 hours", "90 min", "stunde", " hours")
+    )
+    old_brand_lead = folded.startswith("ohne midroll") or (
+        "ohne midroll" in folded and not has_duration
+    )
+    if raw_title and has_duration and not old_brand_lead:
         title = raw_title
     else:
         title = format_youtube_title(
             topic=topic,
             scene_hint=scene_hint,
             purpose="Zum Schlafen",
+            duration_minutes=manifest.duration_minutes,
         )
         manifest.title = title
     description = format_youtube_description(
@@ -224,7 +232,7 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         duration_minutes=manifest.duration_minutes,
     )
     tags = list(theme.tags or [])
-    for extra in ("ohne midroll", "sleep", "ambient", "loop"):
+    for extra in ("sleep sounds", "1 hour", "ohne midroll", "sleep", "ambient"):
         if extra not in {t.casefold() for t in tags}:
             tags.append(extra)
     fixed = autofix_youtube_metadata(

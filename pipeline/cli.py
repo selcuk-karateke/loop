@@ -154,10 +154,10 @@ def start(
         help="Freies Thema für Szene, Titel und Recherche (kein YAML-Fallback).",
     ),
     minutes: int = typer.Option(
-        180,
+        60,
         "--minutes",
         "-m",
-        help="Ziel-Videolänge in Minuten (Full-Render nach Freigabe).",
+        help="Ziel-Videolänge in Minuten (Full-Render nach Freigabe). Default 60.",
     ),
     theme: Optional[str] = typer.Option(
         None,
@@ -508,7 +508,7 @@ def status(
 def init_from_raw(
     run: Path = typer.Argument(..., help="Vorhandener Run-Ordner mit raw/"),
     topic: str = typer.Option(..., "--topic", "-t", help="Freies Thema (kein YAML-Fallback)"),
-    minutes: int = typer.Option(180, "--minutes", "-m"),
+    minutes: int = typer.Option(60, "--minutes", "-m"),
     theme: str | None = typer.Option(None, "--theme", help="Optionaler theme_id-Slug"),
 ) -> None:
     """Erzeugt Manifest für einen manuell befüllten Run (z. B. Agent-Testdurchlauf)."""

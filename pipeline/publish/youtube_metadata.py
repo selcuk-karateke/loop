@@ -66,21 +66,21 @@ _STOPWORDS = frozenset(
 )
 
 _DEFAULT_TAG_POOL: tuple[str, ...] = (
+    "sleep sounds",
+    "1 hour",
     "sleep",
     "ambient",
     "relaxation",
     "white noise",
+    "rain sounds",
+    "fireplace sounds",
+    "deep sleep",
+    "entspannen",
+    "schlafen",
     "ohne midroll",
     "cozy",
     "calm",
-    "entspannen",
-    "schlafen",
-    "rain sounds",
-    "fireplace",
     "sleep music",
-    "background noise",
-    "deep sleep",
-    "asmr ambient",
 )
 
 
@@ -119,12 +119,28 @@ def topic_keywords(topic: str, *, limit: int = 8) -> list[str]:
 
 
 def _keep_priority(token: str, topic_kw: list[str]) -> int:
-    """Higher = keep when shortening."""
+    """Higher = keep when shortening. Search-intent tokens outrank brand slogans."""
     f = _fold(token)
     score = 0
-    # Creator formula marker — never drop before fluff scene clauses
+    # Duration / intent tokens (VidIQ search shape) — keep first
+    if any(
+        tip in f
+        for tip in (
+            "1 hour",
+            "2 hours",
+            "3 hours",
+            "90 min",
+            "stunde",
+            "hours",
+            "zum schlafen",
+            "for sleep",
+            "sleep sounds",
+        )
+    ):
+        score += 50
+    # Midroll promise is description/tag material — low title priority
     if "ohne midroll" in f or f == "ohne midroll":
-        return 100
+        score += 2
     for calm in CALM_KEYWORDS:
         cf = _fold(calm)
         if cf and (cf in f or f in cf):
@@ -132,7 +148,7 @@ def _keep_priority(token: str, topic_kw: list[str]) -> int:
     for kw in topic_kw:
         kf = _fold(kw)
         if kf and (kf in f or f in kf):
-            score += 4
+            score += 6
     if len(token) <= 24:
         score += 1
     return score
@@ -338,7 +354,12 @@ def ensure_description_seo(
 
     minutes = int(duration_minutes or 0)
     if minutes <= 0:
-        minutes = 180
+        try:
+            from ..upload_defaults import FULL_MINUTES_DEFAULT
+
+            minutes = int(FULL_MINUTES_DEFAULT)
+        except Exception:  # noqa: BLE001
+            minutes = 60
     if not _has_chapter_block(body):
         chapters = format_video_chapters(minutes, topic=topic_s or "Ambient")
         body = body.rstrip() + "\n\n" + chapters + "\n"

@@ -16,6 +16,57 @@ class FFmpegError(RuntimeError):
 
 ProgressCb = Callable[[float, float | None], None]
 
+# YouTube-oriented 1080p encode defaults (SDR ambient @ 24fps).
+ENCODE_CRF_1080 = 18
+ENCODE_PRESET_1080 = "slow"
+ENCODE_PROFILE_1080 = "high"
+ENCODE_LEVEL_1080 = "4.1"
+# Soft seams for ambient loops (0.5s was too abrupt).
+DEFAULT_XFADE_SECONDS = 1.5
+DEFAULT_DRAFT_XFADE_SECONDS = 1.0
+SEAM_QC_XFADE_SECONDS = 0.4
+
+
+def libx264_1080_args(
+    *,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+) -> list[str]:
+    """Shared H.264 args for 1080p units / xfade re-encodes."""
+    return [
+        "-c:v",
+        "libx264",
+        "-preset",
+        preset or ENCODE_PRESET_1080,
+        "-profile:v",
+        ENCODE_PROFILE_1080,
+        "-level",
+        ENCODE_LEVEL_1080,
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        str(int(crf)),
+        "-movflags",
+        "+faststart",
+    ]
+
+
+def video_stream_size(path: Path) -> tuple[int | None, int | None]:
+    """Return (width, height) of the first video stream, if any."""
+    info = probe(path)
+    for stream in info.get("streams") or []:
+        if stream.get("codec_type") == "video":
+            w = int(stream.get("width") or 0) or None
+            h = int(stream.get("height") or 0) or None
+            return w, h
+    return None, None
+
+
+def is_sub_1080_source(path: Path) -> bool:
+    """True when source is clearly below native 1080p (upscale risk)."""
+    _w, h = video_stream_size(path)
+    return h is not None and h < 900
+
 
 def require_ffmpeg() -> tuple[str, str]:
     ffmpeg = shutil.which("ffmpeg")
@@ -290,7 +341,7 @@ def build_xfade_loop_preview(
     audio_bed: Path,
     out_path: Path,
     repeats: int = 3,
-    xfade_seconds: float = 0.5,
+    xfade_seconds: float = DEFAULT_DRAFT_XFADE_SECONDS,
     width: int = 854,
     height: int = 480,
     crf: int = 20,
@@ -561,11 +612,12 @@ def build_xfade_repeated_video(
     loop_clip: Path,
     out_path: Path,
     repeats: int,
-    xfade_seconds: float = 0.5,
+    xfade_seconds: float = DEFAULT_XFADE_SECONDS,
     width: int | None = 1920,
     height: int | None = 1080,
     transition: str = "fade",
-    crf: int = 18,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
     max_inputs: int = 12,
     on_progress: ProgressCb | None = None,
 ) -> Path:
@@ -581,9 +633,16 @@ def build_xfade_repeated_video(
     if repeats == 1:
         if width and height:
             if int(width) == 1920 and int(height) == 1080:
-                return encode_unit_1080p_video_only(loop_clip, out_path, crf=crf)
+                return encode_unit_1080p_video_only(
+                    loop_clip, out_path, crf=crf, preset=preset
+                )
             return _scale_video_only(
-                loop_clip, out_path, width=width, height=height, crf=crf
+                loop_clip,
+                out_path,
+                width=width,
+                height=height,
+                crf=crf,
+                preset=preset,
             )
         __import__("shutil").copy2(loop_clip, out_path)
         return out_path
@@ -610,10 +669,17 @@ def build_xfade_repeated_video(
         unit = out_path.with_name(out_path.stem + "_unit.mp4")
         if width and height:
             if int(width) == 1920 and int(height) == 1080:
-                encode_unit_1080p_video_only(loop_clip, unit, crf=crf)
+                encode_unit_1080p_video_only(
+                    loop_clip, unit, crf=crf, preset=preset
+                )
             else:
                 _scale_video_only(
-                    loop_clip, unit, width=width, height=height, crf=crf
+                    loop_clip,
+                    unit,
+                    width=width,
+                    height=height,
+                    crf=crf,
+                    preset=preset,
                 )
         else:
             __import__("shutil").copy2(loop_clip, unit)
@@ -659,6 +725,7 @@ def build_xfade_repeated_video(
                 height=height,
                 transition=transition,
                 crf=crf,
+                preset=preset,
                 max_inputs=max_inputs,
                 on_progress=_batch_prog if on_progress else None,
             )
@@ -682,6 +749,7 @@ def build_xfade_repeated_video(
             xfade_seconds=xfade_seconds,
             transition=transition,
             crf=crf,
+            preset=preset,
             on_progress=on_progress,
             progress_total_seconds=approx_total,
         )
@@ -731,14 +799,7 @@ def build_xfade_repeated_video(
         "-map",
         f"[{current}]",
         "-an",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-crf",
-        str(crf),
-        "-movflags",
-        "+faststart",
+        *libx264_1080_args(crf=crf, preset=preset),
         str(out_path),
     ]
     run_with_progress(
@@ -755,7 +816,8 @@ def _scale_video_only(
     *,
     width: int,
     height: int,
-    crf: int = 18,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
 ) -> Path:
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -769,16 +831,9 @@ def _scale_video_only(
             str(loop_clip),
             "-an",
             "-vf",
-            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            str(crf),
-            "-movflags",
-            "+faststart",
+            *libx264_1080_args(crf=crf, preset=preset),
             str(out_path),
         ]
     )
@@ -792,6 +847,7 @@ def _xfade_file_chain(
     xfade_seconds: float,
     transition: str,
     crf: int,
+    preset: str = ENCODE_PRESET_1080,
     on_progress: ProgressCb | None = None,
     progress_total_seconds: float | None = None,
 ) -> Path:
@@ -880,14 +936,7 @@ def _xfade_file_chain(
                     "-map",
                     "[v]",
                     "-an",
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-crf",
-                    str(crf),
-                    "-movflags",
-                    "+faststart",
+                    *libx264_1080_args(crf=crf, preset=preset),
                     str(dest),
                 ],
                 duration_seconds=join_out,
@@ -934,10 +983,24 @@ def concat_stream_copy(clip: Path, out_path: Path, *, times: int) -> Path:
     return out_path
 
 
-def encode_unit_1080p_video_only(loop_clip: Path, out_path: Path, *, crf: int = 18) -> Path:
-    """One-time 1080p video encode of the short loop (no audio) for later stream-copy."""
+def encode_unit_1080p_video_only(
+    loop_clip: Path,
+    out_path: Path,
+    *,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+) -> Path:
+    """One-time 1080p video encode of the short loop (no audio) for later stream-copy.
+
+    Prefer a native Higgsfield finalize (`raw/loop_1080p.mp4`) as input.
+    Scaling a 480p draft is a fallback — sharper when source is already 1080.
+    """
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    scale_filter = (
+        "scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos,"
+        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p"
+    )
     run(
         [
             ffmpeg,
@@ -946,20 +1009,169 @@ def encode_unit_1080p_video_only(loop_clip: Path, out_path: Path, *, crf: int = 
             str(loop_clip),
             "-an",
             "-vf",
-            "scale=1920:1080:force_original_aspect_ratio=decrease,"
-            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            str(crf),
-            "-movflags",
-            "+faststart",
+            scale_filter,
+            *libx264_1080_args(crf=crf, preset=preset),
             str(out_path),
         ]
     )
     return out_path
+
+
+def ken_burns_from_still(
+    still: Path,
+    out_path: Path,
+    *,
+    duration_seconds: float = 5.0,
+    width: int = 1920,
+    height: int = 1080,
+    zoom_end: float = 1.03,
+    pan: str = "center",
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+    fps: int = 24,
+) -> Path:
+    """
+    Subtle Ken Burns / push-in from a still (4× upscale before zoompan).
+    pan: center | left | up — slight drift for scene variation.
+    """
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    frames = max(1, int(round(float(duration_seconds) * fps)))
+    z_end = max(1.01, min(1.08, float(zoom_end)))
+    # zoom progresses from 1.0 → z_end over the clip
+    z_expr = f"min({z_end:.5f},1+{(z_end - 1.0) / max(frames - 1, 1):.8f}*on)"
+    pan_key = (pan or "center").strip().lower()
+    denom = max(frames - 1, 1)
+    if pan_key == "left":
+        x_expr = f"iw/2-(iw/zoom/2)-(iw*0.02*(on/{denom}))"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif pan_key == "up":
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = f"ih/2-(ih/zoom/2)-(ih*0.015*(on/{denom}))"
+    else:
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+    w = int(width) - (int(width) % 2)
+    h = int(height) - (int(height) % 2)
+    vf = (
+        f"scale=iw*4:ih*4,"
+        f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':"
+        f"d={frames}:s={w}x{h}:fps={fps},"
+        f"format=yuv420p"
+    )
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-loop",
+            "1",
+            "-i",
+            str(still),
+            "-t",
+            f"{float(duration_seconds):.3f}",
+            "-an",
+            "-vf",
+            vf,
+            *libx264_1080_args(crf=crf, preset=preset),
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def apply_subtle_push_in(
+    clip: Path,
+    out_path: Path,
+    *,
+    zoom_end: float = 1.03,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 24,
+) -> Path:
+    """Re-encode a short clip with a gentle push-in (static-loop rescue)."""
+    ffmpeg, _ = require_ffmpeg()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    dur = max(0.5, media_duration(clip))
+    frames = max(1, int(round(dur * fps)))
+    z_end = max(1.01, min(1.06, float(zoom_end)))
+    z_expr = f"min({z_end:.5f},1+{(z_end - 1.0) / max(frames - 1, 1):.8f}*on)"
+    w = int(width) - (int(width) % 2)
+    h = int(height) - (int(height) % 2)
+    vf = (
+        f"scale=iw*4:ih*4,"
+        f"zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"d=1:s={w}x{h}:fps={fps},"
+        f"format=yuv420p"
+    )
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(clip),
+            "-an",
+            "-vf",
+            vf,
+            *libx264_1080_args(crf=crf, preset=preset),
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def build_xfade_clip_sequence(
+    clips: list[Path],
+    out_path: Path,
+    *,
+    xfade_seconds: float = DEFAULT_XFADE_SECONDS,
+    transition: str = "fade",
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+    on_progress: ProgressCb | None = None,
+) -> Path:
+    """Soft-join an ordered list of already-encoded clips with xfade."""
+    if not clips:
+        raise FFmpegError("no clips to xfade")
+    if len(clips) == 1:
+        __import__("shutil").copy2(clips[0], out_path)
+        return out_path
+    approx = sum(media_duration(c) for c in clips) - xfade_seconds * (len(clips) - 1)
+    return _xfade_file_chain(
+        clips,
+        out_path,
+        xfade_seconds=xfade_seconds,
+        transition=transition,
+        crf=crf,
+        preset=preset,
+        on_progress=on_progress,
+        progress_total_seconds=max(0.1, approx),
+    )
+
+
+def clip_looks_static(path: Path, *, min_freeze_hits: int = 2) -> bool:
+    """Heuristic: many freezedetect hits → treat as too static for ambient."""
+    ffmpeg, _ = require_ffmpeg()
+    freeze = run(
+        [
+            ffmpeg,
+            "-i",
+            str(path),
+            "-vf",
+            "freezedetect=n=0.002:d=0.6",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    hits = [
+        line
+        for line in freeze.stderr.splitlines()
+        if "lavfi.freezedetect.freeze_start" in line
+    ]
+    return len(hits) >= min_freeze_hits
 
 
 def mux_video_copy_with_audio(
@@ -1165,14 +1377,18 @@ def extract_thumbnail(video_or_image: Path, out_path: Path) -> Path:
 
 def _find_drawtext_font() -> str | None:
     candidates = [
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     ]
     for path in candidates:
-        if Path(path).is_file():
-            return path
+        p = Path(path)
+        if p.is_file():
+            # drawtext treats ':' as option sep — escape Windows drive letter
+            return str(p.resolve()).replace("\\", "/").replace(":", "\\:")
     return None
 
 
@@ -1187,19 +1403,21 @@ def make_thumbnail_variant(
     saturation: float | None = None,
 ) -> Path:
     """
-    Creator Titelbild-Variante aus dem Szenenbild — ohne Text-Overlay.
+    Creator Titelbild-Variante aus dem Szenenbild.
 
     Presets (visuell unterschiedlich):
       warm     — wärmere Farbtemperatur
       contrast — erhöhter Kontrast
       close    — Crop/Zoom Richtung Bildmitte (nah)
+
+    Text-Overlay nur wenn ``text`` manuell gesetzt (2–4 Wörter) —
+    Standard bleibt textfrei; keine Auto-Phrasen.
     """
-    _ = (text, warmth, contrast, saturation)  # legacy kwargs; no text overlays
+    _ = (warmth, contrast, saturation)  # legacy kwargs unused
     ffmpeg, _probe = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     key = (preset or "warm").strip().lower()
     if key in ("kontrast", "b", "contrast"):
-        # Full frame, punched contrast / slightly cooler midtones
         filters = [
             "scale=1280:720:force_original_aspect_ratio=decrease",
             "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
@@ -1207,7 +1425,6 @@ def make_thumbnail_variant(
             "colorbalance=rs=0.02:gs=0.0:bs=0.04:rm=0.0:bm=0.03",
         ]
     elif key in ("nah", "close", "c", "zoom"):
-        # Zoom toward center (~40% tighter), then grade lightly
         filters = [
             "scale=1920:1080:force_original_aspect_ratio=increase",
             "crop=1280:720",
@@ -1215,13 +1432,37 @@ def make_thumbnail_variant(
             "colorbalance=rs=0.04:gs=0.01:bs=-0.02",
         ]
     else:
-        # warm (default): amber bias, softer contrast
         filters = [
             "scale=1280:720:force_original_aspect_ratio=decrease",
             "pad=1280:720:(ow-iw)/2:(oh-ih)/2",
             "eq=contrast=1.06:saturation=1.18:brightness=0.05",
             "colorbalance=rs=0.16:gs=0.06:bs=-0.12:rm=0.10:gm=0.03:bm=-0.08",
         ]
+
+    # Optional manual overlay (max ~4 words) — not used by default generate path
+    safe = (
+        (text or "")
+        .strip()
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+    )
+    if safe:
+        font = _find_drawtext_font()
+        fontfile = f":fontfile='{font}'" if font else ""
+        # Yellow underline + bold white caption (manual text only; 1280×720 coords)
+        filters.extend(
+            [
+                "drawbox=x=280:y=620:w=720:h=12:color=0xF5C542@0.95:t=fill",
+                (
+                    "drawtext="
+                    f"text='{safe}'{fontfile}:"
+                    "fontsize=84:fontcolor=white:borderw=5:bordercolor=black@0.75:"
+                    "x=(w-text_w)/2:y=520"
+                ),
+            ]
+        )
+
     run(
         [
             ffmpeg,

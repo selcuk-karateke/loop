@@ -79,7 +79,8 @@ SCENE_TEMPLATE = (
 )
 
 SEEDANCE_TEMPLATE = (
-    "Animiere die Szene in 16:9 mit fester Kamera (kein Zoom, kein Schwenk). "
+    "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer "
+    "Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. "
     "Fensterregel bleibt: warm innen / kalt außen. "
     "Genau ein Ankerobjekt bleibt zentral und stabil. "
     "Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. "
@@ -87,8 +88,9 @@ SEEDANCE_TEMPLATE = (
     "Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; "
     "die Szene kehrt fließend zur Ausgangskomposition zurück — "
     "geeignet für saubere Loop-Übergänge ohne Geisterbild. "
-    "Erkennbare Bewegung ist Pflicht (kein Standbild): nur {bewegte_elemente} "
-    "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer. "
+    "Erkennbare Bewegung ist Pflicht (kein Standbild): {bewegte_elemente} "
+    "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer "
+    "(z. B. Flammen/Glut, Regentropfen am Glas, leichter Dampf, Blätter, Wellen). "
     "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
     "Draft-Vorschau in 480p; Finalisierung später auf 1080p. "
     + SOFT_AMBIENCE_AUDIO_RULE

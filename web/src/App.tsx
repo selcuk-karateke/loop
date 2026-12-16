@@ -1002,7 +1002,7 @@ export default function App() {
 
   const startRun = (opts?: { topicOverride?: string }) =>
     wrap(async () => {
-      const duration = minutes ?? 180;
+      const duration = minutes ?? 60;
       const topicValue = (opts?.topicOverride ?? topic).trim();
       if (!selectedNicheId) {
         throw new Error("Zuerst eine Nische wählen.");
