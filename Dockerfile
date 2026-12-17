@@ -7,6 +7,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
+# wizardConfig.ts imports ../../config/wizard.json (sibling of /web)
+COPY config /config
 # Same-origin /api when served from the API container
 ENV VITE_API_BASE=
 RUN npm run build
@@ -21,6 +23,7 @@ COPY pyproject.toml README.md ./
 COPY pipeline ./pipeline
 COPY migrations ./migrations
 COPY themes ./themes
+COPY config ./config
 RUN pip install --no-cache-dir -e .
 
 COPY --from=web /web/dist ./web/dist
