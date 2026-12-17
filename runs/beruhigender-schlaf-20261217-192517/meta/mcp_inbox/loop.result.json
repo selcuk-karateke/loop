@@ -1,0 +1,6 @@
+{
+  "request_id": "restored-after-test",
+  "local_path": "runs\\beruhigender-schlaf-20261217-192517\\raw\\loop.mp4",
+  "inbox_key": "loop",
+  "transport": "test_restore"
+}

@@ -440,6 +440,148 @@ def build_xfade_loop_preview(
     return out_path
 
 
+# First/last frame must stay visually close for a closed Seedance loop.
+LOOP_ENDPOINT_MIN_SSIM = 0.82
+
+
+def compare_loop_endpoints(
+    video: Path,
+    *,
+    work_dir: Path | None = None,
+    min_ssim: float = LOOP_ENDPOINT_MIN_SSIM,
+) -> dict[str, Any]:
+    """
+    Compare first vs last frame of a clip (SSIM).
+    Loop-fähig = frames visually comparable (ssim_all >= min_ssim).
+    """
+    ffmpeg, _ = require_ffmpeg()
+    video = Path(video)
+    if not video.exists():
+        raise FFmpegError(f"Video fehlt für Loop-Endpunkt-Check: {video}")
+
+    work = Path(work_dir) if work_dir else video.parent / "_loop_endpoint_qc"
+    work.mkdir(parents=True, exist_ok=True)
+    first = work / "frame_first.png"
+    last = work / "frame_last.png"
+    for stale in (first, last):
+        if stale.exists():
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+
+    def _grab_frame(*, seek: float | None, out: Path) -> subprocess.CompletedProcess[str]:
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+        if seek is not None and seek > 0:
+            cmd += ["-ss", f"{seek:.3f}"]
+        cmd += [
+            "-i",
+            str(video),
+            "-frames:v",
+            "1",
+            "-update",
+            "1",
+            str(out),
+        ]
+        return run(cmd, check=False)
+
+    first_proc = _grab_frame(seek=None, out=first)
+    try:
+        dur = media_duration(video)
+    except FFmpegError:
+        dur = 0.0
+    # Seek slightly before end so the last encoded frame is readable.
+    end_seek = max(0.0, float(dur) - 0.05) if dur > 0.1 else None
+    last_proc = _grab_frame(seek=end_seek, out=last)
+    if not last.exists():
+        # Fallback for tiny/odd clips: reverse → first frame of reversed stream.
+        last_proc = run(
+            [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video),
+                "-vf",
+                "reverse",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(last),
+            ],
+            check=False,
+        )
+    if not first.exists() or not last.exists():
+        err = (first_proc.stderr or "")[-400:] + " | " + (last_proc.stderr or "")[-400:]
+        return {
+            "path": str(video),
+            "passed": False,
+            "ssim_all": None,
+            "min_ssim": float(min_ssim),
+            "first_frame": str(first) if first.exists() else None,
+            "last_frame": str(last) if last.exists() else None,
+            "message": (
+                "Loop-Endpunkt-Check: erster/letzter Frame konnte nicht "
+                f"extrahiert werden. {err.strip()}"
+            ),
+        }
+
+    ssim_proc = run(
+        [
+            ffmpeg,
+            "-i",
+            str(first),
+            "-i",
+            str(last),
+            "-lavfi",
+            "ssim",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    ssim_all: float | None = None
+    for line in (ssim_proc.stderr or "").splitlines():
+        # e.g. "SSIM Y:0.98 U:0.97 V:0.97 All:0.98 (...)"
+        if "SSIM" in line and "All:" in line:
+            try:
+                token = line.split("All:", 1)[1].strip().split()[0]
+                ssim_all = float(token.rstrip(",)"))
+            except (IndexError, ValueError):
+                ssim_all = None
+            break
+
+    ok = ssim_all is not None and ssim_all >= float(min_ssim)
+    if ssim_all is None:
+        message = (
+            "Loop-Endpunkt-Check: SSIM nicht lesbar — "
+            "erster und letzter Frame nicht vergleichbar."
+        )
+    elif ok:
+        message = (
+            f"Loop-Endpunkt ok (SSIM All={ssim_all:.4f} ≥ {float(min_ssim):.2f})."
+        )
+    else:
+        message = (
+            f"Loop-Endpunkt verletzt: erster und letzter Frame weichen ab "
+            f"(SSIM All={ssim_all:.4f} < {float(min_ssim):.2f}) — "
+            "Clip ist nicht nahtlos in sich selbst."
+        )
+    return {
+        "path": str(video),
+        "passed": ok,
+        "ssim_all": ssim_all,
+        "min_ssim": float(min_ssim),
+        "first_frame": str(first),
+        "last_frame": str(last),
+        "message": message,
+    }
+
+
 def qc_preview(path: Path) -> dict[str, Any]:
     """Detect freezes and silence; return a pass/fail report."""
     ffmpeg, _ = require_ffmpeg()

@@ -1,0 +1,13 @@
+{
+  "avoid_notes": [
+    "Es gibt Widersprüche zwischen den Elementen.",
+    "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+    "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+    "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+    "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+    "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+  ],
+  "source": "prompt_review_filtered",
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen den Elementen."
+}

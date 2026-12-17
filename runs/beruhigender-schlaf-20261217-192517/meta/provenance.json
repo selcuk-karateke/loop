@@ -1,0 +1,90 @@
+[
+  {
+    "path": "raw\\scene_option_1.png",
+    "sha256": "8bdfe9d2d6f15675ae2354c566a71ebdca57b5239c2f0b00c5df1bec5fc17011",
+    "kind": "scene",
+    "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_1.png",
+      "inbox_key": "scene_option_1",
+      "seed": 10421
+    },
+    "inputs": {},
+    "request_id": "51161fc7-1b87-4f80-b7dc-555afcac6066",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T20:22:02.243315+00:00"
+  },
+  {
+    "path": "raw\\scene_option_2.png",
+    "sha256": "05daf59202204ed124e12389e08d0a4e0a0b25233e5ffbddff7f308e479556b3",
+    "kind": "scene",
+    "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_2.png",
+      "inbox_key": "scene_option_2",
+      "seed": 20422
+    },
+    "inputs": {},
+    "request_id": "3e0a7d15-f1b0-43bd-8a65-df0bd1fc3fcd",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T20:22:20.638506+00:00"
+  },
+  {
+    "path": "raw\\scene_option_3.png",
+    "sha256": "b1b7b81d63b4b6bdd6f18bb8c2aa4aa5048a53670ffe5322beb038225a799c68",
+    "kind": "scene",
+    "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_3.png",
+      "inbox_key": "scene_option_3",
+      "seed": 30423
+    },
+    "inputs": {},
+    "request_id": "c84ba6d7-cad6-46fd-b7bd-e2136bc3fd8e",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T20:22:40.811093+00:00"
+  },
+  {
+    "path": "raw\\loop.mp4",
+    "sha256": "321a26fb877b6318f3006fc3a2a0f8eff9c3cd41de149117cb5e969b1663991b",
+    "kind": "loop",
+    "prompt": "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.",
+    "model": "seedance_2_5",
+    "settings": {
+      "model": "seedance_2_5",
+      "mode": "omni_reference",
+      "prompt": "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.",
+      "duration": 5,
+      "draft": true,
+      "generate_audio": true,
+      "scene_path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_still.png",
+      "scene_id": "scene-3",
+      "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\loop.mp4"
+    },
+    "inputs": {
+      "scene": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_still.png",
+      "scene_id": "scene-3"
+    },
+    "request_id": "c9ce2ce8-5d5e-4c21-a752-663723e660d8",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T21:15:33.860931+00:00"
+  }
+]

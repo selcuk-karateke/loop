@@ -1,0 +1,1385 @@
+{
+  "run_id": "beruhigender-schlaf-20261217-192517",
+  "topic": "Beruhigende Nachtlandschaft",
+  "theme_id": "beruhigender-schlaf",
+  "duration_minutes": 60,
+  "stage": "preview",
+  "created_at": "2026-12-17T19:25:17.174972+00:00",
+  "updated_at": "2026-12-17T22:44:02.478933+00:00",
+  "run_dir": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517",
+  "jobs": [
+    {
+      "job_id": "51161fc7-1b87-4f80-b7dc-555afcac6066",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_202143_51161fc7-1b87-4f80-b7dc-555afcac6066.png",
+      "local_path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_1.png",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T20:22:02.235771+00:00"
+    },
+    {
+      "job_id": "3e0a7d15-f1b0-43bd-8a65-df0bd1fc3fcd",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_202203_3e0a7d15-f1b0-43bd-8a65-df0bd1fc3fcd.png",
+      "local_path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_2.png",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T20:22:20.631118+00:00"
+    },
+    {
+      "job_id": "c84ba6d7-cad6-46fd-b7bd-e2136bc3fd8e",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_202222_c84ba6d7-cad6-46fd-b7bd-e2136bc3fd8e.png",
+      "local_path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_3.png",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T20:22:40.803956+00:00"
+    }
+  ],
+  "assets": {
+    "scene": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_still.png",
+    "loop": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\loop.mp4",
+    "sfx_0": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\sfx_clip.wav",
+    "music": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\music_bed.wav",
+    "thumbnail": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\thumbnail.png"
+  },
+  "provenance": [
+    {
+      "path": "raw\\scene_option_1.png",
+      "sha256": "8bdfe9d2d6f15675ae2354c566a71ebdca57b5239c2f0b00c5df1bec5fc17011",
+      "kind": "scene",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_1.png",
+        "inbox_key": "scene_option_1",
+        "seed": 10421
+      },
+      "inputs": {},
+      "request_id": "51161fc7-1b87-4f80-b7dc-555afcac6066",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T20:22:02.243315+00:00"
+    },
+    {
+      "path": "raw\\scene_option_2.png",
+      "sha256": "05daf59202204ed124e12389e08d0a4e0a0b25233e5ffbddff7f308e479556b3",
+      "kind": "scene",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_2.png",
+        "inbox_key": "scene_option_2",
+        "seed": 20422
+      },
+      "inputs": {},
+      "request_id": "3e0a7d15-f1b0-43bd-8a65-df0bd1fc3fcd",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T20:22:20.638506+00:00"
+    },
+    {
+      "path": "raw\\scene_option_3.png",
+      "sha256": "b1b7b81d63b4b6bdd6f18bb8c2aa4aa5048a53670ffe5322beb038225a799c68",
+      "kind": "scene",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_3.png",
+        "inbox_key": "scene_option_3",
+        "seed": 30423
+      },
+      "inputs": {},
+      "request_id": "c84ba6d7-cad6-46fd-b7bd-e2136bc3fd8e",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T20:22:40.811093+00:00"
+    }
+  ],
+  "approvals": [],
+  "preview_path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_seam_check.mp4",
+  "full_path": null,
+  "title": "Beruhigende Nachtlandschaft Delta | 1 Hour | Zum Schlafen",
+  "description": "Loop-Video zum Thema „Beruhigender Schlaf“. Sanfte Bewegung, keine Stimme, keine Schnitte.\nLook: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.",
+  "research": {
+    "query": "Beruhigender Schlaf",
+    "url": "https://www.youtube.com/results?search_query=Beruhigender+Schlaf",
+    "fetched_at": "2026-12-17T19:25:18.095374+00:00",
+    "items": [
+      {
+        "title": "Dein Nervensystem darf sich jetzt erholen - Einschlafmeditation für totale Entspannung",
+        "channel": "ChakraTunes - Raphael Kempermann",
+        "views": 150149,
+        "uploaded": "2026-05-17T19:00:29Z",
+        "video_id": "pF7jMlqjeo4",
+        "thumbnail": "https://i.ytimg.com/vi/pF7jMlqjeo4/mqdefault.jpg",
+        "duration": "PT2H",
+        "description": "Dein Nervensystem hat heute viel getragen. Mehr, als du selbst wahrgenommen hast. Diese Einschlafmeditation führt dich in einen Zustand, in dem dein Körper nichts mehr regulieren muss - nur tief, vollkommen erholen darf. ⭐ Wenn dein System…",
+        "likes": 2057,
+        "comment_count": 56,
+        "category": "People & Blogs",
+        "is_sample": false
+      },
+      {
+        "title": "Heilung im Schlaf | Cortisol senken, Nervensystem beruhigen & tief einschlafen | Somatischer Reset",
+        "channel": "Nina Beste | Meditation & Schlaf",
+        "views": 97757,
+        "uploaded": "2026-08-02T19:00:08Z",
+        "video_id": "Le0x7RFki4s",
+        "thumbnail": "https://i.ytimg.com/vi/Le0x7RFki4s/mqdefault.jpg",
+        "duration": "PT1H1M1S",
+        "description": "🌙 Kann dein Körper nachts nicht richtig loslassen? Diese Einschlafmeditation unterstützt dich dabei, dein Nervensystem zu beruhigen, Cortisol abzubauen und sanft in einen tiefen, erholsamen Schlaf zu finden. Der Somatische Körper Reset ric…",
+        "likes": 1708,
+        "comment_count": 70,
+        "category": "Entertainment",
+        "is_sample": false
+      },
+      {
+        "title": "Nervensystem beruhigen & Cortisol senken | Heilsame Meditation | Schlaf | Stressabbau",
+        "channel": "ChakraTunes - Raphael Kempermann",
+        "views": 831483,
+        "uploaded": "2025-09-14T19:00:46Z",
+        "video_id": "v9XmIgvP0Wc",
+        "thumbnail": "https://i.ytimg.com/vi/v9XmIgvP0Wc/mqdefault.jpg",
+        "duration": "PT2H",
+        "description": "Diese geführte Meditation am Abend unterstützt dich dabei, dein überreiztes Nervensystem zu beruhigen, Cortisol zu senken und innerlich loszulassen. Ideal zum Einschlafen, Stressabbau oder als Abendritual zur Entspannung. ⭐ Zurück zu dir.…",
+        "likes": 8918,
+        "comment_count": 152,
+        "category": "People & Blogs",
+        "is_sample": false
+      },
+      {
+        "title": "Delta Wellen Schlafmusik für Tiefschlaf - Frequenzen zum Einschlafen & Durchschlafen",
+        "channel": "AYUNA - Besser. Schlafen.",
+        "views": 1465766,
+        "uploaded": "2022-09-25T19:00:16Z",
+        "video_id": "z6V1gO8DJL4",
+        "thumbnail": "https://i.ytimg.com/vi/z6V1gO8DJL4/mqdefault.jpg",
+        "duration": "PT8H1S",
+        "description": "Schlafmusik mit 3 Hz Delta-Wellen für tiefe Erholung und regenerativen Tiefschlaf. Sanfte Klangflächen kombiniert mit Frequenzen im Delta-Bereich, die deinen Körper und Geist in einen Zustand tiefer Ruhe begleiten. Delta-Wellen (0,5 – 4 Hz…",
+        "likes": 7167,
+        "comment_count": 240,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Buddhistische Lehren, um den Geist zu beruhigen und tief zu schlafen – Geschichten zum Einschlafen",
+        "channel": "Schlaf mit dem Zen",
+        "views": 312652,
+        "uploaded": "2026-05-24T19:57:43Z",
+        "video_id": "487lafNnqbs",
+        "thumbnail": "https://i.ytimg.com/vi/487lafNnqbs/mqdefault.jpg",
+        "duration": "PT2H59M36S",
+        "description": "Buddhistische Lehren, um den Geist zu beruhigen und tief zu schlafen – Geschichten zum Einschlafen Hört dein Geist nachts einfach nicht auf zu denken? In diesem Video entdeckst du tiefgründige buddhistische Lehren, die dir helfen, deine Ge…",
+        "likes": 2647,
+        "comment_count": 140,
+        "category": "People & Blogs",
+        "is_sample": false
+      },
+      {
+        "title": "Einschlafmeditation zum Beruhigen des Nervensystems ✨ mit heilsamen 528Hz Frequenzen & Schlussmantra",
+        "channel": "Anika Henkelmann I Meditationen",
+        "views": 1664982,
+        "uploaded": "2024-06-17T19:00:25Z",
+        "video_id": "V9YJlevQojE",
+        "thumbnail": "https://i.ytimg.com/vi/V9YJlevQojE/mqdefault.jpg",
+        "duration": "PT1H10M10S",
+        "description": "Mit langen erholsamen Sprechpausen zum Loslassen und Spüren und abschließendem Mantra in 108 Zyklen. -------- 🪷 LOVE ACADEMY 🪷 Vertiefe deine Liebe zu dir selbst und zum Leben 6 Onlinekurse, 48 Meditationen, Bonus-Material, kostenlose Bera…",
+        "likes": 9645,
+        "comment_count": 208,
+        "category": "Education",
+        "is_sample": false
+      },
+      {
+        "title": "Meditation zum Einschlafen | Stress & Negative Energie Loslassen & Entspannen",
+        "channel": "Inner Garden",
+        "views": 422282,
+        "uploaded": "2022-05-01T17:00:13Z",
+        "video_id": "sHKHVegzu-8",
+        "thumbnail": "https://i.ytimg.com/vi/sHKHVegzu-8/mqdefault.jpg",
+        "duration": "PT11M12S",
+        "description": "🕯️ 𝘿𝙚𝙞𝙣𝙚 𝘼𝙪𝙨𝙯𝙚𝙞𝙩 𝙯𝙪𝙢 𝘼𝙣𝙠𝙤𝙢𝙢𝙚𝙣 𝙪𝙣𝙙 𝘼𝙪𝙛𝙩𝙖𝙣𝙠𝙚𝙣: https://myablefy.com/s/innergarden/coming-home-b952d640/payment In dieser geführten Meditation zum Einschlafen und Entspannen begleite ich dich 10 Minuten ganz sanft in den Schlaf. ❀ Während der…",
+        "likes": 2729,
+        "comment_count": 51,
+        "category": "Howto & Style",
+        "is_sample": false
+      },
+      {
+        "title": "Schlafmusik 3Hz Delta Wellen für tiefe Erholung | Tiefschlaf Frequenzen",
+        "channel": "AYUNA - Besser. Schlafen.",
+        "views": 2279329,
+        "uploaded": "2021-06-02T19:00:13Z",
+        "video_id": "tUACxzvQNlM",
+        "thumbnail": "https://i.ytimg.com/vi/tUACxzvQNlM/mqdefault.jpg",
+        "duration": "PT5H1S",
+        "description": "Schlafmusik mit 3 Hz Delta-Wellen für tiefe Erholung und regenerativen Tiefschlaf. Sanfte Klangflächen kombiniert mit Frequenzen im Delta-Bereich, die deinen Körper und Geist in einen Zustand tiefer Ruhe begleiten. Delta-Wellen (0,5 – 4 Hz…",
+        "likes": 13661,
+        "comment_count": 386,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Der 'Aus-Schalter' für dein Nervensystem: Sofort einschlafen",
+        "channel": "ChakraTunes - Raphael Kempermann",
+        "views": 279047,
+        "uploaded": "2026-02-01T20:00:01Z",
+        "video_id": "-jCTwgbKK-o",
+        "thumbnail": "https://i.ytimg.com/vi/-jCTwgbKK-o/mqdefault.jpg",
+        "duration": "PT2H",
+        "description": "Du liegst im Bett, bist müde, aber dein Kopf gibt einfach keine Ruhe? Gedanken kreisen und lassen dich nicht los? Diese geführte Hypnose ist dein \"Aus-Schalter\". In wenigen Minuten fahren wir dein Nervensystem gemeinsam herunter, damit du…",
+        "likes": 4297,
+        "comment_count": 198,
+        "category": "People & Blogs",
+        "is_sample": false
+      },
+      {
+        "title": "Einschlafmusik mit Meeresrauschen und Naturgeräusche - Entspannungsmusik",
+        "channel": "Entspannungsmusik für Schlaf",
+        "views": 35824331,
+        "uploaded": "2017-06-21T20:04:44Z",
+        "video_id": "RMkJ2LNmGiU",
+        "thumbnail": "https://i.ytimg.com/vi/RMkJ2LNmGiU/mqdefault.jpg",
+        "duration": "PT2H6M38S",
+        "description": "Einschlafmusik mit meeresrauschen und naturgeräusche, entspannungsmusik mit blauer bildschirm szene und HD ozean und vollmond entspannung, schlafmusik natur. Schlaf gut... Plailist EINSCHLAFMUSIK: https://www.youtube.com/playlist?list=PLXT…",
+        "likes": 177537,
+        "comment_count": 16652,
+        "category": "Entertainment",
+        "is_sample": false
+      },
+      {
+        "title": "Heilung im Schlaf - Cortisol senken und Nerven beruhigen - Einschlafmeditation",
+        "channel": "Ohrinsel - Meditationen",
+        "views": 344409,
+        "uploaded": "2026-06-02T18:57:06Z",
+        "video_id": "zW-mqIxCm1k",
+        "thumbnail": "https://i.ytimg.com/vi/zW-mqIxCm1k/mqdefault.jpg",
+        "duration": "PT2H4M53S",
+        "description": "Im Mittelpunkt dieser Meditation stehen Heilung im Schlaf, innere Ruhe, Regeneration und die liebevolle Beruhigung deines Nervensystems. Ruhige Worte, wohltuende Atemimpulse, sanfte Affirmationen und innere Bilder vom nächtlichen Meer begl…",
+        "likes": 2722,
+        "comment_count": 84,
+        "category": "Entertainment",
+        "is_sample": false
+      },
+      {
+        "title": "Einschlafhilfe bei Grübeln & Gedankenkarussell: Loslassen & Ruhe finden (Hypnose & Meditation)",
+        "channel": "ChakraTunes - Raphael Kempermann",
+        "views": 892612,
+        "uploaded": "2025-06-29T19:11:25Z",
+        "video_id": "drUM_hPcFMk",
+        "thumbnail": "https://i.ytimg.com/vi/drUM_hPcFMk/mqdefault.jpg",
+        "duration": "PT2H",
+        "description": "Fühlst du dich nachts oft gefangen im Gedankenkarussell? Diese Einschlafmeditation hilft dir, Abstand zu gewinnen und innerlich zur Ruhe zu kommen. Mit sanften Bildern und beruhigenden Worten begleitet dich Raphael Kempermann liebevoll in…",
+        "likes": 10286,
+        "comment_count": 210,
+        "category": "People & Blogs",
+        "is_sample": false
+      }
+    ],
+    "notes": [
+      "search.list heute bereits aufgebraucht — kein erneuter 100-Unit-Call; HTML-IDs + videos.list (1 Unit).",
+      "Metriken per videos.list (1 Unit): Upload, Dauer, Views, Likes.",
+      "HTML-Scrape — Views/Likes/Dauer nur mit Data API verfügbar."
+    ],
+    "ok": true,
+    "source": "youtube_html_plus_videos_list",
+    "source_label": "HTML-Treffer + videos.list (search.list übersprungen)",
+    "is_sample": false,
+    "error_code": null,
+    "error_reason": null,
+    "error_message": null,
+    "quota_fallback": true,
+    "stats_enriched": true,
+    "search_skipped": true,
+    "api_error_message": null,
+    "from_cache": false,
+    "cache_expires_at": "2026-12-18T19:25:19.605752+00:00",
+    "cache_ttl_days": 1.0,
+    "cache_origin": null,
+    "trends_proxy": {
+      "ok": false,
+      "proxy": true,
+      "absolute_volume": false,
+      "disclaimer": "Relativer Proxy, keine absoluten Volumen. Google Trends skaliert 0–100 innerhalb dieses Vergleichssets (Gewinner-Nischen + überhitzte Keywords), nicht als Suchvolumen.",
+      "gprop": null,
+      "timeframe": "today 3-m",
+      "from_cache": false,
+      "cache_origin": null,
+      "error_message": "The request failed: Google returned a response with code 429",
+      "notes": [
+        "The request failed: Google returned a response with code 429"
+      ],
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "niche_id": "rain_fireplace",
+          "label": "Rain + Fireplace",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "niche_id": "cozy_jazz",
+          "label": "Cozy Jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "niche_id": "fantasy_worlds",
+          "label": "Fantasy Worlds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "niche_id": "white_noise",
+          "label": "White Noise",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "niche_id": "rain_sounds_generic",
+          "label": "Rain Sounds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "niche_id": "relaxing_jazz",
+          "label": "Relaxing Jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "niche_id": "spaceship_ambience",
+          "label": "Spaceship Ambience",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "niche_id": "medieval_tavern_ambience",
+          "label": "Medieval Tavern Ambience",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "white noise",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "rain sounds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "relaxing jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        }
+      ]
+    },
+    "volume_rank": {
+      "ok": true,
+      "proxy": true,
+      "absolute_volume": false,
+      "disclaimer": "Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen. Score = (Summe Aufrufe ÷ Anzahl Treffer) × mittleres Videoalter in Tagen — hohe Aufrufe, wenige Treffer, ältere Videos → höher; dann 0–100 relativ.",
+      "formula": "(sum_views / n_results) * avg_age_days → 0–100 relativ",
+      "competition_disclaimer": "Konkurrenz-Score aus Cache-Daten, kein Live-API-Wert. Gini der Aufrufe, Kanal-/Videoanzahl und Anteil Treffer mit ≥100k Aufrufen (Proxy für große Kanäle — Abo-Zahlen liegen im Cache nicht vor). Hohe Konzentration auf wenige starke Treffer = hohe Konkurrenz.",
+      "computed_at": "2026-12-17T19:25:29.083047+00:00",
+      "expires_at": "2026-12-18T19:25:29.083047+00:00",
+      "notes": [
+        "Ranking nur aus vorhandenem YouTube-Suchcache — kein zusätzlicher API-Aufruf."
+      ],
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "niche_id": "rain_fireplace",
+          "label": "Rain + Fireplace",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "niche_id": "cozy_jazz",
+          "label": "Cozy Jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "niche_id": "fantasy_worlds",
+          "label": "Fantasy Worlds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "niche_id": "white_noise",
+          "label": "White Noise",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "niche_id": "rain_sounds_generic",
+          "label": "Rain Sounds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "niche_id": "relaxing_jazz",
+          "label": "Relaxing Jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "niche_id": "spaceship_ambience",
+          "label": "Spaceship Ambience",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "niche_id": "medieval_tavern_ambience",
+          "label": "Medieval Tavern Ambience",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "white noise",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "rain sounds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "relaxing jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "Beruhigender Schlaf",
+          "role": "current",
+          "niche_id": null,
+          "label": "Beruhigender Schlaf",
+          "snapshot": null,
+          "views_sum": 44564799,
+          "result_count": 12,
+          "avg_age_days": 975.68,
+          "score_raw": 3623415672.846688,
+          "competition_0_100": 79,
+          "competition_label": "hoch",
+          "competition_gini": 0.8035,
+          "competition_channel_count": 8,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "source_topic": "Beruhigender Schlaf",
+          "source_query": "Beruhigender Schlaf",
+          "cache_fetched_at": null,
+          "available": true,
+          "score_0_100": 100
+        }
+      ],
+      "competition_series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "label": "Rain + Fireplace",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "label": "Cozy Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "label": "Fantasy Worlds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "label": "White Noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "label": "Rain Sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "label": "Relaxing Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "label": "Spaceship Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "label": "Medieval Tavern Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "label": "white noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "label": "rain sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "label": "relaxing jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "Beruhigender Schlaf",
+          "role": "current",
+          "label": "Beruhigender Schlaf",
+          "competition_0_100": 79,
+          "competition_label": "hoch",
+          "competition_gini": 0.8035,
+          "competition_channel_count": 8,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "available": true
+        }
+      ],
+      "recommendation": null
+    },
+    "competition_score": {
+      "ok": true,
+      "proxy": true,
+      "disclaimer": "Konkurrenz-Score aus Cache-Daten, kein Live-API-Wert. Gini der Aufrufe, Kanal-/Videoanzahl und Anteil Treffer mit ≥100k Aufrufen (Proxy für große Kanäle — Abo-Zahlen liegen im Cache nicht vor). Hohe Konzentration auf wenige starke Treffer = hohe Konkurrenz.",
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "label": "Rain + Fireplace",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "label": "Cozy Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "label": "Fantasy Worlds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "label": "White Noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "label": "Rain Sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "label": "Relaxing Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "label": "Spaceship Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "label": "Medieval Tavern Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "label": "white noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "label": "rain sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "label": "relaxing jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "Beruhigender Schlaf",
+          "role": "current",
+          "label": "Beruhigender Schlaf",
+          "competition_0_100": 79,
+          "competition_label": "hoch",
+          "competition_gini": 0.8035,
+          "competition_channel_count": 8,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "available": true
+        }
+      ],
+      "notes": [
+        "Nur Cache-Daten — kein channels.list / kein zusätzlicher API-Aufruf."
+      ]
+    },
+    "niche_recommendation": null,
+    "summary": {
+      "keyword": "Beruhigender Schlaf",
+      "video_count": 12,
+      "videos_with_views": 12,
+      "avg_views": 3713733,
+      "median_views": 626882,
+      "newest_uploads": [
+        {
+          "title": "Heilung im Schlaf | Cortisol senken, Nervensystem beruhigen & tief einschlafen | Somatischer Reset",
+          "channel": "Nina Beste | Meditation & Schlaf",
+          "uploaded": "2026-08-02T19:00:08Z",
+          "views": 97757,
+          "video_id": "Le0x7RFki4s"
+        },
+        {
+          "title": "Heilung im Schlaf - Cortisol senken und Nerven beruhigen - Einschlafmeditation",
+          "channel": "Ohrinsel - Meditationen",
+          "uploaded": "2026-06-02T18:57:06Z",
+          "views": 344409,
+          "video_id": "zW-mqIxCm1k"
+        },
+        {
+          "title": "Buddhistische Lehren, um den Geist zu beruhigen und tief zu schlafen – Geschichten zum Einschlafen",
+          "channel": "Schlaf mit dem Zen",
+          "uploaded": "2026-05-24T19:57:43Z",
+          "views": 312652,
+          "video_id": "487lafNnqbs"
+        },
+        {
+          "title": "Dein Nervensystem darf sich jetzt erholen - Einschlafmeditation für totale Entspannung",
+          "channel": "ChakraTunes - Raphael Kempermann",
+          "uploaded": "2026-05-17T19:00:29Z",
+          "views": 150149,
+          "video_id": "pF7jMlqjeo4"
+        },
+        {
+          "title": "Der 'Aus-Schalter' für dein Nervensystem: Sofort einschlafen",
+          "channel": "ChakraTunes - Raphael Kempermann",
+          "uploaded": "2026-02-01T20:00:01Z",
+          "views": 279047,
+          "video_id": "-jCTwgbKK-o"
+        }
+      ],
+      "competition_0_100": 79,
+      "competition_label": "hoch",
+      "competition_channel_count": 8,
+      "trend_interest_0_100": null,
+      "trend_keyword": null,
+      "trend_source": null,
+      "absolute_volume": false,
+      "live": true,
+      "from_cache": false,
+      "source": "youtube_html_plus_videos_list",
+      "source_label": "HTML-Treffer + videos.list (search.list übersprungen)",
+      "ok": true,
+      "missing": [
+        "Google Trends (kostenlos via pytrends) nicht verfügbar — kein Suchvolumen-/Trendindikator: The request failed: Google returned a response with code 429"
+      ],
+      "fetched_at": "2026-12-17T19:25:18.095374+00:00"
+    },
+    "wizard": {
+      "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.",
+      "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+      "step": 5,
+      "niche_id": "ambient_sleep",
+      "created_via": "loop-ui",
+      "scene_options": [
+        {
+          "id": "scene-1",
+          "label": "Warm Amber · soul (mcp, 720p)",
+          "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_1.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/scene_option_1.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Warm Amber",
+          "seed": 10421,
+          "inbox_key": "scene_option_1",
+          "cache_bust": 1797538922
+        },
+        {
+          "id": "scene-2",
+          "label": "Cooler Night · soul (mcp, 720p)",
+          "prompt": "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_2.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/scene_option_2.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Cooler Night",
+          "seed": 20422,
+          "inbox_key": "scene_option_2",
+          "cache_bust": 1797538940
+        },
+        {
+          "id": "scene-3",
+          "label": "Closer Fire · soul (mcp, 720p)",
+          "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_3.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/scene_option_3.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Closer Fire",
+          "seed": 30423,
+          "inbox_key": "scene_option_3",
+          "cache_bust": 1797538960
+        }
+      ],
+      "audio_options": [
+        {
+          "id": "sfx-clip",
+          "role": "clip",
+          "label": "Umgebungston aus Video-Clip (weich gefiltert)",
+          "kind": "clip",
+          "gain_db": -3.0,
+          "file": "raw/sfx_clip.wav",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/sfx_clip.wav",
+          "sample": false,
+          "is_sample": false,
+          "note": "Seedance-Tonspur, weich gefiltert (weniger Schläge/Holzhacken) — Regen/Kamin in einer Spur; nur Gesamtlautstärke vs. Musik."
+        },
+        {
+          "id": "music-soft",
+          "role": "music",
+          "label": "Klavier-Layer (G3 · sus2)",
+          "kind": "music",
+          "gain_db": -18.0,
+          "file": "raw/music_bed.wav",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/music_preview.mp3",
+          "preview_url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/music_preview.mp3",
+          "full_url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/music_bed.wav",
+          "sample": false,
+          "enabled_default": true,
+          "note": "Klavier-Layer (G3 · sus2) · pro Thema/Run anders — Kurzvorschau; volle WAV im Draft.",
+          "profile": {
+            "version": "7",
+            "topic": "Beruhigende Nachtlandschaft",
+            "seed": "beruhigender-schlaf-20261217-192517",
+            "root_hz": 196.0,
+            "root_name": "G3",
+            "mode": "sus2",
+            "intervals": [
+              1.0,
+              1.125,
+              1.5,
+              2.0
+            ],
+            "detune_cents": 8,
+            "gain_scale": 0.28,
+            "brightness": 1.05,
+            "label": "G3 · sus2",
+            "fingerprint": "7:4:3:8:0.280:1.05",
+            "ui_label": "Klavier-Layer (G3 · sus2)"
+          },
+          "duration_seconds": 180
+        }
+      ],
+      "scene_selected": "scene-3",
+      "audio_approved": true,
+      "preview_approved": null,
+      "draft_approved": null,
+      "loop_final_approved": null,
+      "finalize_mode": "higgsfield_same_draft",
+      "audio_source": "clip",
+      "ambient_audio_source": "seedance_clip",
+      "is_sample_run": false,
+      "allow_sample_export": false,
+      "full_job_id": null,
+      "prompts": {
+        "scene": "Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "seedance": "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.",
+        "thumbnail": "Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ruhiger See mit sanften Wellen) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos."
+      },
+      "prompt_source": "openrouter",
+      "prompt_slots": {
+        "thema": "Beruhigende Nachtlandschaft",
+        "schauplatz": "Stillgelegter See unter einem klaren Nachthimmel",
+        "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen",
+        "licht": "Zarte Lichtstrahlen durch die Wolken",
+        "motiv": "Ruhiger See mit sanften Wellen",
+        "perspektive": "Leicht erhöhte Sicht auf den See",
+        "bewegte_elemente": "Sanfte Wellenbewegungen auf der Wasseroberfläche",
+        "geraeusche": "Weiches, durchgehendes Plätschern des Wassers",
+        "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+        "keywords": "Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik, Gedankenkarussell, Einschlafmusik"
+      },
+      "test_mode": false,
+      "research_signals": {
+        "ok": true,
+        "keywords": [
+          "Beruhigender Schlaf",
+          "Frequenzen",
+          "Schlafmusik",
+          "Tiefschlaf",
+          "Wellen",
+          "Delta",
+          "Einschlafmeditation",
+          "Entspannungsmusik",
+          "Gedankenkarussell",
+          "Einschlafmusik"
+        ],
+        "title_phrases": [
+          "Schlafmusik 3Hz Delta Wellen für tiefe Erholung",
+          "Delta Wellen Schlafmusik für Tiefschlaf",
+          "Einschlafhilfe bei Grübeln & Gedankenkarussell"
+        ],
+        "top_titles": [
+          "Einschlafmusik mit Meeresrauschen und Naturgeräusche - Entspannungsmusik",
+          "Schlafmusik 3Hz Delta Wellen für tiefe Erholung | Tiefschlaf Frequenzen",
+          "Einschlafmeditation zum Beruhigen des Nervensystems ✨ mit heilsamen 528Hz Frequenzen & Schlussmantra",
+          "Delta Wellen Schlafmusik für Tiefschlaf - Frequenzen zum Einschlafen & Durchschlafen",
+          "Einschlafhilfe bei Grübeln & Gedankenkarussell: Loslassen & Ruhe finden (Hypnose & Meditation)"
+        ],
+        "competition_label": "hoch",
+        "competition_0_100": 79,
+        "query": "Beruhigender Schlaf",
+        "seedance_hint": "Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch.",
+        "meta_keywords": [
+          "Beruhigender Schlaf",
+          "Frequenzen",
+          "Schlafmusik",
+          "Tiefschlaf",
+          "Wellen",
+          "Delta",
+          "Einschlafmeditation",
+          "Entspannungsmusik",
+          "Gedankenkarussell",
+          "Einschlafmusik"
+        ]
+      },
+      "hard_rules": {
+        "scene": {
+          "ok": true,
+          "missing": []
+        },
+        "seedance": {
+          "ok": true,
+          "missing": []
+        },
+        "thumbnail": {
+          "ok": true,
+          "missing": []
+        },
+        "ok": true
+      },
+      "prompt_review": {
+        "ok": true,
+        "passed": false,
+        "verdict": "Es gibt Widersprüche zwischen Licht und Schauplatz.",
+        "notes": [
+          "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.",
+          "Der Schauplatz ist ein Stillgelegter See, was keine Wolken impliziert.",
+          "Die Beschreibung des Lichts passt nicht zur ruhigen Nachtlandschaft.",
+          "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre.",
+          "Die anderen Elemente scheinen gut zusammenzupassen."
+        ],
+        "model": "openai/gpt-4o-mini",
+        "error": null,
+        "usage": {
+          "prompt_tokens": 1212,
+          "completion_tokens": 123,
+          "total_tokens": 1335,
+          "cost": 0.0002556,
+          "is_byok": false,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "audio_tokens": 0,
+            "video_tokens": 0
+          },
+          "cost_details": {
+            "upstream_inference_cost": 0.0002556,
+            "upstream_inference_prompt_cost": 0.0001818,
+            "upstream_inference_completions_cost": 0.0000738
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "image_tokens": 0,
+            "audio_tokens": 0
+          }
+        },
+        "raw": "{\n  \"passed\": false,\n  \"verdict\": \"Es gibt Widersprüche zwischen Licht und Schauplatz.\",\n  \"notes\": [\n    \"Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.\",\n    \"Der Schauplatz ist ein Stillgelegter See, was keine Wolken impliziert.\",\n    \"Die Beschreibung des Lichts passt nicht zur ruhigen Nachtlandschaft.\",\n    \"Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre.\",\n    \"Die anderen Elemente scheinen gut zusammenzupassen.\"\n  ]\n}",
+        "system_prompt": "Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults (z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, max 6; leer wenn passed und nichts zu sagen). Kein Umschreiben der Prompts — nur Kontrollblick.",
+        "user_payload": "Thema: 'Beruhigende Nachtlandschaft'\nLook: 'In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen'\nSlots: {\"thema\": \"Beruhigende Nachtlandschaft\", \"schauplatz\": \"Stillgelegter See unter einem klaren Nachthimmel\", \"look\": \"In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen\", \"licht\": \"Zarte Lichtstrahlen durch die Wolken\", \"motiv\": \"Ruhiger See mit sanften Wellen\", \"perspektive\": \"Leicht erhöhte Sicht auf den See\", \"bewegte_elemente\": \"Sanfte Wellenbewegungen auf der Wasseroberfläche\", \"geraeusche\": \"Weiches, durchgehendes Plätschern des Wassers\", \"zweck\": \"Schlaf- und Entspannungsvideo ohne Kommentar\", \"keywords\": \"Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik, Gedankenkarussell, Einschlafmusik\"}\n\n=== scene ===\nErzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.\n\n=== seedance ===\nAnimiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.\n\n=== thumbnail ===\nVerwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ruhiger See mit sanften Wellen) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.\n"
+      },
+      "prompts_edited": false,
+      "thumbnail_options": [
+        {
+          "id": "thumb-1",
+          "label": "A · warm",
+          "file": "raw/thumb_variant_1.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/thumb_variant_1.png",
+          "is_sample": false
+        },
+        {
+          "id": "thumb-2",
+          "label": "B · kontrast",
+          "file": "raw/thumb_variant_2.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/thumb_variant_2.png",
+          "is_sample": false
+        },
+        {
+          "id": "thumb-3",
+          "label": "C · nah",
+          "file": "raw/thumb_variant_3.png",
+          "url": "/api/runs/beruhigender-schlaf-20261217-192517/files/raw/thumb_variant_3.png",
+          "is_sample": false
+        }
+      ],
+      "music_gain_db": -18.0,
+      "draft_result": {
+        "draft": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_30s.mp4",
+        "seam_check": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_seam_check.mp4",
+        "music_seam_check": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\music_seam_check.wav",
+        "duration_target": 30.0,
+        "repeats": 8,
+        "qc": {
+          "path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_seam_check.mp4",
+          "duration_seconds": 14.333333,
+          "has_video": true,
+          "has_audio": true,
+          "freeze_events": 6,
+          "silence_events": 0,
+          "loudness": {
+            "input_i": "-16.00",
+            "input_tp": "-2.61",
+            "input_lra": "1.50",
+            "input_thresh": "-26.17",
+            "output_i": "-16.07",
+            "output_tp": "-2.74",
+            "output_lra": "0.50",
+            "output_thresh": "-26.23",
+            "normalization_type": "dynamic",
+            "target_offset": "0.07"
+          },
+          "passed": true,
+          "notes": [
+            "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+            "silence_events > 2 usually means the ambient bed failed to mux"
+          ],
+          "draft_width": 854,
+          "draft_height": 480,
+          "xfade_seconds": 1.0,
+          "loop_transitions": 2,
+          "draft_repeats": 8,
+          "draft_unit_seconds": 5.041667,
+          "required_before_1080p": true,
+          "ok_for_1080p": true
+        },
+        "has_music": true,
+        "plays_twice": false,
+        "loop_transitions": 2,
+        "width": 854,
+        "height": 480
+      },
+      "draft_error": null
+    }
+  },
+  "qc": {
+    "path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_seam_check.mp4",
+    "duration_seconds": 14.333333,
+    "has_video": true,
+    "has_audio": true,
+    "freeze_events": 6,
+    "silence_events": 0,
+    "loudness": {
+      "input_i": "-16.00",
+      "input_tp": "-2.61",
+      "input_lra": "1.50",
+      "input_thresh": "-26.17",
+      "output_i": "-16.07",
+      "output_tp": "-2.74",
+      "output_lra": "0.50",
+      "output_thresh": "-26.23",
+      "normalization_type": "dynamic",
+      "target_offset": "0.07"
+    },
+    "passed": true,
+    "notes": [
+      "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+      "silence_events > 2 usually means the ambient bed failed to mux"
+    ],
+    "draft_width": 854,
+    "draft_height": 480,
+    "xfade_seconds": 1.0,
+    "loop_transitions": 2,
+    "draft_repeats": 8,
+    "draft_unit_seconds": 5.041667,
+    "required_before_1080p": true,
+    "ok_for_1080p": true
+  },
+  "notes": [
+    "scene options ×3 via Higgsfield (720p, soul)",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "audio: Seedance-Clip extrahiert + Piano-Layer darunter",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "seedance: loop.mp4 aus gewählter Szene"
+  ],
+  "decisions": {
+    "thumbnail_no_text": false,
+    "target_lufs": -16,
+    "true_peak_db": -1.5,
+    "notes": {
+      "thumbnail_no_text": "Creator: kurzer Text (2–4 Wörter) im Thumbnail",
+      "target_lufs": "Loop-Wahl für Sleep-Mix",
+      "true_peak_db": "Loop-Wahl True-Peak-Grenzwert",
+      "thumbnail": "Text optional (2–4 Wörter); Wärme hoch"
+    },
+    "thumbnail_text_optional": true,
+    "thumbnail_warmth": "high",
+    "upload": {
+      "full_minutes_min": 60,
+      "full_minutes_max": 180,
+      "full_minutes_default": 60,
+      "title_formula": "search_intent | duration | purpose",
+      "preroll": "on",
+      "midroll": "off",
+      "midroll_seconds": 0,
+      "thumbnail_text": "optional_2_to_4_words",
+      "thumbnail_warmth": "high"
+    },
+    "music_layer": {
+      "role": "piano_under_ambient",
+      "layer": 2,
+      "default_gain_db": -18.0
+    },
+    "niche": {
+      "ok": false,
+      "matched_niche_id": null,
+      "matched_label_de": null,
+      "recommended_niche_id": "rain_fireplace",
+      "warnings": [
+        "Kein Katalog-Match — Default „Regen + Kamin“. Live-Bewertung vor dem Run prüfen."
+      ],
+      "traps": [],
+      "source": "niche_catalog_v1",
+      "overridden": true
+    }
+  }
+}

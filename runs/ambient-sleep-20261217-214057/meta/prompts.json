@@ -1,0 +1,152 @@
+{
+  "source": "openrouter",
+  "theme_id": "beruhigende-nachtlandschaft",
+  "slots": {
+    "thema": "Beruhigende Nachtlandschaft",
+    "schauplatz": "Stillsee in der Natur",
+    "look": "Sanfte Nachtfarben und Lichtreflexe",
+    "licht": "Weiches, diffuses Mondlicht",
+    "motiv": "Ein einsamer, glatter Stein am Ufer",
+    "perspektive": "Niedrige Kameraperspektive am Wasser",
+    "bewegte_elemente": "Sanfte Wellenbewegungen",
+    "geraeusche": "Leises Wasserplätschern und sanfter Wind",
+    "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+    "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"
+  },
+  "window_setup": false,
+  "research_signals": {
+    "ok": true,
+    "keywords": [
+      "Ambient Sleep",
+      "Sleep",
+      "Melatonin",
+      "Relaxing",
+      "Release",
+      "Ambient",
+      "Deep",
+      "Overthinking",
+      "IMMEDIATELY",
+      "Starfield"
+    ],
+    "title_phrases": [
+      "Starfield",
+      "Starry Night • 12 Hours of Ambient Sleep Music",
+      "you need to sleep."
+    ],
+    "top_titles": [
+      "Deep Sleep Music ★︎ FALL ASLEEP IMMEDIATELY ★︎ Melatonin Release",
+      "(No Ads) Relaxing Music For Deep Sleep • Anxiety Relief, Melatonin Release • Stop Overthinking",
+      "Starfield - Ambient Space Music for Sleep/Study/Relaxing 10 Hours",
+      "Starry Night • 12 Hours of Ambient Sleep Music | Black Screen",
+      "you need to sleep."
+    ],
+    "competition_label": "mittel",
+    "competition_0_100": 68,
+    "query": "Ambient Sleep",
+    "seedance_hint": "Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep.. Wettbewerb: mittel.",
+    "meta_keywords": [
+      "Ambient Sleep",
+      "Sleep",
+      "Melatonin",
+      "Relaxing",
+      "Release",
+      "Ambient",
+      "Deep",
+      "Overthinking",
+      "IMMEDIATELY",
+      "Starfield"
+    ]
+  },
+  "templates_used": true,
+  "creator_rules_embedded": true,
+  "hard_rules_enforced": true,
+  "hard_rules": {
+    "scene": {
+      "ok": true,
+      "missing": []
+    },
+    "seedance": {
+      "ok": true,
+      "missing": []
+    },
+    "thumbnail": {
+      "ok": true,
+      "missing": []
+    },
+    "ok": true
+  },
+  "llm_slots": true,
+  "notes": [
+    "Slot-Werte und ggf. Thema/Look stammen von OpenRouter (frei aus Regeln).",
+    "Creator-Regeln hart verdrahtet (16:9, 1 Anker, keine Menschen, starkes Still, Start=Ende, Draft 480p, Seedance-Ton szenebezogen + Musik separat, Thumbnail-Text 2–4 Wörter; keine Fensterregel).",
+    "Widersprüche in Licht/Ton/Bewegung nur gestrichen — keine Ersatz-Szenen injiziert.",
+    "Kein YAML-/Theme-Prompt-Fallback.",
+    "Negativliste aus letztem Review: 3 Hinweis(e).",
+    "YouTube-Recherche steuert Seedance-Atmosphäre und Meta-Keywords (10 Keywords)."
+  ],
+  "files": {
+    "scene": "meta\\scene_prompt.txt",
+    "seedance": "meta\\seedance_prompt.txt",
+    "thumbnail": "meta\\thumbnail_prompt.txt"
+  },
+  "creator_system_rules": "Creator-Regeln (verbindlich, nicht abschwächen):\n1) Format immer 16:9.\n2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.\n   Nichts erfinden, was der gewählte Schauplatz nicht trägt.\n3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:\n   dann innen warm/geborgen, außen kühleres Wetter/Licht.\n   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.\n4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).\n5) Keine Personen / keine Menschen im Bild.\n6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.\n7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,\n   durchgehende Bewegung; Kamera fast fest; kein Schwenk, kein Schnitt.\n8) Seedance zuerst Draft 480p; Finalisierung später 1080p.\n9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.\n10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.\n    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,\n    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.\n11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;\n    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);\n    sonst textfrei.\n12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche\n    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.",
+  "generation_system_prompt": "Du planst Prompts für Loop-Ambient-/Schlafvideos.\nAntworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:\ntopic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.\nSlot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte\n(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.\nErfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.\n\nCreator-Regeln (verbindlich, nicht abschwächen):\n1) Format immer 16:9.\n2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.\n   Nichts erfinden, was der gewählte Schauplatz nicht trägt.\n3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:\n   dann innen warm/geborgen, außen kühleres Wetter/Licht.\n   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.\n4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).\n5) Keine Personen / keine Menschen im Bild.\n6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.\n7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,\n   durchgehende Bewegung; Kamera fast fest; kein Schwenk, kein Schnitt.\n8) Seedance zuerst Draft 480p; Finalisierung später 1080p.\n9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.\n10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.\n    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,\n    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.\n11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;\n    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);\n    sonst textfrei.\n12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche\n    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.\n\nKontext:\n- Nische: Ambient Sleep\n- Nischen-Hinweis: Beruhigende Nachtlandschaft für entspannende Momente.\n- Zielgruppe: Menschen, die Entspannung oder Schlaf suchen\n\nYouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,\nnie als Overlay-Text, keine neuen Schnitte, Startbild bleibt Endbild.\n\nNegativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:\n1) Es gibt Widersprüche zwischen den Elementen.\n2) Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von einem Ankerobjekt im Wasser.\n3) Die Nahaufnahme des Steins könnte die ruhige Komposition stören, wenn sie nicht gut umgesetzt wird.\n",
+  "avoid_notes": [
+    "Es gibt Widersprüche zwischen den Elementen.",
+    "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von einem Ankerobjekt im Wasser.",
+    "Die Nahaufnahme des Steins könnte die ruhige Komposition stören, wenn sie nicht gut umgesetzt wird."
+  ],
+  "niche_context": {
+    "niche_id": "ambient_sleep",
+    "niche_label": "Ambient Sleep",
+    "niche_notes": "Beruhigende Nachtlandschaft für entspannende Momente.",
+    "audience": "Menschen, die Entspannung oder Schlaf suchen"
+  },
+  "prompt_review": {
+    "ok": true,
+    "passed": false,
+    "verdict": "Es gibt Widersprüche zwischen den Elementen.",
+    "notes": [
+      "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.",
+      "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+      "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+      "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+      "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+      "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+    ],
+    "model": "openai/gpt-4o-mini",
+    "error": null,
+    "usage": {
+      "prompt_tokens": 1096,
+      "completion_tokens": 205,
+      "total_tokens": 1301,
+      "cost": 0.0002874,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0002874,
+        "upstream_inference_prompt_cost": 0.0001644,
+        "upstream_inference_completions_cost": 0.000123
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  },
+  "prompt_pipeline_log": "meta\\prompt_pipeline_log.txt",
+  "avoid_notes_for_next_pass": [
+    "Es gibt Widersprüche zwischen den Elementen.",
+    "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+    "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+    "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+    "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+    "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+  ]
+}

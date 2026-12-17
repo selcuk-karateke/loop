@@ -1,0 +1,33 @@
+{
+  "path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\preview\\draft_seam_check.mp4",
+  "duration_seconds": 14.333333,
+  "has_video": true,
+  "has_audio": true,
+  "freeze_events": 6,
+  "silence_events": 0,
+  "loudness": {
+    "input_i": "-16.00",
+    "input_tp": "-2.61",
+    "input_lra": "1.50",
+    "input_thresh": "-26.17",
+    "output_i": "-16.07",
+    "output_tp": "-2.74",
+    "output_lra": "0.50",
+    "output_thresh": "-26.23",
+    "normalization_type": "dynamic",
+    "target_offset": "0.07"
+  },
+  "passed": true,
+  "notes": [
+    "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+    "silence_events > 2 usually means the ambient bed failed to mux"
+  ],
+  "draft_width": 854,
+  "draft_height": 480,
+  "xfade_seconds": 1.0,
+  "loop_transitions": 2,
+  "draft_repeats": 8,
+  "draft_unit_seconds": 5.041667,
+  "required_before_1080p": true,
+  "ok_for_1080p": true
+}

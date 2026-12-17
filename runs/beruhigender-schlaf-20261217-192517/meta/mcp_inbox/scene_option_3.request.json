@@ -1,0 +1,10 @@
+{
+  "model": "soul_cinematic",
+  "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+  "aspect_ratio": "16:9",
+  "http_model": "higgsfield-ai/soul/standard",
+  "resolution": "720p",
+  "save_as": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\scene_option_3.png",
+  "inbox_key": "scene_option_3",
+  "seed": 30423
+}

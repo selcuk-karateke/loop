@@ -216,12 +216,24 @@ def start(
             for note in research.get("notes", []):
                 console.print(f"  {note}")
     else:
+        manifest.research = {
+            "query": topic,
+            "items": [],
+            "ok": True,
+            "skipped": True,
+            "notes": ["research skipped"],
+        }
         manifest.notes.append("research skipped")
 
     from .prompt_builder import build_and_write
 
+    # Research runs first so Seedance/meta consume YouTube keywords.
     built = build_and_write(
-        run_dir, topic=topic, look=None, theme=theme_obj
+        run_dir,
+        topic=topic,
+        look=None,
+        theme=theme_obj,
+        research=manifest.research,
     )
     theme_obj.scene_prompt = built["prompts"]["scene"]
     theme_obj.video_prompt = built["prompts"]["seedance"]

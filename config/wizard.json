@@ -1,0 +1,384 @@
+{
+  "autoResumePreferredRun": false,
+  "skipPreferredResumeKey": "loop.skipPreferredResume",
+  "stages": [
+    {
+      "id": 1,
+      "title": "Thema & Nische",
+      "milestone": "topic",
+      "panel": {
+        "componentType": "topicNiche",
+        "testId": "step-1-thema",
+        "description": "Nische wählen (Katalog oder eigene), Thema setzen, nehmen — Look kommt aus der gewählten Nische.",
+        "requiresRun": false,
+        "fields": [
+          {
+            "key": "nicheId",
+            "widget": "topicNichePanel"
+          },
+          {
+            "key": "notesDe",
+            "widget": "topicNichePanel"
+          },
+          {
+            "key": "topic",
+            "widget": "topicNichePanel"
+          },
+          {
+            "key": "look",
+            "widget": "topicNichePanel"
+          }
+        ],
+        "canNext": {
+          "allowWithoutRun": true
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Recherche",
+      "milestone": "research",
+      "panel": {
+        "componentType": "research",
+        "testId": "step-2-research",
+        "description": "Treffer prüfen, dann zu den Szenen.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "topic",
+            "widget": "researchPanel"
+          },
+          {
+            "key": "look",
+            "widget": "researchPanel"
+          },
+          {
+            "key": "nicheId",
+            "widget": "researchPanel"
+          },
+          {
+            "key": "step",
+            "widget": "researchPanel"
+          }
+        ],
+        "canNext": {}
+      }
+    },
+    {
+      "id": 3,
+      "title": "Szene wählen",
+      "milestone": "scene",
+      "panel": {
+        "componentType": "scene",
+        "testId": "step-3-scene",
+        "description": "Prompts prüfen, dann Szenenbilder erzeugen. Titelbild-Varianten später in der Ausgabe.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "prompts",
+            "widget": "scenePanel"
+          },
+          {
+            "key": "promptSource",
+            "widget": "scenePanel"
+          },
+          {
+            "key": "promptsEdited",
+            "widget": "scenePanel"
+          },
+          {
+            "key": "sceneOptions",
+            "widget": "scenePanel"
+          },
+          {
+            "key": "sceneSelected",
+            "widget": "scenePanel"
+          },
+          {
+            "key": "notesDe",
+            "widget": "scenePanel"
+          }
+        ],
+        "canNext": {
+          "requireSceneSelected": true,
+          "requireLoop": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Audio prüfen",
+      "milestone": "audio",
+      "panel": {
+        "componentType": "audio",
+        "testId": "step-4-audio",
+        "description": "Umgebungston prüfen und freigeben.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "ambientAudioSource",
+            "widget": "audioPanel"
+          },
+          {
+            "key": "audioOptions",
+            "widget": "audioPanel"
+          },
+          {
+            "key": "musicGainDb",
+            "widget": "audioPanel"
+          },
+          {
+            "key": "clipGainDb",
+            "widget": "audioPanel"
+          },
+          {
+            "key": "audioApproved",
+            "widget": "audioPanel"
+          },
+          {
+            "key": "draftError",
+            "widget": "audioPanel"
+          }
+        ],
+        "canNext": {
+          "requireAudioApproved": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Kurzvorschau",
+      "milestone": "preview",
+      "panel": {
+        "componentType": "preview",
+        "testId": "step-5-preview",
+        "description": "Kurzvorschau erzeugen, prüfen und freigeben.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "draftError",
+            "widget": "previewPanel"
+          },
+          {
+            "key": "previewApproved",
+            "widget": "previewPanel"
+          },
+          {
+            "key": "draftApproved",
+            "widget": "previewPanel"
+          }
+        ],
+        "canNext": {
+          "requirePreviewApproved": true
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Endclip & Langvideo",
+      "milestone": "render",
+      "panel": {
+        "componentType": "render",
+        "testId": "step-6-render",
+        "description": "1080p-Clip und Langvideo erzeugen und freigeben.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "finalizeMode",
+            "widget": "renderPanel"
+          },
+          {
+            "key": "previewApproved",
+            "widget": "renderPanel"
+          },
+          {
+            "key": "loopFinalApproved",
+            "widget": "renderPanel"
+          },
+          {
+            "key": "fullJobId",
+            "widget": "renderPanel"
+          }
+        ],
+        "canNext": {
+          "requireLoopFinalApproved": true
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Ausgabe",
+      "milestone": null,
+      "panel": {
+        "componentType": "output",
+        "testId": "step-7-output",
+        "description": "Dateien prüfen und ggf. hochladen.",
+        "requiresRun": true,
+        "fields": [
+          {
+            "key": "thumbnailOptions",
+            "widget": "outputPanel"
+          },
+          {
+            "key": "thumbnailSelected",
+            "widget": "outputPanel"
+          },
+          {
+            "key": "isSampleRun",
+            "widget": "outputPanel"
+          },
+          {
+            "key": "allowSampleExport",
+            "widget": "outputPanel"
+          },
+          {
+            "key": "youtubePublishApproved",
+            "widget": "outputPanel"
+          }
+        ],
+        "canNext": {}
+      }
+    }
+  ],
+  "pipelineMilestones": [
+    {
+      "id": "topic",
+      "label": "Thema"
+    },
+    {
+      "id": "research",
+      "label": "Recherche"
+    },
+    {
+      "id": "scene",
+      "label": "Szene"
+    },
+    {
+      "id": "audio",
+      "label": "Audio"
+    },
+    {
+      "id": "preview",
+      "label": "Vorschau"
+    },
+    {
+      "id": "render",
+      "label": "Render"
+    }
+  ],
+  "runFields": {
+    "runId": "run_id",
+    "topic": "topic",
+    "look": "look",
+    "nicheId": "niche_id",
+    "matchedNicheId": "matched_niche_id",
+    "recommendedNicheId": "recommended_niche_id",
+    "step": "step",
+    "durationMinutes": "duration_minutes",
+    "musicGainDb": "music_gain_db",
+    "clipGainDb": "clip_gain_db",
+    "ambientAudioSource": "ambient_audio_source",
+    "fullJobId": "full_job_id",
+    "sceneSelected": "scene_selected",
+    "audioApproved": "audio_approved",
+    "previewApproved": "preview_approved",
+    "draftApproved": "draft_approved",
+    "loopFinalApproved": "loop_final_approved",
+    "thumbnailSelected": "thumbnail_selected",
+    "allowSampleExport": "allow_sample_export",
+    "isSampleRun": "is_sample_run",
+    "notesDe": "notes_de",
+    "sceneOptions": "scene_options",
+    "audioOptions": "audio_options",
+    "thumbnailOptions": "thumbnail_options",
+    "prompts": "prompts",
+    "promptSource": "prompt_source",
+    "promptsEdited": "prompts_edited",
+    "finalizeMode": "finalize_mode",
+    "draftError": "draft_error",
+    "youtubePublishApproved": "youtube_publish_approved",
+    "testMode": "test_mode",
+    "promptSlots": "prompt_slots",
+    "promptReview": "prompt_review",
+    "youtubeVideoId": "youtube_video_id",
+    "youtubeUrl": "youtube_url",
+    "audioSource": "audio_source"
+  },
+  "endpoints": {
+    "runs": "/api/runs",
+    "preferredRun": "/api/runs/latest/preferred",
+    "run": "/api/runs/{runId}",
+    "assetsUpload": "/api/runs/{runId}/assets/upload",
+    "research": "/api/runs/{runId}/research",
+    "researchCacheClear": "/api/runs/{runId}/research/cache/clear",
+    "scenesGenerate": "/api/runs/{runId}/scenes/generate",
+    "scenesSelect": "/api/runs/{runId}/scenes/select",
+    "prompts": "/api/runs/{runId}/prompts",
+    "promptsRegenerate": "/api/runs/{runId}/prompts/regenerate",
+    "audioSource": "/api/runs/{runId}/audio/source",
+    "audioGenerate": "/api/runs/{runId}/audio/generate",
+    "audioApprove": "/api/runs/{runId}/audio/approve",
+    "audioGain": "/api/runs/{runId}/audio/gain",
+    "audioClipGain": "/api/runs/{runId}/audio/clip-gain",
+    "loopGenerate": "/api/runs/{runId}/loop/generate",
+    "higgsfieldGenerate": "/api/runs/{runId}/generate",
+    "draft": "/api/runs/{runId}/draft",
+    "preview": "/api/runs/{runId}/preview",
+    "previewApprove": "/api/runs/{runId}/preview/approve",
+    "finalLoop": "/api/runs/{runId}/final-loop",
+    "finalLoopApprove": "/api/runs/{runId}/final-loop/approve",
+    "thumbnailsGenerate": "/api/runs/{runId}/thumbnails/generate",
+    "thumbnailsSelect": "/api/runs/{runId}/thumbnails/select",
+    "allowSampleExport": "/api/runs/{runId}/export/allow-sample",
+    "full": "/api/runs/{runId}/full",
+    "output": "/api/runs/{runId}/output",
+    "youtubePrepare": "/api/runs/{runId}/youtube/prepare",
+    "youtubeApprove": "/api/runs/{runId}/youtube/approve",
+    "youtubePublish": "/api/runs/{runId}/youtube/publish",
+    "publishStatus": "/api/runs/{runId}/publish/status",
+    "publishTarget": "/api/runs/{runId}/publish/{target}",
+    "publishTargetApprove": "/api/runs/{runId}/publish/{target}/approve",
+    "jobs": "/api/jobs/{jobId}"
+  },
+  "gates": {
+    "1": {
+      "always": true
+    },
+    "2": {},
+    "3": {},
+    "4": {
+      "requireSceneSelected": true,
+      "requireLoop": true
+    },
+    "5": {
+      "requireSceneSelected": true,
+      "requireLoop": true,
+      "requireAudioApproved": true
+    },
+    "6": {
+      "requireSceneSelected": true,
+      "requireLoop": true,
+      "requireAudioApproved": true,
+      "requirePreviewApproved": true
+    },
+    "7": {
+      "requireSceneSelected": true,
+      "requireLoop": true,
+      "requireAudioApproved": true,
+      "requirePreviewApproved": true,
+      "requireLoopFinalOrFull": true
+    }
+  },
+  "preferredScore": {
+    "activeJobBonus": 3,
+    "musicBonus": 1,
+    "draftBonus": 1,
+    "midStepBonus": 1,
+    "midStepMin": 3
+  },
+  "stepFloors": {
+    "afterResearch": 2,
+    "afterScenes": 3,
+    "afterThumbnails": 7
+  }
+}

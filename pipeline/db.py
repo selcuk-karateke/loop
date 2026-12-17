@@ -255,6 +255,21 @@ def upsert_youtube_research_cache(
     _safe(_inner)
 
 
+def delete_youtube_research_cache(topic_key: str) -> bool:
+    """Delete one youtube_research_cache row by topic_key. Returns True if a row went away."""
+
+    def _inner() -> bool:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM youtube_research_cache WHERE topic_key = %s",
+                    (topic_key,),
+                )
+                return (cur.rowcount or 0) > 0
+
+    return bool(_safe(_inner) or False)
+
+
 def get_google_trends_proxy(
     *,
     keywords: list[str],

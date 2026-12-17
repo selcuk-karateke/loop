@@ -1,0 +1,34 @@
+{
+  "path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\final_loop_seam_check.mp4",
+  "duration_seconds": 14.333333,
+  "has_video": true,
+  "has_audio": true,
+  "freeze_events": 10,
+  "silence_events": 0,
+  "loudness": {
+    "input_i": "-16.05",
+    "input_tp": "-3.97",
+    "input_lra": "1.30",
+    "input_thresh": "-26.13",
+    "output_i": "-16.16",
+    "output_tp": "-3.62",
+    "output_lra": "0.40",
+    "output_thresh": "-26.25",
+    "normalization_type": "dynamic",
+    "target_offset": "0.16"
+  },
+  "passed": true,
+  "notes": [
+    "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+    "silence_events > 2 usually means the ambient bed failed to mux"
+  ],
+  "loop_transitions": 2,
+  "xfade_seconds": 1.5,
+  "native_1080_source": false,
+  "loop_1080_source": "ffmpeg_upscale",
+  "extend_method": "xfade",
+  "width": 1920,
+  "height": 1080,
+  "encode_crf": 18,
+  "encode_preset": "slow"
+}

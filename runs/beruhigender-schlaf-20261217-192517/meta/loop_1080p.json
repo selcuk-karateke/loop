@@ -1,0 +1,10 @@
+{
+  "path": "A:\\Repos\\loop\\runs\\beruhigender-schlaf-20261217-192517\\raw\\loop_1080p.mp4",
+  "native": false,
+  "source": "ffmpeg_upscale",
+  "draft_id": null,
+  "note": "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native)",
+  "updated_at": "2026-12-17T22:50:27Z",
+  "width": 1920,
+  "height": 1080
+}

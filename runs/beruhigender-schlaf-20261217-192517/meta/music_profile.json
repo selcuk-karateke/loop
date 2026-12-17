@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "topic": "Beruhigende Nachtlandschaft",
+  "seed": "beruhigender-schlaf-20261217-192517",
+  "root_hz": 196.0,
+  "root_name": "G3",
+  "mode": "sus2",
+  "intervals": [
+    1.0,
+    1.125,
+    1.5,
+    2.0
+  ],
+  "detune_cents": 8,
+  "gain_scale": 0.28,
+  "brightness": 1.05,
+  "label": "G3 · sus2",
+  "fingerprint": "7:4:3:8:0.280:1.05",
+  "ui_label": "Klavier-Layer (G3 · sus2)"
+}

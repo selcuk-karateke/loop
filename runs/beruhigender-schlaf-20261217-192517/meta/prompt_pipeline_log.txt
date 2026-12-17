@@ -1,0 +1,116 @@
+Prompt-Pipeline: System-Prompt (neutral, ohne Beispielsätze):
+Du planst Prompts für Loop-Ambient-/Schlafvideos.
+Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:
+topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.
+Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte
+(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.
+Erfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.
+
+Creator-Regeln (verbindlich, nicht abschwächen):
+1) Format immer 16:9.
+2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.
+   Nichts erfinden, was der gewählte Schauplatz nicht trägt.
+3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:
+   dann innen warm/geborgen, außen kühleres Wetter/Licht.
+   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.
+4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).
+5) Keine Personen / keine Menschen im Bild.
+6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.
+7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,
+   durchgehende Bewegung; Kamera fast fest (höchstens minimaler Push-in);
+   kein Schwenk, kein Schnitt.
+8) Seedance zuerst Draft 480p; Finalisierung später 1080p.
+9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
+10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.
+    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
+    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.
+11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;
+    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);
+    sonst textfrei.
+12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche
+    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.
+
+Kontext:
+- Nische: Ambient Sleep
+- Nischen-Hinweis: Beruhigende Nachtlandschaft für entspannende Momente.
+- Zielgruppe: Menschen, die Entspannung oder Schlaf suchen
+
+YouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,
+nie als Overlay-Text, keine neuen Schnitte, Startbild bleibt Endbild.
+
+Negativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:
+1) Die Geräusche sind ebenfalls gut gewählt, jedoch könnte die Beschreibung der Umgebungsgeräusche präziser sein.
+2) Es gibt keine Widersprüche zwischen den Elementen, aber die Ankerbeschreibung könnte konkreter sein.
+
+
+Prompt-Pipeline: Negativliste aus letztem Review — ["Die Geräusche sind ebenfalls gut gewählt, jedoch könnte die Beschreibung der Umgebungsgeräusche präziser sein.", "Es gibt keine Widersprüche zwischen den Elementen, aber die Ankerbeschreibung könnte konkreter sein."]
+
+Prompt-Pipeline: build_prompts starten…
+
+Prompt-Pipeline: Slots erzeugt — {"thema": "Beruhigende Nachtlandschaft", "schauplatz": "Stillgelegter See unter einem klaren Nachthimmel", "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen", "licht": "Zarte Lichtstrahlen durch die Wolken", "motiv": "Ruhiger See mit sanften Wellen", "perspektive": "Leicht erhöhte Sicht auf den See", "bewegte_elemente": "Sanfte Wellenbewegungen auf der Wasseroberfläche", "geraeusche": "Weiches, durchgehendes Plätschern des Wassers", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik, Gedankenkarussell, Einschlafmusik"}
+
+Prompt-Pipeline · fertiger scene-Prompt (vollständig):
+Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+Prompt-Pipeline · fertiger seedance-Prompt (vollständig):
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+Prompt-Pipeline · fertiger thumbnail-Prompt (vollständig):
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ruhiger See mit sanften Wellen) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+Prompt-Pipeline: KI-Prüfdurchgang starten…
+
+Prompt-Review: Start — offene Qualitätsprüfung (keine Auto-Korrektur)
+
+Prompt-Review: Modell = openai/gpt-4o-mini
+
+Prompt-Review · System-Prompt an KI:
+Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults (z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, max 6; leer wenn passed und nichts zu sagen). Kein Umschreiben der Prompts — nur Kontrollblick.
+
+Prompt-Review · User-Payload an KI (vollständig):
+Thema: 'Beruhigende Nachtlandschaft'
+Look: 'In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen'
+Slots: {"thema": "Beruhigende Nachtlandschaft", "schauplatz": "Stillgelegter See unter einem klaren Nachthimmel", "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen", "licht": "Zarte Lichtstrahlen durch die Wolken", "motiv": "Ruhiger See mit sanften Wellen", "perspektive": "Leicht erhöhte Sicht auf den See", "bewegte_elemente": "Sanfte Wellenbewegungen auf der Wasseroberfläche", "geraeusche": "Weiches, durchgehendes Plätschern des Wassers", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik, Gedankenkarussell, Einschlafmusik"}
+
+=== scene ===
+Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+=== seedance ===
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+=== thumbnail ===
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ruhiger See mit sanften Wellen) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+
+Prompt-Review: warte auf OpenRouter-Antwort…
+
+Prompt-Review · Rohantwort der KI (vollständig):
+{
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen Licht und Schauplatz.",
+  "notes": [
+    "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.",
+    "Der Schauplatz ist ein Stillgelegter See, was keine Wolken impliziert.",
+    "Die Beschreibung des Lichts passt nicht zur ruhigen Nachtlandschaft.",
+    "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre.",
+    "Die anderen Elemente scheinen gut zusammenzupassen."
+  ]
+}
+
+Prompt-Review · Usage: {"prompt_tokens": 1212, "completion_tokens": 123, "total_tokens": 1335, "cost": 0.0002556, "is_byok": false, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0, "audio_tokens": 0, "video_tokens": 0}, "cost_details": {"upstream_inference_cost": 0.0002556, "upstream_inference_prompt_cost": 0.0001818, "upstream_inference_completions_cost": 7.38e-05}, "completion_tokens_details": {"reasoning_tokens": 0, "image_tokens": 0, "audio_tokens": 0}}
+
+Prompt-Review · Urteil: BEMERKUNGEN — Es gibt Widersprüche zwischen Licht und Schauplatz.
+
+Prompt-Review · Prüfung/Hinweis 1/5: Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.
+
+Prompt-Review · Prüfung/Hinweis 2/5: Der Schauplatz ist ein Stillgelegter See, was keine Wolken impliziert.
+
+Prompt-Review · Prüfung/Hinweis 3/5: Die Beschreibung des Lichts passt nicht zur ruhigen Nachtlandschaft.
+
+Prompt-Review · Prüfung/Hinweis 4/5: Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre.
+
+Prompt-Review · Prüfung/Hinweis 5/5: Die anderen Elemente scheinen gut zusammenzupassen.
+
+Prompt-Review: Ende
+
+Prompt-Pipeline: Vermeidungsregeln für nächsten Regenerieren-Pass — ["Es gibt Widersprüche zwischen Licht und Schauplatz.", "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.", "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre."]

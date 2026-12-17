@@ -150,6 +150,13 @@ def clear_youtube_quota_exhausted() -> None:
             _write_quota_file(data)
 
 
+def _search_quota_exhausted_today() -> bool:
+    """True when sticky Pacific-day flag says search.list already failed today."""
+    day = _quota_day_key()
+    with _QUOTA_LOCK:
+        return _read_quota_file().get("exhausted_day") == day
+
+
 def _is_quota_failure(
     *,
     error_code: str | None = None,
@@ -174,14 +181,29 @@ def _is_quota_failure(
 
 def get_youtube_quota_status() -> dict[str, Any]:
     """
-    Single-source YouTube quota status for the UI.
-    From last Data-API error and sticky Pacific-day exhausted flag — not unit guesses.
+    YouTube quota status for the UI.
+    Combines sticky Pacific-day exhausted flag + local unit tracker
+    (used_units / limit from cache/youtube_quota.json).
     """
     key_ok = bool(_youtube_api_key())
     last = get_youtube_api_status()
     day = _quota_day_key()
+    limit = _youtube_daily_limit()
+    used_units = 0
+    call_count = 0
     with _QUOTA_LOCK:
-        sticky = _read_quota_file().get("exhausted_day") == day
+        file_data = _read_quota_file()
+        sticky = file_data.get("exhausted_day") == day
+        if file_data.get("day") == day:
+            used_units = int(file_data.get("used_units") or 0)
+            calls = file_data.get("calls") or []
+            call_count = len(calls) if isinstance(calls, list) else 0
+            if file_data.get("limit"):
+                try:
+                    limit = max(1, int(file_data["limit"]))
+                except (TypeError, ValueError):
+                    pass
+    remaining_units = max(0, limit - used_units)
     exhausted = sticky
     if last.get("ok") is False:
         exhausted = exhausted or _is_quota_failure(
@@ -189,17 +211,24 @@ def get_youtube_quota_status() -> dict[str, Any]:
             error_reason=str(last.get("error_reason") or ""),
             error_message=str(last.get("message") or ""),
         ) or int(last.get("http_status") or 0) == 429
-    if last.get("ok") is True:
+    if last.get("ok") is True and not sticky:
         exhausted = False
+    if used_units >= limit:
+        exhausted = True
     if not key_ok:
         status = "no_key"
         message = "Kein API-Key — HTML-Scrape aktiv"
     elif exhausted:
         status = "exhausted"
-        message = "Quota aufgebraucht, Fallback aktiv"
+        message = (
+            f"Quota aufgebraucht ({used_units:,}/{limit:,} Units) — Fallback aktiv"
+        )
     else:
         status = "available"
-        message = "Quota verfügbar"
+        message = (
+            f"Quota: {remaining_units:,} von {limit:,} Units übrig "
+            f"({used_units:,} verbraucht, Pacific-Tag {day})"
+        )
     return {
         "ok": True,
         "status": status,
@@ -211,7 +240,12 @@ def get_youtube_quota_status() -> dict[str, Any]:
         "error_reason": last.get("error_reason"),
         "checked_at": last.get("checked_at"),
         "day_pacific": day,
-        "source": "api_status",
+        "source": "local_tracker+api_status",
+        "used_units": used_units,
+        "limit": limit,
+        "remaining_units": remaining_units,
+        "call_count": call_count,
+        "search_cost_units": _COST_SEARCH_LIST,
     }
 
 
@@ -414,6 +448,95 @@ def _cache_key(topic: str) -> str:
 
 def _cache_path(topic: str) -> Path:
     return CACHE_DIR / f"{_cache_key(topic)}.json"
+
+
+def clear_youtube_topic_cache(topic: str) -> dict[str, Any]:
+    """
+    Remove file cache (+ search index entry) for one topic.
+    DB row cleared when Postgres is reachable; file clear is authoritative.
+    """
+    topic_s = (topic or "").strip()
+    if not topic_s:
+        return {
+            "ok": False,
+            "cleared": False,
+            "topic": topic_s,
+            "message": "Thema fehlt",
+        }
+    key = _cache_key(topic_s)
+    path = _cache_path(topic_s)
+    removed_file = False
+    if path.is_file():
+        try:
+            path.unlink()
+            removed_file = True
+        except OSError as exc:
+            return {
+                "ok": False,
+                "cleared": False,
+                "topic": topic_s,
+                "cache_key": key,
+                "message": f"Datei-Cache nicht löschbar: {exc}",
+            }
+
+    removed_index = False
+    if SEARCH_INDEX_PATH.is_file():
+        try:
+            index = json.loads(SEARCH_INDEX_PATH.read_text(encoding="utf-8"))
+            if isinstance(index, dict):
+                entries = index.get("entries")
+                if isinstance(entries, dict) and key in entries:
+                    del entries[key]
+                    index["entries"] = entries
+                    index["updated_at"] = datetime.now(timezone.utc).isoformat()
+                    SEARCH_INDEX_PATH.write_text(
+                        json.dumps(index, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    removed_index = True
+        except (OSError, json.JSONDecodeError, TypeError):
+            pass
+
+    # Preview scratch cache (same topic hash naming not used — wipe matching topic)
+    preview_dir = project_root() / "cache" / "research_preview"
+    removed_preview = False
+    if preview_dir.is_dir():
+        preview_research = preview_dir / "research.json"
+        if preview_research.is_file():
+            try:
+                raw = json.loads(preview_research.read_text(encoding="utf-8"))
+                q = str((raw or {}).get("query") or (raw or {}).get("topic") or "")
+                if q.strip().lower() == topic_s.lower():
+                    preview_research.unlink()
+                    removed_preview = True
+            except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+                pass
+
+    removed_db = False
+    try:
+        from . import db as loop_db
+
+        if loop_db.configured() and hasattr(loop_db, "delete_youtube_research_cache"):
+            removed_db = bool(loop_db.delete_youtube_research_cache(key))
+    except Exception:  # noqa: BLE001
+        removed_db = False
+
+    cleared = removed_file or removed_index or removed_preview or removed_db
+    return {
+        "ok": True,
+        "cleared": cleared,
+        "topic": topic_s,
+        "cache_key": key,
+        "removed_file": removed_file,
+        "removed_index": removed_index,
+        "removed_preview": removed_preview,
+        "removed_db": removed_db,
+        "message": (
+            "Cache geleert — nächste Recherche trifft YouTube (force)."
+            if cleared
+            else "Kein Cache-Eintrag für dieses Thema."
+        ),
+    }
 
 
 def _parse_iso(raw: Any) -> datetime | None:
@@ -694,6 +817,8 @@ def _resolve_category_titles(key: str, category_ids: list[str]) -> dict[str, str
             }
         )
         status, body = _http_json(f"{_YT_API}/videoCategories?{params}")
+        # videoCategories.list = 1 unit
+        record_youtube_quota_units(1, reason="video_categories_list")
         if status == 200:
             for item in body.get("items") or []:
                 cid = str(item.get("id") or "").strip()
@@ -705,6 +830,71 @@ def _resolve_category_titles(key: str, category_ids: list[str]) -> dict[str, str
         for cid in wanted
         if cid in _CATEGORY_TITLE_CACHE
     }
+
+
+def _enrich_items_with_video_stats(
+    key: str, items: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], bool]:
+    """
+    Fill views/uploaded/duration/likes via videos.list (1 unit).
+    Works after HTML scrape when search.list quota is exhausted but videos.list still works.
+    Returns (items, enriched).
+    """
+    if not key or not items:
+        return items, False
+    video_ids = [
+        str(row.get("video_id") or "").strip()
+        for row in items
+        if row.get("video_id")
+    ]
+    video_ids = [vid for vid in video_ids if vid]
+    if not video_ids:
+        return items, False
+    # Skip if already fully enriched
+    if all(
+        row.get("views") is not None
+        and row.get("duration")
+        and row.get("uploaded")
+        for row in items
+        if row.get("video_id")
+    ):
+        return items, False
+    stats = _fetch_video_stats(key, video_ids)
+    if not stats:
+        return items, False
+    out: list[dict[str, Any]] = []
+    hit = 0
+    for row in items:
+        vid = str(row.get("video_id") or "").strip()
+        extra = stats.get(vid) if vid else None
+        if not extra:
+            out.append(row)
+            continue
+        hit += 1
+        out.append(
+            {
+                **row,
+                "title": extra.get("title") or row.get("title"),
+                "channel": extra.get("channel") or row.get("channel"),
+                "uploaded": extra.get("uploaded") or row.get("uploaded"),
+                "views": extra.get("views")
+                if extra.get("views") is not None
+                else row.get("views"),
+                "thumbnail": extra.get("thumbnail") or row.get("thumbnail"),
+                "duration": extra.get("duration") or row.get("duration"),
+                "description": extra.get("description")
+                if extra.get("description") is not None
+                else row.get("description"),
+                "likes": extra.get("likes")
+                if extra.get("likes") is not None
+                else row.get("likes"),
+                "comment_count": extra.get("comment_count")
+                if extra.get("comment_count") is not None
+                else row.get("comment_count"),
+                "category": extra.get("category") or row.get("category"),
+            }
+        )
+    return out, hit > 0
 
 
 def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -763,8 +953,72 @@ def _fetch_video_stats(key: str, video_ids: list[str]) -> dict[str, dict[str, An
     return out
 
 
+def _research_html_plus_stats(
+    topic: str,
+    key: str,
+    *,
+    api_error_message: str | None = None,
+    skipped_search: bool = False,
+) -> dict[str, Any]:
+    """
+    HTML scrape for up to 12 video ids, then one videos.list (1 unit) for metrics.
+    Used when search.list is exhausted or known-bad for today — avoids burning 100 units.
+    """
+    query = (topic or "").strip()
+    html = _research_via_html(query)
+    items = list(html.get("items") or [])
+    items, enriched = _enrich_items_with_video_stats(key, items) if items else ([], False)
+    html["items"] = items
+    notes = list(html.get("notes") or [])
+    if skipped_search:
+        notes.insert(
+            0,
+            "search.list heute bereits aufgebraucht — kein erneuter 100-Unit-Call; "
+            "HTML-IDs + videos.list (1 Unit).",
+        )
+    elif api_error_message:
+        notes.insert(
+            0,
+            "YouTube search.list-Quota aufgebraucht — Fallback: HTML-Scrape "
+            "für Treffer-IDs.",
+        )
+        notes.append(api_error_message)
+    if enriched:
+        notes.insert(
+            1 if (skipped_search or api_error_message) else 0,
+            "Metriken per videos.list (1 Unit): Upload, Dauer, Views, Likes.",
+        )
+        html["source"] = "youtube_html_plus_videos_list"
+        html["source_label"] = (
+            "HTML-Treffer + videos.list (search.list übersprungen)"
+        )
+    else:
+        notes.insert(
+            1 if (skipped_search or api_error_message) else 0,
+            "videos.list konnte Metriken nicht laden — Views/Dauer/Likes leer.",
+        )
+        html["source"] = "youtube_html_scrape_quota_fallback"
+        html["source_label"] = (
+            "HTML-Scrape (Quota-Fallback) — Metadaten eingeschränkt"
+        )
+    html["notes"] = notes
+    html["ok"] = bool(items)
+    html["quota_fallback"] = True
+    html["stats_enriched"] = enriched
+    html["search_skipped"] = skipped_search
+    html["api_error_message"] = api_error_message
+    html["error_message"] = None
+    return html
+
+
 def _research_via_api(topic: str, key: str) -> dict[str, Any]:
     query = (topic or "").strip()
+    # Do not burn another search.list (100u) when today's search quota already failed.
+    if _search_quota_exhausted_today():
+        return _research_html_plus_stats(
+            query, key, skipped_search=True
+        )
+
     params = urlencode(
         {
             "part": "snippet",
@@ -807,31 +1061,20 @@ def _research_via_api(topic: str, key: str) -> dict[str, Any]:
             error_reason=parsed["error_reason"],
             message=parsed["message"],
         )
-        # Quota / rate-limit: fall back to HTML scrape (titles, ids, thumbs).
+        # Quota / rate-limit: fall back to HTML + videos.list (no second search).
         if _is_quota_failure(
             error_code=parsed.get("error_code"),
             error_reason=parsed.get("error_reason"),
             error_message=parsed.get("message"),
         ):
             mark_youtube_quota_exhausted()
-            html = _research_via_html(query)
-            items = list(html.get("items") or [])
-            if items:
-                html["notes"] = [
-                    "YouTube-API-Quota aufgebraucht — Fallback: HTML-Scrape "
-                    "(Titel/Links/Thumbnails, ohne zuverlässige Views/Likes).",
-                    *list(html.get("notes") or []),
-                    parsed["message"],
-                ]
-                html["source"] = "youtube_html_scrape_quota_fallback"
-                html["source_label"] = (
-                    "HTML-Scrape (Quota-Fallback) — Metadaten eingeschränkt"
-                )
-                html["ok"] = True
-                html["quota_fallback"] = True
-                html["api_error_message"] = parsed["message"]
-                # Quota-UI kommt nur von /api/youtube/quota — hier nicht duplizieren.
-                html["error_message"] = None
+            html = _research_html_plus_stats(
+                query,
+                key,
+                api_error_message=parsed["message"],
+                skipped_search=False,
+            )
+            if html.get("items"):
                 html["error_code"] = parsed.get("error_code")
                 html["error_reason"] = parsed.get("error_reason")
                 return html
@@ -2327,6 +2570,162 @@ def build_research_summary(result: dict[str, Any]) -> dict[str, Any]:
         "ok": bool(result.get("ok")) and len(items) > 0,
         "missing": missing,
         "fetched_at": result.get("fetched_at"),
+    }
+
+
+_RESEARCH_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "your",
+        "this",
+        "that",
+        "und",
+        "oder",
+        "mit",
+        "für",
+        "fuer",
+        "zum",
+        "zur",
+        "von",
+        "bei",
+        "ohne",
+        "eine",
+        "einer",
+        "einem",
+        "video",
+        "videos",
+        "music",
+        "hours",
+        "hour",
+        "min",
+        "mins",
+        "minutes",
+        "stunde",
+        "stunden",
+        "loop",
+        "official",
+        "hd",
+        "4k",
+        "1080p",
+    }
+)
+
+
+def extract_research_prompt_signals(
+    research: dict[str, Any] | None,
+    *,
+    max_keywords: int = 10,
+    max_titles: int = 5,
+) -> dict[str, Any]:
+    """
+    Turn YouTube research items into prompt/meta steering signals.
+
+    Returns keywords, title phrases, competition label — empty-safe when
+    research was skipped or had no hits.
+    """
+    payload = research if isinstance(research, dict) else {}
+    if payload.get("skipped") and not (payload.get("items") or []):
+        return {
+            "ok": False,
+            "keywords": [],
+            "title_phrases": [],
+            "top_titles": [],
+            "competition_label": None,
+            "competition_0_100": None,
+            "query": str(payload.get("query") or "").strip(),
+            "seedance_hint": "",
+            "meta_keywords": [],
+        }
+
+    items = [i for i in (payload.get("items") or []) if isinstance(i, dict)]
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    if not summary and items:
+        summary = build_research_summary(payload)
+
+    def _view_key(row: dict[str, Any]) -> int:
+        try:
+            return int(row.get("views") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    ranked = sorted(items, key=_view_key, reverse=True)
+    top_titles: list[str] = []
+    for row in ranked:
+        title = re.sub(r"\s+", " ", str(row.get("title") or "").strip())
+        if title and title not in top_titles:
+            top_titles.append(title)
+        if len(top_titles) >= max_titles:
+            break
+
+    token_counts: dict[str, int] = {}
+    for title in top_titles:
+        for tok in re.findall(r"[A-Za-zÄÖÜäöüß0-9]{3,}", title):
+            low = tok.casefold()
+            if low in _RESEARCH_STOPWORDS or low.isdigit():
+                continue
+            token_counts[low] = token_counts.get(low, 0) + 1
+
+    # Prefer tokens that appear in multiple winning titles
+    ranked_tokens = sorted(
+        token_counts.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True
+    )
+    keywords: list[str] = []
+    for low, _n in ranked_tokens:
+        # Keep original casing from first matching title token when possible
+        display = low
+        for title in top_titles:
+            for tok in re.findall(r"[A-Za-zÄÖÜäöüß0-9]{3,}", title):
+                if tok.casefold() == low:
+                    display = tok
+                    break
+            if display != low:
+                break
+        keywords.append(display)
+        if len(keywords) >= max_keywords:
+            break
+
+    query = str(payload.get("query") or summary.get("keyword") or "").strip()
+    if query and not any(query.casefold() == k.casefold() for k in keywords):
+        keywords.insert(0, query)
+        keywords = keywords[:max_keywords]
+
+    # Short title phrases (first clause) for Seedance atmosphere hints
+    title_phrases: list[str] = []
+    for title in top_titles:
+        clause = re.split(r"[|\-–—:]", title, maxsplit=1)[0].strip()
+        clause = re.sub(r"\s+", " ", clause)
+        if 3 <= len(clause) <= 48 and clause not in title_phrases:
+            title_phrases.append(clause)
+        if len(title_phrases) >= 4:
+            break
+
+    competition_label = summary.get("competition_label")
+    competition_0_100 = summary.get("competition_0_100")
+    parts: list[str] = []
+    if keywords:
+        parts.append("Keywords: " + ", ".join(keywords[:8]))
+    if title_phrases:
+        parts.append("erfolgreiche Titel-Begriffe: " + "; ".join(title_phrases[:3]))
+    if competition_label:
+        parts.append(f"Wettbewerb: {competition_label}")
+    seedance_hint = ". ".join(parts)
+    if seedance_hint and not seedance_hint.endswith("."):
+        seedance_hint += "."
+
+    return {
+        "ok": bool(items),
+        "keywords": keywords,
+        "title_phrases": title_phrases,
+        "top_titles": top_titles,
+        "competition_label": competition_label,
+        "competition_0_100": competition_0_100,
+        "query": query,
+        "seedance_hint": seedance_hint,
+        "meta_keywords": keywords[:12],
     }
 
 

@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen den Elementen.",
+  "notes": [
+    "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.",
+    "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+    "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+    "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+    "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+    "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+  ],
+  "model": "openai/gpt-4o-mini",
+  "error": null,
+  "usage": {
+    "prompt_tokens": 1096,
+    "completion_tokens": 205,
+    "total_tokens": 1301,
+    "cost": 0.0002874,
+    "is_byok": false,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 0,
+      "audio_tokens": 0,
+      "video_tokens": 0
+    },
+    "cost_details": {
+      "upstream_inference_cost": 0.0002874,
+      "upstream_inference_prompt_cost": 0.0001644,
+      "upstream_inference_completions_cost": 0.000123
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0,
+      "image_tokens": 0,
+      "audio_tokens": 0
+    }
+  }
+}

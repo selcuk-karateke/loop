@@ -1,0 +1,119 @@
+Prompt-Pipeline: System-Prompt (neutral, ohne Beispielsätze):
+Du planst Prompts für Loop-Ambient-/Schlafvideos.
+Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:
+topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.
+Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte
+(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.
+Erfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.
+
+Creator-Regeln (verbindlich, nicht abschwächen):
+1) Format immer 16:9.
+2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.
+   Nichts erfinden, was der gewählte Schauplatz nicht trägt.
+3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:
+   dann innen warm/geborgen, außen kühleres Wetter/Licht.
+   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.
+4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).
+5) Keine Personen / keine Menschen im Bild.
+6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.
+7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,
+   durchgehende Bewegung; Kamera fast fest; kein Schwenk, kein Schnitt.
+8) Seedance zuerst Draft 480p; Finalisierung später 1080p.
+9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
+10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.
+    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
+    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.
+11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;
+    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);
+    sonst textfrei.
+12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche
+    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.
+
+Kontext:
+- Nische: Ambient Sleep
+- Nischen-Hinweis: Beruhigende Nachtlandschaft für entspannende Momente.
+- Zielgruppe: Menschen, die Entspannung oder Schlaf suchen
+
+YouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,
+nie als Overlay-Text, keine neuen Schnitte, Startbild bleibt Endbild.
+
+Negativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:
+1) Es gibt Widersprüche zwischen den Elementen.
+2) Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von einem Ankerobjekt im Wasser.
+3) Die Nahaufnahme des Steins könnte die ruhige Komposition stören, wenn sie nicht gut umgesetzt wird.
+
+
+Prompt-Pipeline: Negativliste aus letztem Review — ["Es gibt Widersprüche zwischen den Elementen.", "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von einem Ankerobjekt im Wasser.", "Die Nahaufnahme des Steins könnte die ruhige Komposition stören, wenn sie nicht gut umgesetzt wird."]
+
+Prompt-Pipeline: build_prompts starten…
+
+Prompt-Pipeline: Slots erzeugt — {"thema": "Beruhigende Nachtlandschaft", "schauplatz": "Stillsee in der Natur", "look": "Sanfte Nachtfarben und Lichtreflexe", "licht": "Weiches, diffuses Mondlicht", "motiv": "Ein einsamer, glatter Stein am Ufer", "perspektive": "Niedrige Kameraperspektive am Wasser", "bewegte_elemente": "Sanfte Wellenbewegungen", "geraeusche": "Leises Wasserplätschern und sanfter Wind", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"}
+
+Prompt-Pipeline · fertiger scene-Prompt (vollständig):
+Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+Prompt-Pipeline · fertiger seedance-Prompt (vollständig):
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Leises Wasserplätschern und sanfter Wind; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+Prompt-Pipeline · fertiger thumbnail-Prompt (vollständig):
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ein einsamer, glatter Stein am Ufer) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+Prompt-Pipeline: KI-Prüfdurchgang starten…
+
+Prompt-Review: Start — offene Qualitätsprüfung (keine Auto-Korrektur)
+
+Prompt-Review: Modell = openai/gpt-4o-mini
+
+Prompt-Review · System-Prompt an KI:
+Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults (z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, max 6; leer wenn passed und nichts zu sagen). Kein Umschreiben der Prompts — nur Kontrollblick.
+
+Prompt-Review · User-Payload an KI (vollständig):
+Thema: 'Beruhigende Nachtlandschaft'
+Look: 'Sanfte Nachtfarben und Lichtreflexe'
+Slots: {"thema": "Beruhigende Nachtlandschaft", "schauplatz": "Stillsee in der Natur", "look": "Sanfte Nachtfarben und Lichtreflexe", "licht": "Weiches, diffuses Mondlicht", "motiv": "Ein einsamer, glatter Stein am Ufer", "perspektive": "Niedrige Kameraperspektive am Wasser", "bewegte_elemente": "Sanfte Wellenbewegungen", "geraeusche": "Leises Wasserplätschern und sanfter Wind", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"}
+
+=== scene ===
+Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+=== seedance ===
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Leises Wasserplätschern und sanfter Wind; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+=== thumbnail ===
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ein einsamer, glatter Stein am Ufer) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+
+Prompt-Review: warte auf OpenRouter-Antwort…
+
+Prompt-Review · Rohantwort der KI (vollständig):
+{
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen den Elementen.",
+  "notes": [
+    "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.",
+    "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+    "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+    "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+    "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+    "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+  ]
+}
+
+Prompt-Review · Usage: {"prompt_tokens": 1096, "completion_tokens": 205, "total_tokens": 1301, "cost": 0.0002874, "is_byok": false, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0, "audio_tokens": 0, "video_tokens": 0}, "cost_details": {"upstream_inference_cost": 0.0002874, "upstream_inference_prompt_cost": 0.0001644, "upstream_inference_completions_cost": 0.000123}, "completion_tokens_details": {"reasoning_tokens": 0, "image_tokens": 0, "audio_tokens": 0}}
+
+Prompt-Review · Urteil: BEMERKUNGEN — Es gibt Widersprüche zwischen den Elementen.
+
+Prompt-Review · Prüfung/Hinweis 1/6: Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.
+
+Prompt-Review · Prüfung/Hinweis 2/6: Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.
+
+Prompt-Review · Prüfung/Hinweis 3/6: Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.
+
+Prompt-Review · Prüfung/Hinweis 4/6: Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.
+
+Prompt-Review · Prüfung/Hinweis 5/6: Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.
+
+Prompt-Review · Prüfung/Hinweis 6/6: Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen.
+
+Prompt-Review: Ende
+
+Prompt-Pipeline: Vermeidungsregeln für nächsten Regenerieren-Pass — ["Es gibt Widersprüche zwischen den Elementen.", "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.", "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.", "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.", "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.", "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."]

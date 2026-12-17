@@ -49,12 +49,14 @@ def format_youtube_title(
     scene_hint: str = "",
     purpose: str = "Zum Schlafen",
     duration_minutes: int | None = None,
+    research_keywords: list[str] | None = None,
 ) -> str:
     """
     Suchintention vor Branding (VidIQ-Style):
       {Topic-Keywords} | {1 Hour} | {Intent}
     Beispiel: Regen & Kamin Sounds | 1 Hour | Zum Schlafen
 
+    Optional research_keywords (from YouTube step) enrich the promise.
     „Ohne Midroll“ bleibt in Beschreibung/Tags — nicht Titel-Lead.
     """
     promise = re.sub(r"\s+", " ", (topic or "").strip()) or "Ambient Sleep Sounds"
@@ -62,6 +64,46 @@ def format_youtube_title(
         promise = promise.split("—", 1)[0].strip()
     if " - " in promise and len(promise) > 60:
         promise = promise.split(" - ", 1)[0].strip()
+    # Weave one distinctive research token into the topic lead (search intent).
+    # Prefer single-token nouns over raw multi-word query dumps.
+    ranked_kws = sorted(
+        (
+            re.sub(r"\s+", " ", str(kw or "").strip())
+            for kw in (research_keywords or [])
+        ),
+        key=lambda t: (t.count(" "), len(t)),  # fewer words first
+    )
+    for token in ranked_kws:
+        if not token or len(token) < 3:
+            continue
+        if token.casefold() in promise.casefold():
+            continue
+        if token.casefold() in {
+            "sleep",
+            "sleeping",
+            "schlaafen",
+            "schlafen",
+            "ambient",
+            "loop",
+            "video",
+            "music",
+            "sounds",
+            "hour",
+            "hours",
+            "deep",
+            "soft",
+        }:
+            continue
+        # Skip near-duplicates of the whole topic query
+        if " " in token and all(
+            part and part.casefold() in promise.casefold()
+            for part in re.findall(r"[A-Za-zÄÖÜäöüß]{3,}", token)
+        ):
+            continue
+        candidate = f"{promise} {token}"
+        if len(candidate) <= 55:
+            promise = candidate
+            break
     # Soft append of scene only when it adds search tokens not already in topic
     scene = re.sub(r"\s+", " ", (scene_hint or "").strip())
     if scene and scene.casefold() not in promise.casefold() and len(scene) <= 28:

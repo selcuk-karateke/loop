@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import shutil
 import threading
@@ -13,9 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -79,7 +80,15 @@ from .provenance import (
     write_provenance_sidecar,
 )
 from . import niches as niches_mod
+from .wizard_config import (
+    preferred_score_weights,
+    step_floor,
+    wizard_endpoint,
+    wizard_field,
+    wizard_get,
+)
 from .research import (
+    clear_youtube_topic_cache,
     fetch_live_niche_scores,
     get_youtube_quota_status,
     research_preview,
@@ -148,7 +157,7 @@ def _require_draft_qc_for_1080p(manifest: RunManifest) -> dict[str, Any]:
     run_dir = Path(manifest.run_dir)
     qc_path = run_dir / "meta" / "qc_draft.json"
     wizard = _wizard(manifest)
-    if wizard.get("draft_approved") is not True and wizard.get("preview_approved") is not True:
+    if wizard_get(wizard, "draftApproved") is not True and wizard_get(wizard, "previewApproved") is not True:
         raise HTTPException(
             400,
             "30s-Draft zuerst freigeben (Draft-QC) — erst dann 1080p.",
@@ -211,24 +220,310 @@ def _persist_job(job_id: str) -> None:
         loop_db.upsert_job(snapshot)
 
 
+def _clamp_progress_pct(value: float | int) -> float:
+    """Progress percent 0–100 with one decimal place."""
+    return round(max(0.0, min(100.0, float(value))), 1)
+
+
+_MINUTE_LABEL_RE = re.compile(
+    r"\s*·\s*Minute\s+\d+\s+von\s+\d+",
+    flags=re.IGNORECASE,
+)
+
+
+def _strip_minute_label(step: str | None) -> str:
+    """Remove fixed 'Minute X von Y' content labels — not wall-clock time."""
+    return _MINUTE_LABEL_RE.sub("", str(step or "")).strip(" ·")
+
+
+def _parse_iso_to_epoch(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def _format_remaining_label(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    sec = max(0, int(round(float(seconds))))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"noch {h}:{m:02d}:{s:02d}"
+    return f"noch {m}:{s:02d}"
+
+
+def _compute_job_eta(
+    *,
+    started_at: Any,
+    percent: float | int | None,
+    now_epoch: float | None = None,
+    min_percent: float = 1.0,
+) -> dict[str, float | None]:
+    """
+    Real wall-clock estimate from elapsed / progress.
+    remaining = elapsed * (100 - pct) / pct
+    """
+    started = _parse_iso_to_epoch(started_at)
+    now = float(now_epoch if now_epoch is not None else datetime.now(timezone.utc).timestamp())
+    if started is None or started > now:
+        return {
+            "elapsed_seconds": None,
+            "eta_seconds": None,
+            "eta_total_seconds": None,
+        }
+    elapsed = max(0.0, now - started)
+    try:
+        pct = float(percent) if percent is not None else 0.0
+    except (TypeError, ValueError):
+        pct = 0.0
+    pct = max(0.0, min(100.0, pct))
+    if pct < float(min_percent) or pct >= 100.0:
+        return {
+            "elapsed_seconds": round(elapsed, 1),
+            "eta_seconds": 0.0 if pct >= 100.0 else None,
+            "eta_total_seconds": round(elapsed, 1) if pct >= 100.0 else None,
+        }
+    total = elapsed / (pct / 100.0)
+    remaining = max(0.0, total - elapsed)
+    return {
+        "elapsed_seconds": round(elapsed, 1),
+        "eta_seconds": round(remaining, 1),
+        "eta_total_seconds": round(total, 1),
+    }
+
+
+_NOCH_LABEL_RE = re.compile(
+    r"\s*·\s*noch\s+\d+:\d{2}(?::\d{2})?\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def _step_base_label(job: dict[str, Any], step: str | None = None) -> str:
+    """Stable step text without Minute-label or ticking 'noch …' suffix."""
+    raw = step if step is not None else (
+        job.get("progress_step_key")
+        or job.get("progress_step")
+        or job.get("step")
+        or ""
+    )
+    base = _strip_minute_label(str(raw))
+    return _NOCH_LABEL_RE.sub("", base).strip(" ·")
+
+
+def _apply_eta_to_job(job: dict[str, Any], *, now_epoch: float | None = None) -> None:
+    """Write elapsed/eta fields; rewrite step label with live remaining time."""
+    started = job.get("started_at") or job.get("created_at")
+    pct = job.get("progress_percent")
+    if pct is None:
+        pct = job.get("progress")
+    eta = _compute_job_eta(started_at=started, percent=pct, now_epoch=now_epoch)
+    job["elapsed_seconds"] = eta["elapsed_seconds"]
+    job["eta_seconds"] = eta["eta_seconds"]
+    job["eta_total_seconds"] = eta["eta_total_seconds"]
+    base = _step_base_label(job)
+    step_key = base
+    prev_key = str(job.get("progress_step_key") or "")
+    if step_key and step_key != prev_key:
+        job["progress_step_key"] = step_key
+        job["step_started_at"] = datetime.now(timezone.utc).isoformat()
+    if base:
+        rem_label = _format_remaining_label(eta["eta_seconds"])
+        labeled = f"{base} · {rem_label}" if rem_label else base
+        job["progress_step"] = labeled
+        job["step"] = labeled
+
+
+def _normalize_progress_sections(
+    sections: dict[str, Any] | None,
+) -> dict[str, float]:
+    """Warteschlange / Upload / Metadaten — each with one decimal place."""
+    src = sections if isinstance(sections, dict) else {}
+    return {
+        "warteschlange": _clamp_progress_pct(src.get("warteschlange", 0)),
+        "upload": _clamp_progress_pct(src.get("upload", 0)),
+        "metadaten": _clamp_progress_pct(src.get("metadaten", 0)),
+    }
+
+
+def _default_progress_sections(
+    status: str,
+    *,
+    overall: float | int | None = None,
+) -> dict[str, float]:
+    """
+    Section percents for job payload (instead of a single opaque number).
+    overall is used only while status == running.
+    """
+    st = (status or "").strip().lower()
+    if st == "queued":
+        return _normalize_progress_sections(
+            {"warteschlange": 8.0, "upload": 0.0, "metadaten": 0.0}
+        )
+    if st == "completed":
+        return _normalize_progress_sections(
+            {"warteschlange": 100.0, "upload": 100.0, "metadaten": 100.0}
+        )
+    if st == "failed":
+        return _normalize_progress_sections(
+            {"warteschlange": 100.0, "upload": 0.0, "metadaten": 0.0}
+        )
+    # running: queue done; map overall into upload then metadaten
+    o = _clamp_progress_pct(overall if overall is not None else 45.0)
+    if o <= 12.0:
+        upload, meta = 0.0, 0.0
+    elif o < 70.0:
+        upload = _clamp_progress_pct(((o - 12.0) / 58.0) * 100.0)
+        meta = 0.0
+    elif o < 95.0:
+        upload = 100.0
+        meta = _clamp_progress_pct(((o - 70.0) / 25.0) * 100.0)
+    else:
+        upload, meta = 100.0, 100.0
+    return _normalize_progress_sections(
+        {"warteschlange": 100.0, "upload": upload, "metadaten": meta}
+    )
+
+
 def _set_job_progress(
     job_id: str,
-    percent: int,
+    percent: float | int,
     *,
     step: str | None = None,
+    sections: dict[str, Any] | None = None,
+    log: bool = True,
 ) -> None:
-    """Update coarse job progress (0–100) for UI polling."""
-    pct = max(0, min(100, int(percent)))
+    """Update job progress (0–100, one decimal) + section fields + live ETA."""
+    pct = _clamp_progress_pct(percent)
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
         if not job:
             return
+        status = str(job.get("status") or "running")
+        if not job.get("started_at") and status == "running":
+            job["started_at"] = _now()
         job["progress"] = pct
         job["progress_percent"] = pct
+        if sections is not None:
+            job["progress_sections"] = _normalize_progress_sections(sections)
+        else:
+            job["progress_sections"] = _default_progress_sections(
+                status, overall=pct
+            )
         if step:
-            job["progress_step"] = step
-            job["step"] = step
+            cleaned = _step_base_label(job, step) or str(step)
+            prev_key = str(job.get("progress_step_key") or "")
+            job["progress_step_key"] = cleaned
+            job["progress_step"] = cleaned
+            job["step"] = cleaned
+            if cleaned and cleaned != prev_key:
+                job["step_started_at"] = datetime.now(timezone.utc).isoformat()
+            if log:
+                lines = job.setdefault("log_lines", [])
+                if isinstance(lines, list):
+                    lines.append(
+                        {"at": _now(), "text": cleaned, "status": "running"}
+                    )
+                    if len(lines) > 500:
+                        del lines[:-500]
+        _apply_eta_to_job(job)
     _persist_job(job_id)
+
+
+def _append_job_log(
+    job_id: str,
+    message: str,
+    *,
+    status: str = "running",
+    function: str | None = None,
+) -> None:
+    """Append a full live-log line to a job (message never truncated)."""
+    text = str(message)
+    if not text:
+        return
+    st = str(status or "running").strip().lower()
+    if st in {"success", "erfolg", "done", "completed"}:
+        st = "ok"
+    elif st in {"warning", "warnung"}:
+        st = "warn"
+    elif st in {"err", "failed", "fail", "fehler"}:
+        st = "error"
+    elif st not in {"running", "ok", "warn", "error"}:
+        st = "running"
+    fn = (function or "").strip() or None
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return
+        lines = job.setdefault("log_lines", [])
+        if isinstance(lines, list):
+            row: dict[str, Any] = {"at": _now(), "text": text, "status": st}
+            if fn:
+                row["function"] = fn
+            lines.append(row)
+            if len(lines) > 500:
+                del lines[:-500]
+        short = text if len(text) <= 160 else text[:157] + "…"
+        job["progress_step"] = short
+        job["step"] = short
+    _persist_job(job_id)
+
+
+def _read_loop_endpoint_qc(run_dir: Path) -> dict[str, Any] | None:
+    path = Path(run_dir) / "meta" / "loop_endpoint_qc.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _log_pipeline_step(
+    job_id: str | None,
+    function: str,
+    status: str,
+    message: str,
+) -> None:
+    """
+    Live-Log: one entry per pipeline step — function name + status + short message.
+    status: running | ok (Erfolg) | warn (Warnung) | error (Error)
+    """
+    if not job_id:
+        return
+    fn = (function or "").strip() or "pipeline"
+    msg = (message or "").strip() or "—"
+    text = f"{fn} · {msg}"
+    _append_job_log(job_id, text, status=status, function=fn)
+
+
+def _job_kind_function(kind: str) -> str:
+    """Concrete worker/function name for Live-Log entries."""
+    return {
+        "create_run": "_create_run_finish",
+        "scenes_generate": "generate_scenes",
+        "loop_generate": "generate_seedance_draft",
+        "prompts_regenerate": "regenerate_prompts",
+        "audio_generate": "generate_audio",
+        "audio_approve_draft": "_approve_audio_draft_sync",
+        "draft": "build_draft_30s",
+        "preview": "build_preview",
+        "final_loop": "finalize_seedance_draft",
+        "higgsfield_generate": "higgsfield_generate",
+        "youtube_publish": "youtube_publish",
+        "full": "build_full",
+    }.get(kind, kind or "pipeline_job")
 
 
 def _pipeline_base_progress(manifest: RunManifest) -> tuple[int, str]:
@@ -238,11 +533,11 @@ def _pipeline_base_progress(manifest: RunManifest) -> tuple[int, str]:
     """
     wizard = _wizard(manifest)
     run_dir = Path(manifest.run_dir)
-    if wizard.get("scene_selected"):
+    if wizard_get(wizard, "sceneSelected"):
         base, label = 20, "Szene fertig"
     else:
         return 5, "Szene ausstehend"
-    if wizard.get("audio_approved") is True:
+    if wizard_get(wizard, "audioApproved") is True:
         base, label = 40, "Audio fertig"
     else:
         return base, label
@@ -250,81 +545,116 @@ def _pipeline_base_progress(manifest: RunManifest) -> tuple[int, str]:
         run_dir / "raw" / "loop_1080p.mp4"
     ).exists()
     has_final = (run_dir / "preview" / "final_loop_1080p.mp4").exists() or bool(
-        wizard.get("loop_final_approved")
+        wizard_get(wizard, "loopFinalApproved")
     )
     if has_loop or has_final:
         base, label = 55, "Loop fertig"
     else:
         return base, label
-    if wizard.get("loop_final_approved") is True:
+    if wizard_get(wizard, "loopFinalApproved") is True:
         base, label = 60, "Final-Loop freigegeben — Final-Mix vorbereiten"
     return base, label
 
 
 # Coarse UI labels for async pipeline jobs (polled via GET /api/jobs/{id}).
+# Each tuple: queued / running / completed — name the concrete call, not "starte an".
 _JOB_KIND_LABELS: dict[str, tuple[str, str, str]] = {
-    # queued label, running label, completed label
-    "create_run": ("Run vorbereiten", "Prompt & Run anlegen", "Run bereit"),
+    "create_run": (
+        "POST /api/runs · Warteschlange",
+        "POST /api/runs · Theme + Wizard anlegen",
+        "POST /api/runs · ok",
+    ),
     "scenes_generate": (
-        "Szene in Warteschlange",
-        "Szene / Higgsfield erzeugen",
-        "Szene fertig",
+        "POST …/scenes/generate · Warteschlange",
+        "Higgsfield MCP generate_scene ×3 (soul, 720p)",
+        "POST …/scenes/generate · ok",
     ),
     "loop_generate": (
-        "Seedance in Warteschlange",
-        "Seedance-Clip erzeugen",
-        "Seedance-Clip fertig",
+        "POST …/loop/generate · Warteschlange",
+        "Higgsfield MCP Seedance → raw/loop.mp4",
+        "POST …/loop/generate · ok",
     ),
     "prompts_regenerate": (
-        "Prompts in Warteschlange",
-        "Prompts via OpenRouter erzeugen",
-        "Prompts fertig",
+        "POST …/prompts/regenerate · Warteschlange",
+        "OpenRouter prompts regenerate",
+        "POST …/prompts/regenerate · ok",
     ),
     "audio_generate": (
-        "Audio in Warteschlange",
-        "Ambiente-Audio erzeugen",
-        "Audio fertig",
+        "POST …/audio/generate · Warteschlange",
+        "Ambiente-Audio erzeugen (ffmpeg / Seedance-Ton)",
+        "POST …/audio/generate · ok",
     ),
     "audio_approve_draft": (
-        "Draft in Warteschlange",
-        "30s-Draft rendern",
-        "Draft fertig",
+        "POST …/audio/approve · Warteschlange",
+        "ffmpeg build_draft_30s → preview/draft_30s.mp4",
+        "POST …/audio/approve · ok",
     ),
-    "draft": ("Draft in Warteschlange", "30s-Draft rendern", "Draft fertig"),
-    "preview": ("Vorschau in Warteschlange", "Vorschau rendern", "Vorschau fertig"),
+    "draft": (
+        "POST …/draft · Warteschlange",
+        "ffmpeg build_draft_30s → preview/draft_30s.mp4",
+        "POST …/draft · ok",
+    ),
+    "preview": (
+        "POST …/preview · Warteschlange",
+        "ffmpeg build_preview → preview/preview.mp4",
+        "POST …/preview · ok",
+    ),
     "final_loop": (
-        "Final-Loop in Warteschlange",
-        "Final-Loop 1080p rendern",
-        "Final-Loop fertig",
+        "POST …/final-loop · Warteschlange",
+        "ffmpeg build_final_loop → preview/final_loop_1080p.mp4",
+        "POST …/final-loop · ok",
     ),
     "higgsfield_generate": (
-        "Higgsfield in Warteschlange",
-        "Higgsfield (Bild + Seedance)",
-        "Higgsfield fertig",
+        "POST …/higgsfield/generate · Warteschlange",
+        "Higgsfield MCP (scene + Seedance)",
+        "POST …/higgsfield/generate · ok",
     ),
     "youtube_publish": (
-        "Upload in Warteschlange",
-        "YouTube-Upload läuft",
-        "YouTube fertig",
+        "POST …/youtube/publish · Warteschlange",
+        "YouTube Data API videos.insert",
+        "POST …/youtube/publish · ok",
     ),
 }
 
 
-def _job_kind_steps(kind: str, status: str) -> tuple[int, str]:
+def _concrete_full_progress_step(step: str) -> str:
+    """Prefix Langvideo progress with the concrete tool/command family."""
+    raw = (step or "").strip()
+    if not raw:
+        return "build_full"
+    low = raw.lower()
+    if raw.startswith("ffmpeg ") or raw.startswith("POST ") or raw.startswith("Higgsfield"):
+        return raw
+    if "asset" in low:
+        return f"build_full discover_assets · {raw}"
+    if "musik-bett" in low or "audio-bett" in low:
+        return f"ffmpeg ensure_music_bed · {raw}"
+    if "audio-mix" in low or "ambiente" in low:
+        return f"ffmpeg mix_ambient_audio → full/ambient_bed.wav · {raw}"
+    if "1080p-loop" in low or "loop-einheit" in low:
+        return f"ffmpeg encode_unit_1080p · {raw}"
+    if "creator-loop" in low or "xfade" in low or "szenenvariation" in low:
+        return f"ffmpeg xfade/build_clip_sequence · {raw}"
+    if "langvideo" in low or "final-mix" in low or "mux" in low or "concat" in low:
+        return f"ffmpeg build_full mux · {raw}"
+    return f"build_full · {raw}"
+
+
+def _job_kind_steps(kind: str, status: str) -> tuple[float, str]:
     """Default percent + step label for a job kind/status (UI polling)."""
     queued_l, running_l, done_l = _JOB_KIND_LABELS.get(
         kind,
         ("In Warteschlange", "Läuft…", "Fertig"),
     )
     if status == "queued":
-        return 8, queued_l
+        return 8.0, queued_l
     if status == "running":
-        return 45, running_l
+        return 45.0, running_l
     if status == "completed":
-        return 100, done_l
+        return 100.0, done_l
     if status == "failed":
-        return 0, "Fehlgeschlagen"
-    return 5, status or "…"
+        return 0.0, "Fehlgeschlagen"
+    return 5.0, status or "…"
 
 
 def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
@@ -335,6 +665,7 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
     _prune_jobs()
     job_id = str(uuid.uuid4())
     pct, step = _job_kind_steps(kind, "queued")
+    sections = _default_progress_sections("queued", overall=pct)
     with _JOBS_LOCK:
         JOBS[job_id] = {
             "id": job_id,
@@ -344,23 +675,35 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
             "created_at": _now(),
             "progress": pct,
             "progress_percent": pct,
+            "progress_sections": sections,
             "progress_step": step,
             "step": step,
+            "log_lines": [
+                {"at": _now(), "text": step, "status": "running"},
+            ],
         }
     _persist_job(job_id)
 
     def runner() -> None:
         run_pct, run_step = _job_kind_steps(kind, "running")
+        run_sections = _default_progress_sections("running", overall=run_pct)
+        fn_name = _job_kind_function(kind)
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "running"
             JOBS[job_id]["started_at"] = _now()
             JOBS[job_id]["progress"] = run_pct
             JOBS[job_id]["progress_percent"] = run_pct
+            JOBS[job_id]["progress_sections"] = run_sections
             JOBS[job_id]["progress_step"] = run_step
             JOBS[job_id]["step"] = run_step
         _persist_job(job_id)
+        _log_pipeline_step(job_id, fn_name, "running", run_step)
         try:
-            payload = fn()
+            # Prefer workers that accept job_id for full live-log streaming.
+            try:
+                payload = fn(job_id)
+            except TypeError:
+                payload = fn()
             # Prefer freshly loaded payload so disk side-effects are visible
             try:
                 rid = (
@@ -372,27 +715,44 @@ def _spawn_run_job(kind: str, run_id: str, fn: Any) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 pass
             done_pct, done_step = _job_kind_steps(kind, "completed")
+            done_sections = _default_progress_sections(
+                "completed", overall=done_pct
+            )
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "completed"
                 JOBS[job_id]["result"] = {"run": payload}
                 JOBS[job_id]["progress"] = done_pct
                 JOBS[job_id]["progress_percent"] = done_pct
+                JOBS[job_id]["progress_sections"] = done_sections
                 JOBS[job_id]["progress_step"] = done_step
                 JOBS[job_id]["step"] = done_step
+            _log_pipeline_step(job_id, fn_name, "ok", done_step)
         except HTTPException as exc:
             detail = exc.detail
             err = detail if isinstance(detail, str) else str(detail)
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "failed"
                 JOBS[job_id]["error"] = _redact_error(err)
+                JOBS[job_id]["progress_sections"] = _default_progress_sections(
+                    "failed", overall=JOBS[job_id].get("progress_percent")
+                )
                 JOBS[job_id]["progress_step"] = f"Fehler · {run_step}"
                 JOBS[job_id]["step"] = JOBS[job_id]["progress_step"]
+            _log_pipeline_step(
+                job_id, fn_name, "error", _redact_error(err)
+            )
         except Exception as exc:  # noqa: BLE001
             with _JOBS_LOCK:
                 JOBS[job_id]["status"] = "failed"
                 JOBS[job_id]["error"] = _redact_error(str(exc))
+                JOBS[job_id]["progress_sections"] = _default_progress_sections(
+                    "failed", overall=JOBS[job_id].get("progress_percent")
+                )
                 JOBS[job_id]["progress_step"] = f"Fehler · {run_step}"
                 JOBS[job_id]["step"] = JOBS[job_id]["progress_step"]
+            _log_pipeline_step(
+                job_id, fn_name, "error", _redact_error(str(exc))
+            )
         with _JOBS_LOCK:
             JOBS[job_id]["finished_at"] = _now()
         _persist_job(job_id)
@@ -573,11 +933,14 @@ def _purge_scene_dependent_media(run_dir: Path) -> None:
     """
     Drop video/audio/draft artefacts derived from a previous scene still.
     Prevents stale loop.mp4 / sfx_clip from surviving a scene re-pick.
+    Also clears MCP loop inbox + draft request id so the next Seedance
+    cannot reclaim the previous scene's video.
     Keeps music_bed (regenerated or gain-only on audio step).
     """
     raw = run_dir / "raw"
     preview = run_dir / "preview"
     meta = run_dir / "meta"
+    inbox = meta / "mcp_inbox"
     for rel in (
         raw / "loop.mp4",
         raw / "loop_1080p.mp4",
@@ -598,6 +961,9 @@ def _purge_scene_dependent_media(run_dir: Path) -> None:
         preview / "music_seam_check.wav",
         meta / "loop_1080p.json",
         meta / "seedance_finalize_request_id.txt",
+        meta / "seedance_draft_request_id.txt",
+        inbox / "loop.request.json",
+        inbox / "loop.result.json",
     ):
         try:
             rel.unlink(missing_ok=True)
@@ -889,6 +1255,9 @@ def api_complete_niche_look(body: CompleteNicheLookBody) -> dict[str, Any]:
         "ok": bool(result.get("ok")),
         "look": result.get("look") or "",
         "label_de": result.get("label_de"),
+        "keywords": list(result.get("keywords") or []),
+        "keywords_text": str(result.get("keywords_text") or ""),
+        "notes_de": str(result.get("notes_de") or ""),
         "source": result.get("source") or "openrouter",
         "model": result.get("model") or resolve_model(body.model),
         "error": result.get("error"),
@@ -920,9 +1289,8 @@ def api_niches_check(body: NicheCheckBody) -> dict[str, Any]:
 @app.get("/api/youtube/quota")
 def api_youtube_quota() -> dict[str, Any]:
     """
-    Einheits-Status aus dem letzten Data-API-Ergebnis:
-    verfügbar | aufgebraucht (Fallback) | kein Key.
-    Keine lokale Unit-Schätzung.
+    Quota-Status: sticky Exhausted-Flag + lokaler Unit-Zähler
+    (used / limit / remaining) für die Wizard-Anzeige.
     """
     return get_youtube_quota_status()
 
@@ -947,6 +1315,7 @@ def _create_run_finish(
     minutes: int,
     skip_research: bool,
     reuse_assets_from: str | None,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Background work for create_run: OpenRouter prompt build + optional research.
@@ -960,9 +1329,45 @@ def _create_run_finish(
         theme.description_de = (
             f"{theme.description_de.strip()}\nLook: {look.strip()}"
         )
+
+    def _log(message: str) -> None:
+        if job_id:
+            _append_job_log(job_id, message)
+
+    # Research BEFORE prompts so Seedance/meta consume YouTube signals.
+    if not skip_research:
+        _log("Create-Run: Recherche vor Prompt-Bau…")
+        research = research_topic(topic, run_dir / "meta")
+        wizard = _wizard(manifest)
+        manifest.research = {**research, "wizard": wizard}
+        _log(
+            f"Create-Run: Recherche fertig — "
+            f"{len(research.get('items') or [])} Treffer"
+        )
+    else:
+        research = {
+            "query": topic,
+            "items": [],
+            "ok": True,
+            "skipped": True,
+            "notes": [
+                "Recherche übersprungen — optional in Schritt 2 nachholen. "
+                "Themenwahl liegt vor der Recherche (App-Reihenfolge)."
+            ],
+            "source": "skipped",
+            "source_label": "Übersprungen (optional)",
+        }
+        manifest.research = {**research, "wizard": _wizard(manifest)}
+        _log("Create-Run: Recherche übersprungen")
+
     try:
         built = build_and_write(
-            run_dir, topic=topic, look=look, theme=theme
+            run_dir,
+            topic=topic,
+            look=look,
+            theme=theme,
+            research=manifest.research,
+            log=_log,
         )
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -974,11 +1379,25 @@ def _create_run_finish(
         theme.id = slugify(topic)
         manifest.topic = topic
         manifest.theme_id = theme.id
-        manifest.title = topic
+        # Search-intent title can still be refined in write_package_copy;
+        # seed with topic enriched by research keywords when available.
+        from .upload_defaults import format_youtube_title
+        from .research import extract_research_prompt_signals
+
+        signals = extract_research_prompt_signals(manifest.research)
+        manifest.title = format_youtube_title(
+            topic=topic,
+            scene_hint=look,
+            purpose="Zum Schlafen",
+            duration_minutes=minutes,
+            research_keywords=list(signals.get("meta_keywords") or []),
+        )
 
     theme.scene_prompt = built["prompts"]["scene"]
     theme.video_prompt = built["prompts"]["seedance"]
     theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+    if built.get("research_signals", {}).get("meta_keywords"):
+        theme.tags = list(theme.tags or [])
     manifest.description = theme.description_de
     manifest.duration_minutes = minutes
 
@@ -988,7 +1407,9 @@ def _create_run_finish(
         prompts=built["prompts"],
         prompt_source=built.get("source"),
         prompt_slots=built.get("slots") or {},
+        research_signals=built.get("research_signals") or {},
         hard_rules=hard_rules_report(built["prompts"]),
+        prompt_review=built.get("prompt_review") or {},
         step=1,
     )
     write_generation_plan(run_dir, theme, minutes)
@@ -1004,24 +1425,6 @@ def _create_run_finish(
                     shutil.copy2(item, run_dir / "raw" / item.name)
             manifest.notes.append(f"reused assets from {src}")
 
-    if not skip_research:
-        research = research_topic(topic, run_dir / "meta")
-        wizard = _wizard(manifest)
-        manifest.research = {**research, "wizard": wizard}
-    else:
-        manifest.research = {
-            "query": topic,
-            "items": [],
-            "ok": True,
-            "skipped": True,
-            "notes": [
-                "Recherche übersprungen — optional in Schritt 2 nachholen. "
-                "Themenwahl liegt vor der Recherche (App-Reihenfolge)."
-            ],
-            "source": "skipped",
-            "source_label": "Übersprungen (optional)",
-            "wizard": _wizard(manifest),
-        }
     save_manifest(manifest)
     return _run_payload(manifest)
 
@@ -1046,6 +1449,9 @@ def create_run(body: StartBody) -> dict[str, Any]:
     if not look and resolved_niche:
         look = str(resolved_niche.get("default_look") or "").strip()
     body.look = look
+    niche_notes_de = (
+        str(resolved_niche.get("notes_de") or "").strip() if resolved_niche else ""
+    )
 
     # Nischen-Check nur speichern — blockiert create_run nicht mehr.
     niche_check = niches_mod.check_niche(topic)
@@ -1068,6 +1474,7 @@ def create_run(body: StartBody) -> dict[str, Any]:
     _set_wizard(
         manifest,
         look=look,
+        notes_de=niche_notes_de,
         step=1,
         niche_id=niche_id,
         created_via="loop-ui",
@@ -1141,17 +1548,48 @@ def create_run(body: StartBody) -> dict[str, Any]:
     minutes = body.minutes
     skip_research = body.skip_research
     reuse = body.reuse_assets_from
-    return _spawn_run_job(
-        "create_run",
-        run_dir.name,
-        lambda: _create_run_finish(
+    def work(job_id: str | None = None) -> dict[str, Any]:
+        return _create_run_finish(
             run_dir.name,
             look=look,
             minutes=minutes,
             skip_research=skip_research,
             reuse_assets_from=reuse,
-        ),
-    )
+            job_id=job_id,
+        )
+
+    return _spawn_run_job("create_run", run_dir.name, work)
+
+
+def _scene_option_notes_de(wizard: dict[str, Any]) -> str:
+    """Short card note: wizard cache, else niche (complete-look / catalog notes_de)."""
+    cached = str(wizard_get(wizard, "notesDe") or "").strip()
+    if cached:
+        return cached
+    niche_id = str(wizard_get(wizard, "nicheId") or "").strip()
+    if not niche_id:
+        return ""
+    niche = niches_mod.get_niche(niche_id)
+    if not niche:
+        return ""
+    return str(niche.get(wizard_field("notesDe")) or "").strip()
+
+
+def _scene_options_with_notes(wizard: dict[str, Any]) -> list[dict[str, Any]]:
+    """Copy scene_options and fill missing notes_de for API responses (no regenerate)."""
+    notes = _scene_option_notes_de(wizard)
+    opts = wizard_get(wizard, "sceneOptions") or []
+    if not isinstance(opts, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for opt in opts:
+        if not isinstance(opt, dict):
+            continue
+        row = dict(opt)
+        if notes and not str(row.get("notes_de") or "").strip():
+            row["notes_de"] = notes
+        out.append(row)
+    return out
 
 
 def _seed_options(
@@ -1166,7 +1604,7 @@ def _seed_options(
     raw = run_dir / "raw"
     bundled = ROOT / "web" / "public" / "media"
     wizard = _wizard(manifest)
-    test_mode = bool(wizard.get("test_mode"))
+    test_mode = bool(wizard_get(wizard, "testMode"))
 
     scene_file = raw / "scene_still.png"
     if (
@@ -1185,7 +1623,7 @@ def _seed_options(
         if not loop.exists() and (bundled / "preview.mp4").exists():
             shutil.copy2(bundled / "preview.mp4", loop)
 
-    existing_scenes = wizard.get("scene_options") or []
+    existing_scenes = wizard_get(wizard, "sceneOptions") or []
     has_real_scenes = any(not o.get("is_sample") for o in existing_scenes)
 
     scenes = existing_scenes if (audio_only or has_real_scenes) else []
@@ -1209,6 +1647,7 @@ def _seed_options(
                     "id": opt_id,
                     "label": f"TEST · {label}",
                     "prompt": f"{theme.scene_prompt.strip()} Variant: {label}.",
+                    "notes_de": _scene_option_notes_de(wizard),
                     "file": f"raw/scene_option_{i}.png",
                     "url": _media_url(manifest.run_id, f"raw/scene_option_{i}.png"),
                     "sample": True,
@@ -1217,7 +1656,7 @@ def _seed_options(
                 }
             )
 
-    existing_thumbs = wizard.get("thumbnail_options") or []
+    existing_thumbs = wizard_get(wizard, "thumbnailOptions") or []
     thumbs: list[dict[str, Any]] = (
         existing_thumbs if (audio_only or (existing_thumbs and has_real_scenes)) else []
     )
@@ -1247,7 +1686,7 @@ def _seed_options(
     clip_sfx = raw / "sfx_clip.wav"
     if clip_sfx.exists():
         audio_source = "clip"
-        clip_gain = float(_wizard(manifest).get("clip_gain_db", -3.0))
+        clip_gain = float(wizard_get(_wizard(manifest), "clipGainDb", -3.0))
         audio.append(
             {
                 "id": "sfx-clip",
@@ -1303,7 +1742,7 @@ def _seed_options(
             else "raw/music_bed.wav"
         )
         ambient_choice = str(
-            _wizard(manifest).get("ambient_audio_source") or DEFAULT_AMBIENT_AUDIO_SOURCE
+            wizard_get(_wizard(manifest), "ambientAudioSource") or DEFAULT_AMBIENT_AUDIO_SOURCE
         )
         if ambient_choice == "ffmpeg_piano":
             note = (
@@ -1456,7 +1895,14 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
     run_dir = Path(manifest.run_dir)
     discovered = discover_assets(run_dir)
     assets = {k: str(v) for k, v in discovered.items()}
-    wizard = _wizard(manifest)
+    wizard_raw = _wizard(manifest)
+    # Response copy: fill notes_de on scene cards without requiring regenerate.
+    wizard = dict(wizard_raw)
+    if not str(wizard_get(wizard, "notesDe") or "").strip():
+        filled_notes = _scene_option_notes_de(wizard_raw)
+        if filled_notes:
+            wizard["notes_de"] = filled_notes
+    wizard["scene_options"] = _scene_options_with_notes(wizard)
     research = {
         k: v
         for k, v in (manifest.research or {}).items()
@@ -1464,7 +1910,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
     }
     # Disk prompts win (hard-rules enforced); wizard fills gaps
     merged_prompts = {
-        **(wizard.get("prompts") or {}),
+        **(wizard_get(wizard, "prompts") or {}),
         **(read_prompt_files(run_dir) or {}),
     }
     return {
@@ -1475,7 +1921,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "duration_minutes": manifest.duration_minutes,
         "title": manifest.title,
         "description": manifest.description,
-        "look": wizard.get("look", ""),
+        "look": wizard_get(wizard, "look", ""),
         "wizard": wizard,
         "research": research,
         "niche": (manifest.decisions or {}).get("niche"),
@@ -1483,6 +1929,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "preview_path": manifest.preview_path,
         "full_path": manifest.full_path,
         "qc": manifest.qc,
+        "loop_endpoint_qc": _read_loop_endpoint_qc(run_dir),
         "notes": manifest.notes,
         "generators": _artifact_generators(manifest, run_dir),
         "urls": {
@@ -1537,20 +1984,20 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
         "hard_rules": hard_rules_report(merged_prompts) if merged_prompts else None,
         "status": {
             "stage": manifest.stage.value,
-            "scene_selected": wizard.get("scene_selected"),
-            "audio_approved": wizard.get("audio_approved"),
-            "preview_approved": wizard.get("preview_approved"),
-            "draft_approved": wizard.get("draft_approved"),
-            "loop_final_approved": wizard.get("loop_final_approved"),
-            "audio_source": wizard.get("audio_source"),
-            "ambient_audio_source": wizard.get("ambient_audio_source")
+            "scene_selected": wizard_get(wizard, "sceneSelected"),
+            "audio_approved": wizard_get(wizard, "audioApproved"),
+            "preview_approved": wizard_get(wizard, "previewApproved"),
+            "draft_approved": wizard_get(wizard, "draftApproved"),
+            "loop_final_approved": wizard_get(wizard, "loopFinalApproved"),
+            "audio_source": wizard_get(wizard, "audioSource"),
+            "ambient_audio_source": wizard_get(wizard, "ambientAudioSource")
             or DEFAULT_AMBIENT_AUDIO_SOURCE,
             "mix_mode": mix_mode_for_assets(discovered),
-            "finalize_mode": wizard.get("finalize_mode", "higgsfield_same_draft"),
-            "is_sample_run": bool(wizard.get("is_sample_run")),
-            "allow_sample_export": bool(wizard.get("allow_sample_export")),
-            "clip_gain_db": wizard.get("clip_gain_db"),
-            "music_gain_db": wizard.get("music_gain_db"),
+            "finalize_mode": wizard_get(wizard, "finalizeMode", "higgsfield_same_draft"),
+            "is_sample_run": bool(wizard_get(wizard, "isSampleRun")),
+            "allow_sample_export": bool(wizard_get(wizard, "allowSampleExport")),
+            "clip_gain_db": wizard_get(wizard, "clipGainDb"),
+            "music_gain_db": wizard_get(wizard, "musicGainDb"),
             "has_loop": (run_dir / "raw" / "loop.mp4").exists()
             or (run_dir / "raw" / "loop_1080p.mp4").exists(),
             "has_scene_still": (run_dir / "raw" / "scene_still.png").exists(),
@@ -1561,7 +2008,7 @@ def _run_payload(manifest: RunManifest) -> dict[str, Any]:
 def _run_list_item(man: RunManifest, path: Path) -> dict[str, Any]:
     wizard = _wizard(man)
     raw = path / "raw"
-    job_id = wizard.get("full_job_id")
+    job_id = wizard_get(wizard, "fullJobId")
     job_status = None
     if job_id:
         with _JOBS_LOCK:
@@ -1577,8 +2024,8 @@ def _run_list_item(man: RunManifest, path: Path) -> dict[str, Any]:
         "topic": man.topic,
         "stage": man.stage.value,
         "updated_at": man.updated_at,
-        "step": int(wizard.get("step") or 1),
-        "look": wizard.get("look") or "",
+        "step": int(wizard_get(wizard, "step", 1) or 1),
+        "look": wizard_get(wizard, "look", "") or "",
         "duration_minutes": man.duration_minutes,
         "full_job_id": job_id,
         "full_job_status": job_status,
@@ -1617,7 +2064,7 @@ def get_run(run_id: str) -> dict[str, Any]:
     return _run_payload(manifest)
 
 
-@app.get("/api/runs/latest/preferred")
+@app.get(wizard_endpoint("preferredRun"))
 def get_preferred_latest_run() -> dict[str, Any]:
     """Prefer an active Langvideo job, else a run with music/draft assets."""
     runs_dir = ROOT / "runs"
@@ -1631,20 +2078,34 @@ def get_preferred_latest_run() -> dict[str, Any]:
     if not candidates:
         raise HTTPException(404, "Keine Runs")
 
+    weights = preferred_score_weights()
+
     def score(p: Path) -> tuple[int, float]:
         man = load_manifest(p)
         wizard = _wizard(man)
-        job_id = wizard.get("full_job_id")
+        job_id = wizard_get(wizard, "fullJobId")
         active = 0
         if job_id:
             with _JOBS_LOCK:
                 job = JOBS.get(str(job_id))
                 if job and job.get("status") in {"queued", "running"}:
-                    active = 3
-        music = 1 if (p / "raw" / "music_bed.wav").exists() else 0
-        draft = 1 if (p / "preview" / "draft_30s.mp4").exists() else 0
-        step = int(wizard.get("step") or 1)
-        mid = 1 if step >= 3 else 0
+                    active = weights["activeJobBonus"]
+        music = (
+            weights["musicBonus"]
+            if (p / "raw" / "music_bed.wav").exists()
+            else 0
+        )
+        draft = (
+            weights["draftBonus"]
+            if (p / "preview" / "draft_30s.mp4").exists()
+            else 0
+        )
+        step = int(wizard_get(wizard, "step", 1) or 1)
+        mid = (
+            weights["midStepBonus"]
+            if step >= weights["midStepMin"]
+            else 0
+        )
         return (active + music + draft + mid, p.stat().st_mtime)
 
     best = max(candidates, key=score)
@@ -1670,23 +2131,261 @@ def update_brief(run_id: str, body: LookUpdate) -> dict[str, Any]:
     return _run_payload(manifest)
 
 
+def _sse_pack(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _execute_run_research(
+    run_id: str,
+    *,
+    force: bool = False,
+    emit: Any | None = None,
+) -> dict[str, Any]:
+    """
+    Shared research body. emit(step, message, **extra) is optional for SSE.
+    Steps: cache → youtube/cache-hit → results → prompts → done.
+    """
+
+    def _emit(step: str, message: str, **extra: Any) -> None:
+        if emit is None:
+            return
+        emit(step, message, **extra)
+
+    manifest = _load(run_id)
+    run_dir = Path(manifest.run_dir)
+    topic_s = (manifest.topic or "").strip()
+
+    _emit("cache", "Cache prüfen…")
+    cached_peek = None
+    if topic_s and not force:
+        try:
+            from .research import _read_youtube_cache
+
+            cached_peek = _read_youtube_cache(topic_s)
+        except Exception:  # noqa: BLE001
+            cached_peek = None
+    if (not force) and cached_peek and (cached_peek.get("items") or []):
+        n_cache = len(cached_peek.get("items") or [])
+        _emit(
+            "cache",
+            f"Cache-Treffer — {n_cache} Videos (kein API-Call)",
+            from_cache=True,
+            item_count=n_cache,
+        )
+    else:
+        quota = get_youtube_quota_status()
+        if force and quota.get("exhausted"):
+            _emit(
+                "youtube",
+                "search.list heute aufgebraucht — HTML + videos.list (1 Unit)…",
+                from_cache=False,
+                search_skipped=True,
+            )
+        elif force:
+            _emit(
+                "youtube",
+                "Force: search.list (100) + videos.list (1)…",
+                from_cache=False,
+                search_skipped=False,
+            )
+        else:
+            _emit(
+                "youtube",
+                "YouTube-API abrufen…",
+                from_cache=False,
+                search_skipped=False,
+            )
+
+    research = research_topic(
+        manifest.topic, run_dir / "meta", force_refresh=bool(force)
+    )
+    item_count = len(research.get("items") or [])
+    from_cache = bool(research.get("from_cache"))
+    source = str(research.get("source") or "")
+    with_views = sum(
+        1
+        for row in (research.get("items") or [])
+        if isinstance(row, dict) and row.get("views") is not None
+    )
+    if from_cache:
+        results_msg = f"{item_count} Treffer aus Cache"
+    elif "html" in source and with_views == 0:
+        results_msg = f"{item_count} Treffer (HTML, ohne View-Metriken)"
+    elif "html" in source:
+        results_msg = f"{item_count} Treffer (HTML + videos.list, {with_views} mit Views)"
+    else:
+        results_msg = f"{item_count} Treffer von YouTube Data API"
+    _emit(
+        "results",
+        results_msg,
+        item_count=item_count,
+        from_cache=from_cache,
+        with_views=with_views,
+        source=source or None,
+        ok=bool(research.get("ok")),
+    )
+
+    wizard = _wizard(manifest)
+    wizard["step"] = max(
+        int(wizard_get(wizard, "step", 1) or 1),
+        step_floor("afterResearch"),
+    )
+    manifest.research = {**research, "wizard": wizard}
+    manifest.stage = Stage.research
+
+    # Feed research into prompts unless the creator locked manual edits.
+    if not wizard_get(wizard, "promptsEdited"):
+        _emit("prompts", "Prompt-Rebuild…")
+        look = str(wizard_get(wizard, "look") or "")
+        theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+        try:
+            built = build_and_write(
+                run_dir,
+                topic=manifest.topic,
+                look=look,
+                theme=theme,
+                research=manifest.research,
+                log=lambda msg: _emit("prompt_review", str(msg)),
+            )
+            theme.scene_prompt = built["prompts"]["scene"]
+            theme.video_prompt = built["prompts"]["seedance"]
+            theme.thumbnail_prompt = built["prompts"]["thumbnail"]
+            write_generation_plan(run_dir, theme, manifest.duration_minutes)
+            from .research import extract_research_prompt_signals
+            from .upload_defaults import format_youtube_title
+
+            signals = extract_research_prompt_signals(manifest.research)
+            if signals.get("meta_keywords"):
+                manifest.title = format_youtube_title(
+                    topic=manifest.topic,
+                    scene_hint=look,
+                    purpose="Zum Schlafen",
+                    duration_minutes=manifest.duration_minutes,
+                    research_keywords=list(signals["meta_keywords"]),
+                )
+            _set_wizard(
+                manifest,
+                prompts=built["prompts"],
+                prompt_source=built.get("source"),
+                prompt_slots=built.get("slots") or {},
+                research_signals=built.get("research_signals") or {},
+                hard_rules=hard_rules_report(built["prompts"]),
+                prompt_review=built.get("prompt_review") or {},
+                step=max(
+                    int(wizard_get(wizard, "step", 1) or 1),
+                    step_floor("afterResearch"),
+                ),
+            )
+            review = built.get("prompt_review") or {}
+            if review.get("ok") and not review.get("passed"):
+                _emit(
+                    "prompts",
+                    f"Prompt-Review: {review.get('verdict') or 'Bemerkungen'}",
+                    passed=False,
+                    notes=review.get("notes") or [],
+                )
+            _emit("prompts", "Prompt-Rebuild fertig")
+        except RuntimeError as exc:
+            manifest.notes = list(manifest.notes or [])
+            note = f"Recherche ok, Prompt-Rebuild fehlgeschlagen: {exc}"
+            if note not in manifest.notes:
+                manifest.notes.append(note)
+            _emit("prompts", f"Prompt-Rebuild fehlgeschlagen: {exc}", ok=False)
+    else:
+        _emit("prompts", "Prompt-Rebuild übersprungen (manuell gesperrt)")
+
+    save_manifest(manifest)
+    return _run_payload(manifest)
+
+
 @app.post("/api/runs/{run_id}/research")
 def run_research(
     run_id: str,
     force: bool = False,
-) -> dict[str, Any]:
-    """Re-run YouTube research. force=true bypasses the 7-day search cache."""
-    manifest = _load(run_id)
-    run_dir = Path(manifest.run_dir)
-    research = research_topic(
-        manifest.topic, run_dir / "meta", force_refresh=bool(force)
+    stream: bool = Query(
+        False,
+        description="SSE: progress events + final run payload (event: done)",
+    ),
+) -> Any:
+    """
+    Re-run YouTube research. force=true bypasses the search cache.
+    stream=true → text/event-stream with progress lines for the Live-Log.
+    """
+    if not stream:
+        return _execute_run_research(run_id, force=bool(force))
+
+    def event_gen():  # noqa: ANN202
+        q: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
+
+        def emit(step: str, message: str, **extra: Any) -> None:
+            q.put(("progress", {"step": step, "message": message, **extra}))
+
+        def worker() -> None:
+            try:
+                q.put(
+                    (
+                        "progress",
+                        {"step": "start", "message": "Recherche starten…"},
+                    )
+                )
+                payload = _execute_run_research(
+                    run_id, force=bool(force), emit=emit
+                )
+                q.put(
+                    (
+                        "done",
+                        {
+                            "run": payload,
+                            "item_count": len(
+                                (payload.get("research") or {}).get("items")
+                                or []
+                            ),
+                        },
+                    )
+                )
+            except HTTPException as exc:
+                q.put(
+                    (
+                        "error",
+                        {
+                            "message": str(exc.detail),
+                            "status_code": exc.status_code,
+                        },
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                q.put(("error", {"message": str(exc)}))
+            finally:
+                q.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            event, data = item
+            yield _sse_pack(event, data)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
-    wizard = _wizard(manifest)
-    wizard["step"] = max(int(wizard.get("step") or 1), 2)
-    manifest.research = {**research, "wizard": wizard}
-    manifest.stage = Stage.research
-    save_manifest(manifest)
-    return _run_payload(manifest)
+
+
+@app.post("/api/runs/{run_id}/research/cache/clear")
+def clear_run_research_cache(run_id: str) -> dict[str, Any]:
+    """Delete file/index cache for this run's topic — user controls when to cache."""
+    manifest = _load(run_id)
+    result = clear_youtube_topic_cache(manifest.topic)
+    return {
+        **result,
+        "run_id": run_id,
+    }
 
 
 @app.post("/api/runs/{run_id}/scenes/generate")
@@ -1700,25 +2399,37 @@ def generate_scenes(
     """
     body = body or ScenesGenerateBody()
 
-    def work() -> dict[str, Any]:
-        return _generate_scenes_sync(run_id, body)
+    def work(job_id: str | None = None) -> dict[str, Any]:
+        return _generate_scenes_sync(run_id, body, job_id=job_id)
 
     return _spawn_run_job("scenes_generate", run_id, work)
 
 
-def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, Any]:
+def _generate_scenes_sync(
+    run_id: str,
+    body: ScenesGenerateBody,
+    *,
+    job_id: str | None = None,
+) -> dict[str, Any]:
     manifest = _load(run_id)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    look = _wizard(manifest).get("look") or ""
+    look = wizard_get(_wizard(manifest), "look") or ""
     run_dir = Path(manifest.run_dir)
     existing = read_prompt_files(run_dir)
     wizard = _wizard(manifest)
-    if not wizard.get("prompts_edited") or not existing.get("scene"):
+
+    def _log(message: str) -> None:
+        if job_id:
+            _append_job_log(job_id, message)
+
+    if not wizard_get(wizard, "promptsEdited") or not existing.get("scene"):
         built = build_and_write(
             run_dir,
             topic=manifest.topic,
             look=look,
             theme=theme,
+            research=manifest.research,
+            log=_log,
         )
         theme.scene_prompt = built["prompts"]["scene"]
         theme.video_prompt = built["prompts"]["seedance"]
@@ -1728,6 +2439,9 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
             prompts=built["prompts"],
             prompt_source=built.get("source"),
             prompt_slots=built.get("slots") or {},
+            research_signals=built.get("research_signals") or {},
+            hard_rules=hard_rules_report(built["prompts"]),
+            prompt_review=built.get("prompt_review") or {},
         )
     else:
         theme.scene_prompt = existing.get("scene") or theme.scene_prompt
@@ -1774,6 +2488,7 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
     scenes: list[dict[str, Any]] = []
     transport = "mcp"
     last_error: Exception | None = None
+    scene_notes_de = _scene_option_notes_de(wizard)
 
     import time as _time
 
@@ -1807,6 +2522,7 @@ def _generate_scenes_sync(run_id: str, body: ScenesGenerateBody) -> dict[str, An
                     "id": f"scene-{i}",
                     "label": f"{label} · soul ({transport}, {SCENE_OPTION_RESOLUTION})",
                     "prompt": prompt_text,
+                    "notes_de": scene_notes_de,
                     "file": f"raw/scene_option_{i}.png",
                     "url": _media_url(manifest.run_id, f"raw/scene_option_{i}.png"),
                     "sample": False,
@@ -1890,16 +2606,18 @@ def get_prompts(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     prompts = read_prompt_files(Path(manifest.run_dir))
     wizard = _wizard(manifest)
-    merged = prompts or wizard.get("prompts") or {}
+    merged = prompts or wizard_get(wizard, "prompts") or {}
+    review = wizard_get(wizard, "promptReview") or {}
     return {
         "run_id": run_id,
         "prompts": merged,
-        "source": wizard.get("prompt_source"),
-        "slots": wizard.get("prompt_slots") or {},
-        "edited": bool(wizard.get("prompts_edited")),
+        "source": wizard_get(wizard, "promptSource"),
+        "slots": wizard_get(wizard, "promptSlots") or {},
+        "edited": bool(wizard_get(wizard, "promptsEdited")),
         "hard_rules": hard_rules_report(
             {k: str(merged.get(k) or "") for k in ("scene", "seedance", "thumbnail")}
         ),
+        "prompt_review": review if isinstance(review, dict) else {},
     }
 
 
@@ -1910,20 +2628,32 @@ def regenerate_prompts(run_id: str) -> dict[str, Any]:
     build_and_write path used at run create — does not generate images.
     """
 
-    def work() -> dict[str, Any]:
-        return _regenerate_prompts_sync(run_id)
+    def work(job_id: str | None = None) -> dict[str, Any]:
+        return _regenerate_prompts_sync(run_id, job_id=job_id)
 
     return _spawn_run_job("prompts_regenerate", run_id, work)
 
 
-def _regenerate_prompts_sync(run_id: str) -> dict[str, Any]:
+def _regenerate_prompts_sync(
+    run_id: str, *, job_id: str | None = None
+) -> dict[str, Any]:
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
-    look = str(_wizard(manifest).get("look") or "")
+    look = str(wizard_get(_wizard(manifest), "look") or "")
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+
+    def _log(message: str) -> None:
+        if job_id:
+            _append_job_log(job_id, message)
+
     try:
         built = build_and_write(
-            run_dir, topic=manifest.topic, look=look, theme=theme
+            run_dir,
+            topic=manifest.topic,
+            look=look,
+            theme=theme,
+            research=manifest.research,
+            log=_log,
         )
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -1933,7 +2663,17 @@ def _regenerate_prompts_sync(run_id: str) -> dict[str, Any]:
         theme.title = topic
         theme.title_de = topic
         manifest.topic = topic
-        manifest.title = topic
+        from .research import extract_research_prompt_signals
+        from .upload_defaults import format_youtube_title
+
+        signals = extract_research_prompt_signals(manifest.research)
+        manifest.title = format_youtube_title(
+            topic=topic,
+            scene_hint=look,
+            purpose="Zum Schlafen",
+            duration_minutes=manifest.duration_minutes,
+            research_keywords=list(signals.get("meta_keywords") or []),
+        )
 
     theme.scene_prompt = built["prompts"]["scene"]
     theme.video_prompt = built["prompts"]["seedance"]
@@ -1942,16 +2682,22 @@ def _regenerate_prompts_sync(run_id: str) -> dict[str, Any]:
     rules = hard_rules_report(built["prompts"])
     _set_wizard(
         manifest,
+        research_signals=built.get("research_signals") or {},
         prompts=built["prompts"],
         prompt_source=built.get("source"),
         prompt_slots=built.get("slots") or {},
         hard_rules=rules,
+        prompt_review=built.get("prompt_review") or {},
         prompts_edited=False,
-        step=max(int(_wizard(manifest).get("step") or 3), 3),
+        step=max(
+            int(wizard_get(_wizard(manifest), "step", 1) or 1),
+            step_floor("afterScenes"),
+        ),
     )
     save_manifest(manifest)
     payload = _run_payload(manifest)
     payload["hard_rules"] = rules
+    payload["prompt_review"] = built.get("prompt_review") or {}
     return payload
 
 
@@ -1983,7 +2729,10 @@ def update_prompts(run_id: str, body: PromptsUpdateBody) -> dict[str, Any]:
         prompts=current,
         prompts_edited=True,
         hard_rules=rules,
-        step=max(int(_wizard(manifest).get("step") or 3), 3),
+        step=max(
+            int(wizard_get(_wizard(manifest), "step", 1) or 1),
+            step_floor("afterScenes"),
+        ),
     )
     save_manifest(manifest)
     payload = _run_payload(manifest)
@@ -1995,7 +2744,7 @@ def update_prompts(run_id: str, body: PromptsUpdateBody) -> dict[str, Any]:
 def select_scene(run_id: str, body: SelectBody) -> dict[str, Any]:
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    options = wizard.get("scene_options") or []
+    options = wizard_get(wizard, "sceneOptions") or []
     match = next((o for o in options if o.get("id") == body.option_id), None)
     if not match:
         raise HTTPException(400, "Unknown scene option")
@@ -2003,15 +2752,16 @@ def select_scene(run_id: str, body: SelectBody) -> dict[str, Any]:
     src = run_dir / match["file"]
     if not src.exists():
         raise HTTPException(400, "Scene file missing")
+    prev_selected = str(wizard_get(wizard, "sceneSelected") or "").strip()
+    same_scene = prev_selected == str(body.option_id).strip()
     shutil.copy2(src, run_dir / "raw" / "scene_still.png")
-    shutil.copy2(src, run_dir / "raw" / "thumbnail.png")
-    # Refresh thumbnail variants from chosen scene
-    for i in range(1, 4):
-        dest = run_dir / "raw" / f"thumb_variant_{i}.png"
-        shutil.copy2(src, dest)
-    # Drop stale Seedance/draft media so Cooler Night cannot keep an old loop.
-    _invalidate_downstream(manifest, from_scene=True)
-    test_mode = bool(_wizard(manifest).get("test_mode"))
+    # Titelbild-Varianten aus der gewählten Szene (nicht nur 1:1-Kopie)
+    _ensure_thumbnail_after_clip(run_dir)
+    # Drop stale Seedance/draft media only when the choice actually changes.
+    # Re-clicking Cooler Night must not delete a just-generated loop.mp4.
+    if not same_scene:
+        _invalidate_downstream(manifest, from_scene=True)
+    test_mode = bool(wizard_get(_wizard(manifest), "testMode"))
     if test_mode:
         bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
         loop_out = run_dir / "raw" / "loop.mp4"
@@ -2035,16 +2785,47 @@ def generate_loop(run_id: str) -> dict[str, Any]:
     return _spawn_run_job("loop_generate", run_id, work)
 
 
-def _generate_loop_sync(run_id: str) -> dict[str, Any]:
+def _ensure_thumbnail_after_clip(run_dir: Path) -> Path | None:
+    """
+    After a successful Seedance clip: ensure Titelbild assets exist.
+
+    Writes raw/thumb_variant_*.png (ffmpeg presets), raw/thumbnail.png, and
+    out/thumbnail.png so Upload/Output never land without a thumbnail.
+    """
+    raw = run_dir / "raw"
+    out_dir = run_dir / "out"
+    scene = raw / "scene_still.png"
+    if not scene.exists():
+        return None
+    presets = (("warm", 1), ("contrast", 2), ("close", 3))
+    for preset, i in presets:
+        dest = raw / f"thumb_variant_{i}.png"
+        try:
+            ffmpeg_ops.make_thumbnail_variant(scene, dest, preset=preset)
+        except Exception:  # noqa: BLE001 — still fall back to scene copy
+            if not dest.exists():
+                shutil.copy2(scene, dest)
+    v1 = raw / "thumb_variant_1.png"
+    thumb = raw / "thumbnail.png"
+    src = v1 if v1.exists() else scene
+    shutil.copy2(src, thumb)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_thumb = out_dir / "thumbnail.png"
+    shutil.copy2(thumb, out_thumb)
+    return out_thumb
+
+
+def _generate_loop_sync(run_id: str, job_id: str | None = None) -> dict[str, Any]:
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    if not wizard.get("scene_selected"):
+    scene_selected = wizard_get(wizard, "sceneSelected")
+    if not scene_selected:
         raise HTTPException(400, "Bitte zuerst eine Szene wählen")
     scene = Path(manifest.run_dir) / "raw" / "scene_still.png"
     if not scene.exists():
         raise HTTPException(400, "scene_still.png fehlt — Szene erneut wählen")
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    test_mode = bool(wizard.get("test_mode"))
+    test_mode = bool(wizard_get(wizard, "testMode"))
     try:
         _ensure_loop(
             Path(manifest.run_dir),
@@ -2052,6 +2833,7 @@ def _generate_loop_sync(run_id: str) -> dict[str, Any]:
             theme=theme,
             allow_sample=test_mode,
             force=True,
+            scene_id=str(scene_selected),
         )
     except HiggsfieldError as exc:
         msg = str(exc)
@@ -2064,7 +2846,52 @@ def _generate_loop_sync(run_id: str) -> dict[str, Any]:
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, str(exc)) from exc
+    run_dir = Path(manifest.run_dir)
+    # Surface Seedance loop-endpoint warning on this job (higgsfield also logs).
+    ep_path = run_dir / "meta" / "loop_endpoint_qc.json"
+    if ep_path.exists():
+        try:
+            ep = json.loads(ep_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            ep = {}
+        if ep and not ep.get("passed"):
+            msg = str(ep.get("message") or "Loop-Endpunkt verletzt")
+            _log_pipeline_step(
+                job_id, "compare_loop_endpoints", "warn", msg
+            )
+            if job_id:
+                with _JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        warns = job.setdefault("warnings", [])
+                        if isinstance(warns, list) and msg not in warns:
+                            warns.append(msg)
+                _persist_job(job_id)
+    thumb_out = _ensure_thumbnail_after_clip(run_dir)
     manifest = _load(run_id)
+    if thumb_out and thumb_out.exists():
+        thumbs = []
+        for i, label in enumerate(["A · warm", "B · kontrast", "C · nah"], start=1):
+            dest = run_dir / "raw" / f"thumb_variant_{i}.png"
+            if not dest.exists():
+                continue
+            thumbs.append(
+                {
+                    "id": f"thumb-{i}",
+                    "label": label,
+                    "file": f"raw/thumb_variant_{i}.png",
+                    "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
+                    "is_sample": False,
+                }
+            )
+        if thumbs:
+            _set_wizard(
+                manifest,
+                thumbnail_options=thumbs,
+                thumbnail_selected=wizard_get(_wizard(manifest), "thumbnailSelected")
+                or "thumb-1",
+            )
+        manifest.notes.append(f"thumbnail: {thumb_out.as_posix()}")
     _set_wizard(manifest, step=3)
     manifest.notes.append("seedance: loop.mp4 aus gewählter Szene")
     save_manifest(manifest)
@@ -2114,7 +2941,7 @@ def set_ambient_audio_source(
     """Persist ambient source choice (ffmpeg_piano | seedance_clip | higgsfield_seed_audio)."""
     manifest = _load(run_id)
     source = _normalize_ambient_source(body.ambient_source)
-    prev = _wizard(manifest).get("ambient_audio_source")
+    prev = wizard_get(_wizard(manifest), "ambientAudioSource")
     _set_wizard(manifest, ambient_audio_source=source, step=4)
     if prev is not None and str(prev) != source:
         _invalidate_downstream(manifest, from_audio=True)
@@ -2144,10 +2971,10 @@ def _generate_audio_sync(
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     run_dir = Path(manifest.run_dir)
     run_raw = run_dir / "raw"
-    test_mode = bool(_wizard(manifest).get("test_mode"))
+    test_mode = bool(wizard_get(_wizard(manifest), "testMode"))
     wizard = _wizard(manifest)
     ambient_source = _normalize_ambient_source(
-        body.ambient_source or wizard.get("ambient_audio_source")
+        body.ambient_source or wizard_get(wizard, "ambientAudioSource")
     )
     _set_wizard(manifest, ambient_audio_source=ambient_source)
 
@@ -2230,11 +3057,11 @@ def _generate_audio_sync(
     _set_wizard(
         manifest,
         step=4,
-        music_gain_db=_wizard(manifest).get("music_gain_db", music_gain),
+        music_gain_db=wizard_get(_wizard(manifest), "musicGainDb", music_gain),
         audio_source=audio_source,
         ambient_audio_source=ambient_source,
         audio_approved=None,
-        is_sample_run=test_mode or bool(_wizard(manifest).get("is_sample_run")),
+        is_sample_run=test_mode or bool(wizard_get(_wizard(manifest), "isSampleRun")),
     )
     manifest.notes.append(note)
     save_manifest(manifest)
@@ -2244,11 +3071,11 @@ def _generate_audio_sync(
 @app.post("/api/runs/{run_id}/audio/gain")
 def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
     manifest = _load(run_id)
-    prev = _wizard(manifest).get("music_gain_db")
+    prev = wizard_get(_wizard(manifest), "musicGainDb")
     _set_wizard(manifest, music_gain_db=body.music_gain_db)
     # Reflect gain on music option label data
     wizard = _wizard(manifest)
-    opts = list(wizard.get("audio_options") or [])
+    opts = list(wizard_get(wizard, "audioOptions") or [])
     for opt in opts:
         if opt.get("kind") == "music":
             opt["gain_db"] = body.music_gain_db
@@ -2265,10 +3092,10 @@ def set_music_gain(run_id: str, body: MusicGainBody) -> dict[str, Any]:
 def set_clip_gain(run_id: str, body: ClipGainBody) -> dict[str, Any]:
     """Gesamtlautstärke der kombinierten Seedance-Tonspur (kein getrennter Regen/Kamin)."""
     manifest = _load(run_id)
-    prev = _wizard(manifest).get("clip_gain_db")
+    prev = wizard_get(_wizard(manifest), "clipGainDb")
     _set_wizard(manifest, clip_gain_db=body.clip_gain_db)
     wizard = _wizard(manifest)
-    opts = list(wizard.get("audio_options") or [])
+    opts = list(wizard_get(wizard, "audioOptions") or [])
     for opt in opts:
         if opt.get("kind") == "clip" or opt.get("id") == "clip":
             opt["gain_db"] = body.clip_gain_db
@@ -2286,7 +3113,7 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     manifest = _load(run_id)
     gain = body.music_gain_db
     if gain is None:
-        gain = _wizard(manifest).get("music_gain_db")
+        gain = wizard_get(_wizard(manifest), "musicGainDb")
     if gain is not None:
         _set_wizard(manifest, music_gain_db=float(gain))
     if not body.approved:
@@ -2295,8 +3122,8 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
         save_manifest(manifest)
         return _run_payload(manifest)
 
-    scene_selected = _wizard(manifest).get("scene_selected")
-    saved_gain = _wizard(manifest).get("music_gain_db")
+    scene_selected = wizard_get(_wizard(manifest), "sceneSelected")
+    saved_gain = wizard_get(_wizard(manifest), "musicGainDb")
     _set_wizard(manifest, audio_approved=True, step=4)
     save_manifest(manifest)
 
@@ -2306,7 +3133,9 @@ def approve_audio(run_id: str, body: ApproveBody) -> dict[str, Any]:
     return _spawn_run_job(
         "audio_approve_draft",
         run_id,
-        lambda: _approve_audio_draft_sync(run_id, scene_selected, saved_gain),
+        lambda job_id: _approve_audio_draft_sync(
+            run_id, scene_selected, saved_gain, job_id=job_id
+        ),
     )
 
 
@@ -2314,37 +3143,146 @@ def _approve_audio_draft_sync(
     run_id: str,
     scene_selected: str,
     saved_gain: Any,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
     # Auto-render 30s draft after scene + audio are ready
     try:
+        if job_id:
+            _set_job_progress(
+                job_id,
+                18.5,
+                step="POST …/audio/approve · Loop prüfen",
+                sections={
+                    "warteschlange": 100.0,
+                    "upload": 12.5,
+                    "metadaten": 0.0,
+                },
+                log=False,
+            )
+            _log_pipeline_step(
+                job_id, "_ensure_loop", "running", "Loop prüfen"
+            )
         manifest = _load(run_id)
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
+        run_dir = Path(manifest.run_dir)
         _ensure_loop(
-            Path(manifest.run_dir),
+            run_dir,
             manifest=manifest,
             theme=theme,
-            allow_sample=bool(_wizard(manifest).get("test_mode")),
+            allow_sample=bool(wizard_get(_wizard(manifest), "testMode")),
         )
+        _log_pipeline_step(
+            job_id, "_ensure_loop", "ok", "loop.mp4 bereit"
+        )
+        if job_id:
+            _set_job_progress(
+                job_id,
+                42.5,
+                step="POST …/audio/approve · Clip-Audio extrahieren",
+                sections={
+                    "warteschlange": 100.0,
+                    "upload": 48.5,
+                    "metadaten": 0.0,
+                },
+                log=False,
+            )
+            _log_pipeline_step(
+                job_id,
+                "_extract_clip_audio_if_present",
+                "running",
+                "Clip-Tonspur extrahieren",
+            )
+        # Seedance tonspur must exist before assemble asset_gaps check.
+        extracted = _extract_clip_audio_if_present(run_dir)
+        if extracted:
+            _log_pipeline_step(
+                job_id,
+                "_extract_clip_audio_if_present",
+                "ok",
+                "sfx_clip.wav geschrieben",
+            )
+        else:
+            _log_pipeline_step(
+                job_id,
+                "_extract_clip_audio_if_present",
+                "warn",
+                "keine Tonspur im Clip — Assemble ohne sfx_clip",
+            )
         music_gain = float(
             saved_gain
             if saved_gain is not None
             else (theme.music or {}).get("gain_db", -18)
         )
+        if job_id:
+            _set_job_progress(
+                job_id,
+                68.5,
+                step="POST …/audio/approve · ffmpeg draft_30s",
+                sections={
+                    "warteschlange": 100.0,
+                    "upload": 82.5,
+                    "metadaten": 5.0,
+                },
+                log=False,
+            )
+            _log_pipeline_step(
+                job_id, "build_draft_30s", "running", "30s-Draft assemblieren"
+            )
         result = build_draft_30s(manifest, theme, music_gain_db=music_gain)
         manifest = load_manifest(Path(manifest.run_dir))
         draft = Path(manifest.run_dir) / "preview" / "draft_30s.mp4"
         if draft.exists():
             shutil.copy2(draft, Path(manifest.run_dir) / "preview" / "preview.mp4")
+        _log_pipeline_step(
+            job_id, "build_draft_30s", "ok", "draft_30s.mp4 fertig"
+        )
+        if job_id:
+            _set_job_progress(
+                job_id,
+                92.5,
+                step="POST …/audio/approve · Draft-Metadaten schreiben",
+                sections={
+                    "warteschlange": 100.0,
+                    "upload": 100.0,
+                    "metadaten": 78.5,
+                },
+                log=False,
+            )
+            _log_pipeline_step(
+                job_id, "save_manifest", "running", "Draft-Metadaten schreiben"
+            )
         _set_wizard(
             manifest,
             step=5,
             draft_result=result,
+            draft_error=None,
             audio_approved=True,
             music_gain_db=music_gain,
             scene_selected=scene_selected,
         )
         save_manifest(manifest)
+        _log_pipeline_step(
+            job_id, "save_manifest", "ok", "audio freigegeben, Schritt 5"
+        )
+        if job_id:
+            _set_job_progress(
+                job_id,
+                98.5,
+                step="POST …/audio/approve · Draft freigegeben",
+                sections={
+                    "warteschlange": 100.0,
+                    "upload": 100.0,
+                    "metadaten": 100.0,
+                },
+                log=False,
+            )
     except Exception as exc:  # noqa: BLE001
+        _log_pipeline_step(
+            job_id,
+            "_approve_audio_draft_sync",
+            "error",
+            str(exc),
+        )
         manifest = _load(run_id)
         _set_wizard(
             manifest,
@@ -2368,6 +3306,7 @@ def _ensure_loop(
     theme: Any = None,
     allow_sample: bool = False,
     force: bool = False,
+    scene_id: str | None = None,
 ) -> None:
     loop_path = run_dir / "raw" / "loop.mp4"
     if loop_path.exists() and not force:
@@ -2386,15 +3325,25 @@ def _ensure_loop(
         and hf_configured()
         and not allow_sample
     ):
+        selected = (scene_id or "").strip() or str(
+            wizard_get(_wizard(manifest), "sceneSelected") or ""
+        ).strip()
         hf_generate_loop(
-            manifest, theme, scene_path=scene, force=force, prefer_http=False
+            manifest,
+            theme,
+            scene_path=scene,
+            force=force,
+            prefer_http=False,
+            scene_id=selected or None,
         )
         if loop_path.exists():
+            _ensure_thumbnail_after_clip(run_dir)
             return
     if allow_sample:
         bundled = ROOT / "web" / "public" / "media" / "preview.mp4"
         if bundled.exists():
             shutil.copy2(bundled, loop_path)
+            _ensure_thumbnail_after_clip(run_dir)
             return
     raise FileNotFoundError(
         "Seedance-Videoloop fehlt (raw/loop.mp4). "
@@ -2412,9 +3361,9 @@ def make_draft(run_id: str) -> dict[str, Any]:
     # Fast validation before spawning
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    if not wizard.get("scene_selected"):
+    if not wizard_get(wizard, "sceneSelected"):
         raise HTTPException(400, "Bitte zuerst eine Szene wählen")
-    if wizard.get("audio_approved") is not True:
+    if wizard_get(wizard, "audioApproved") is not True:
         raise HTTPException(400, "Bitte Audio zuerst mit Ja freigeben")
     return _spawn_run_job("draft", run_id, lambda: _make_draft_sync(run_id))
 
@@ -2428,13 +3377,13 @@ def _make_draft_sync(run_id: str) -> dict[str, Any]:
             Path(manifest.run_dir),
             manifest=manifest,
             theme=theme,
-            allow_sample=bool(wizard.get("test_mode")),
+            allow_sample=bool(wizard_get(wizard, "testMode")),
         )
         result = build_draft_30s(
             manifest,
             theme,
             music_gain_db=float(wizard["music_gain_db"])
-            if wizard.get("music_gain_db") is not None
+            if wizard_get(wizard, "musicGainDb") is not None
             else None,
         )
     except Exception as exc:  # noqa: BLE001
@@ -2511,7 +3460,7 @@ def make_final_loop(run_id: str) -> dict[str, Any]:
     """1080p final-loop (async job — poll GET /api/jobs/{id})."""
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    if wizard.get("preview_approved") is not True:
+    if wizard_get(wizard, "previewApproved") is not True:
         raise HTTPException(400, "30s-Draft zuerst freigeben")
     _require_draft_qc_for_1080p(manifest)
     return _spawn_run_job("final_loop", run_id, lambda: _make_final_loop_sync(run_id))
@@ -2524,7 +3473,7 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
     wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
     # Default: Higgsfield Seedance finalize-draft (1080p); FFmpeg stretch is fallback.
-    mode = wizard.get("finalize_mode") or "higgsfield_same_draft"
+    mode = wizard_get(wizard, "finalizeMode") or "higgsfield_same_draft"
     if mode not in ("higgsfield_same_draft", "local_ffmpeg_1080p"):
         mode = "higgsfield_same_draft"
     try:
@@ -2532,13 +3481,13 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
             Path(manifest.run_dir),
             manifest=manifest,
             theme=theme,
-            allow_sample=bool(wizard.get("test_mode")),
+            allow_sample=bool(wizard_get(wizard, "testMode")),
         )
         result = build_final_loop(
             manifest,
             theme,
             music_gain_db=float(wizard["music_gain_db"])
-            if wizard.get("music_gain_db") is not None
+            if wizard_get(wizard, "musicGainDb") is not None
             else None,
             finalize_mode=mode,
         )
@@ -2616,7 +3565,10 @@ def _generate_higgsfield_sync(
         manifest,
         is_sample_run=False,
         test_mode=False,
-        step=max(int(_wizard(manifest).get("step") or 3), 3),
+        step=max(
+            int(wizard_get(_wizard(manifest), "step", 1) or 1),
+            step_floor("afterScenes"),
+        ),
         higgsfield_transport=hf_last_transport(),
     )
     write_provenance_sidecar(manifest)
@@ -2693,7 +3645,10 @@ def generate_thumbnails(run_id: str) -> dict[str, Any]:
         manifest,
         thumbnail_options=thumbs,
         thumbnail_selected="thumb-1",
-        step=max(int(_wizard(manifest).get("step") or 7), 7),
+        step=max(
+            int(wizard_get(_wizard(manifest), "step", 1) or 1),
+            step_floor("afterThumbnails"),
+        ),
     )
     save_manifest(manifest)
     return _run_payload(manifest)
@@ -2703,7 +3658,7 @@ def generate_thumbnails(run_id: str) -> dict[str, Any]:
 def select_thumbnail(run_id: str, body: SelectBody) -> dict[str, Any]:
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    options = wizard.get("thumbnail_options") or []
+    options = wizard_get(wizard, "thumbnailOptions") or []
     match = next((o for o in options if o.get("id") == body.option_id), None)
     if not match:
         raise HTTPException(400, "Unknown thumbnail option")
@@ -2816,20 +3771,31 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
         def on_progress(percent: int, step: str) -> None:
             # Keep pipeline gates as floor; map build_full 0–100 into 60–99
             mapped = 60 + int(round(max(0, min(100, percent)) * 0.39))
-            _set_job_progress(job_id, mapped, step=step)
+            _set_job_progress(
+                job_id, mapped, step=_concrete_full_progress_step(step)
+            )
 
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-        _set_job_progress(job_id, 65, step="Final-Mix läuft — Audio-Bett")
+        _set_job_progress(
+            job_id,
+            65,
+            step=_concrete_full_progress_step(
+                "Final-Mix — Audio-Bett (ffmpeg mix_ambient_audio)"
+            ),
+        )
         result = build_full(
             manifest, theme, minutes=minutes, on_progress=on_progress
         )
-        _set_job_progress(job_id, 100, step="Langvideo fertig")
+        _set_job_progress(job_id, 100, step="POST …/full · ok — Langvideo fertig")
         with _JOBS_LOCK:
             JOBS[job_id]["status"] = "completed"
             JOBS[job_id]["result"] = result
-            JOBS[job_id]["progress"] = 100
-            JOBS[job_id]["progress_percent"] = 100
-            JOBS[job_id]["progress_step"] = "Langvideo fertig"
+            JOBS[job_id]["progress"] = 100.0
+            JOBS[job_id]["progress_percent"] = 100.0
+            JOBS[job_id]["progress_sections"] = _default_progress_sections(
+                "completed", overall=100.0
+            )
+            JOBS[job_id]["progress_step"] = "POST …/full · ok — Langvideo fertig"
         manifest = load_manifest(ROOT / "runs" / run_id)
         # Ensure package copy (title/description from topic) after full
         theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
@@ -2853,9 +3819,9 @@ def _full_worker(run_id: str, job_id: str, minutes: int) -> None:
 def make_full(run_id: str) -> dict[str, Any]:
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    if wizard.get("preview_approved") is not True:
+    if wizard_get(wizard, "previewApproved") is not True:
         raise HTTPException(400, "Vorschau zuerst freigeben")
-    if wizard.get("loop_final_approved") is not True:
+    if wizard_get(wizard, "loopFinalApproved") is not True:
         raise HTTPException(
             400,
             "Final-Loop (1080p) zuerst prüfen und freigeben — erst dann Langvideo",
@@ -2866,15 +3832,15 @@ def make_full(run_id: str) -> dict[str, Any]:
         manifest,
         "draft",
         paths=draft_binding_paths(run_dir),
-        music_gain_db=wizard.get("music_gain_db"),
-        clip_gain_db=wizard.get("clip_gain_db"),
+        music_gain_db=wizard_get(wizard, "musicGainDb"),
+        clip_gain_db=wizard_get(wizard, "clipGainDb"),
     )
     ok_f, reasons_f = binding_still_valid(
         manifest,
         "final_loop",
         paths=final_loop_binding_paths(run_dir),
-        music_gain_db=wizard.get("music_gain_db"),
-        clip_gain_db=wizard.get("clip_gain_db"),
+        music_gain_db=wizard_get(wizard, "musicGainDb"),
+        clip_gain_db=wizard_get(wizard, "clipGainDb"),
     )
     if not ok_d or not ok_f:
         raise HTTPException(
@@ -2885,6 +3851,7 @@ def make_full(run_id: str) -> dict[str, Any]:
     minutes = manifest.duration_minutes or FULL_MINUTES_DEFAULT
     job_id = str(uuid.uuid4())
     base_pct, base_label = _pipeline_base_progress(manifest)
+    base_pct_f = _clamp_progress_pct(base_pct)
     with _JOBS_LOCK:
         JOBS[job_id] = {
             "id": job_id,
@@ -2893,8 +3860,11 @@ def make_full(run_id: str) -> dict[str, Any]:
             "status": "queued",
             "minutes": minutes,
             "created_at": _now(),
-            "progress": base_pct,
-            "progress_percent": base_pct,
+            "progress": base_pct_f,
+            "progress_percent": base_pct_f,
+            "progress_sections": _default_progress_sections(
+                "queued", overall=base_pct_f
+            ),
             "progress_step": base_label,
             "step": base_label,
         }
@@ -2934,7 +3904,7 @@ def get_job(job_id: str) -> dict[str, Any]:
     if pct is None:
         kind_pct, kind_step = _job_kind_steps(kind, status)
         if status == "failed":
-            pct = int(out.get("progress") or 0)
+            pct = _clamp_progress_pct(out.get("progress") or 0)
             step = out.get("progress_step") or out.get("step") or kind_step
         else:
             pct = kind_pct
@@ -2943,11 +3913,21 @@ def get_job(job_id: str) -> dict[str, Any]:
         out["progress_percent"] = pct
         out["progress_step"] = step
     else:
-        out["progress"] = int(pct)
-        out["progress_percent"] = int(pct)
+        pct = _clamp_progress_pct(pct)
+        out["progress"] = pct
+        out["progress_percent"] = pct
         if not out.get("progress_step"):
             _, kind_step = _job_kind_steps(kind, status)
             out["progress_step"] = out.get("step") or kind_step or status
+
+    if not isinstance(out.get("progress_sections"), dict):
+        out["progress_sections"] = _default_progress_sections(
+            status, overall=out.get("progress_percent")
+        )
+    else:
+        out["progress_sections"] = _normalize_progress_sections(
+            out.get("progress_sections")
+        )
 
     # For Langvideo: blend in pipeline gates from the run when progress is low
     if out.get("kind") == "full" and out.get("run_id") and status in {
@@ -2957,12 +3937,28 @@ def get_job(job_id: str) -> dict[str, Any]:
         try:
             manifest = _load(str(out["run_id"]))
             base_pct, base_label = _pipeline_base_progress(manifest)
-            if int(out.get("progress_percent") or 0) < base_pct:
-                out["progress"] = base_pct
-                out["progress_percent"] = base_pct
+            if float(out.get("progress_percent") or 0) < float(base_pct):
+                out["progress"] = _clamp_progress_pct(base_pct)
+                out["progress_percent"] = _clamp_progress_pct(base_pct)
                 out["progress_step"] = base_label
+                out["progress_sections"] = _default_progress_sections(
+                    status, overall=out["progress_percent"]
+                )
         except Exception:  # noqa: BLE001
             pass
+
+    # Refresh wall-clock ETA on every poll so Restzeit keeps moving.
+    if status in {"queued", "running"}:
+        _apply_eta_to_job(out)
+    elif status == "completed":
+        out["eta_seconds"] = 0.0
+        if out.get("elapsed_seconds") is None:
+            eta = _compute_job_eta(
+                started_at=out.get("started_at") or out.get("created_at"),
+                percent=100,
+            )
+            out["elapsed_seconds"] = eta["elapsed_seconds"]
+            out["eta_total_seconds"] = eta["eta_total_seconds"]
     return out
 
 
@@ -2970,8 +3966,8 @@ def get_job(job_id: str) -> dict[str, Any]:
 def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
     manifest = _load(run_id)
     wizard = _wizard(manifest)
-    is_sample = bool(wizard.get("is_sample_run"))
-    allowed = bool(wizard.get("allow_sample_export")) or allow_sample
+    is_sample = bool(wizard_get(wizard, "isSampleRun"))
+    allowed = bool(wizard_get(wizard, "allowSampleExport")) or allow_sample
     if is_sample and not allowed:
         raise HTTPException(
             403,
@@ -3031,8 +4027,8 @@ def get_output(run_id: str, allow_sample: bool = False) -> dict[str, Any]:
         "files": files,
         "published": False,
         "is_sample": is_sample,
-        "thumbnail_options": wizard.get("thumbnail_options") or [],
-        "thumbnail_selected": wizard.get("thumbnail_selected"),
+        "thumbnail_options": wizard_get(wizard, "thumbnailOptions") or [],
+        "thumbnail_selected": wizard_get(wizard, "thumbnailSelected"),
         "note": note,
     }
 
@@ -3269,7 +4265,7 @@ def youtube_publish(
     manifest = _load(run_id)
     run_dir = Path(manifest.run_dir)
     wizard = _wizard(manifest)
-    if not wizard.get("youtube_publish_approved"):
+    if not wizard_get(wizard, "youtubePublishApproved"):
         raise HTTPException(
             400,
             "Upload-Freigabe nicht gesetzt — Ja/Nein in Schritt 7 bestätigen.",
@@ -3342,8 +4338,8 @@ def youtube_publish(
         run_id=run_id,
         status="queued",
         confirmed=True,
-        existing_video_id=wizard.get("youtube_video_id"),
-        existing_url=wizard.get("youtube_url"),
+        existing_video_id=wizard_get(wizard, "youtubeVideoId"),
+        existing_url=wizard_get(wizard, "youtubeUrl"),
         meta={
             "run_dir": str(run_dir),
             "quality": video_meta.get("quality"),
@@ -3568,15 +4564,15 @@ def publish_status(run_id: str) -> dict[str, Any]:
     wizard = _wizard(manifest)
     rows = {r["target"]: r for r in loop_db.list_publish_targets(run_id)}
     # Mirror YouTube wizard flags into the map if DB row missing
-    if "youtube" not in rows and wizard.get("youtube_publish_approved"):
+    if "youtube" not in rows and wizard_get(wizard, "youtubePublishApproved"):
         rows["youtube"] = {
             "target": "youtube",
             "approved": True,
             "publish_status": (
-                "published" if wizard.get("youtube_video_id") else "validated"
+                "published" if wizard_get(wizard, "youtubeVideoId") else "validated"
             ),
-            "external_id": wizard.get("youtube_video_id"),
-            "external_url": wizard.get("youtube_url"),
+            "external_id": wizard_get(wizard, "youtubeVideoId"),
+            "external_url": wizard_get(wizard, "youtubeUrl"),
         }
     platforms = []
     cfg = _platform_config_status()

@@ -1,0 +1,89 @@
+{
+  "topic": "Beruhigende Nachtlandschaft",
+  "duration_minutes": 60,
+  "steps": [
+    {
+      "id": "scene",
+      "tool": "generate_image",
+      "model": "soul_cinematic",
+      "prompt": "Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillgelegter See unter einem klaren Nachthimmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Zarte Lichtstrahlen durch die Wolken. Genau ein Ankerobjekt (verbindlich): Ruhiger See mit sanften Wellen — klar erkennbar, ruhige Komposition. Die Kamera zeigt Leicht erhöhte Sicht auf den See. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "prompt_file": "meta/scene_prompt.txt",
+      "save_as": "raw/scene_still.png"
+    },
+    {
+      "id": "loop",
+      "tool": "generate_video",
+      "model": "seedance_2_5",
+      "http_model": "bytedance/seedance-2.5/image-to-video",
+      "mode": "omni_reference",
+      "start_image": "raw/scene_still.png",
+      "end_image": "raw/scene_still.png",
+      "medias_role": "start_image",
+      "prompt": "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen auf der Wasseroberfläche bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Weiches, durchgehendes Plätschern des Wassers; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.",
+      "prompt_file": "meta/seedance_prompt.txt",
+      "duration": 5,
+      "draft": true,
+      "resolution_draft": "480p",
+      "resolution_preview_legacy": "480p",
+      "resolution_full": "1080p",
+      "finalize_http_model": "bytedance/seedance-2.5/finalize-draft",
+      "generate_audio": true,
+      "save_as": "raw/loop.mp4",
+      "save_request_id_as": "meta/seedance_draft_request_id.txt"
+    },
+    {
+      "id": "sfx",
+      "tool": "extract_audio from raw/loop.mp4 (Seedance soundtrack)",
+      "fallback": "optional local sample beds — no Epidemic",
+      "save_as": "raw/sfx_clip.wav"
+    },
+    {
+      "id": "music",
+      "tool": "pipeline.music_gen (3min lavfi aevalsrc pad + afade)",
+      "save_as": "raw/music_bed.wav",
+      "seconds": 180.0,
+      "note": "Not proven seamless until music_seam_check / mix review"
+    },
+    {
+      "id": "ffmpeg_preview",
+      "tool": "ffmpeg 30s draft assembled FROM the ~5s loop (≥2× seam check)",
+      "save_as": "preview/draft_30s.mp4",
+      "note": "Distinct from the 5s Seedance raw clip"
+    },
+    {
+      "id": "thumbnail",
+      "tool": "Higgsfield image from scene reference (or local copy/ffmpeg until generate)",
+      "prompt": "Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ruhiger See mit sanften Wellen) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.",
+      "prompt_file": "meta/thumbnail_prompt.txt",
+      "save_as": "raw/thumbnail.png",
+      "note": "Loop-Entscheidung: ohne Text; Parameter Start/Ende/Dauer/Ton separat"
+    },
+    {
+      "id": "package_copy",
+      "tool": "theme.title_de / theme.description_de via write_package_copy — not OpenRouter",
+      "save_as": [
+        "out/title.txt",
+        "out/description.txt"
+      ]
+    }
+  ],
+  "notes": [
+    "Plan + optional HTTP-Worker (pipeline.higgsfield). MCP alone ≠ unattended run.",
+    "For higgsfield_same_draft: draft:true (480p), store request_id, then finalize-draft at 1080p.",
+    "Do not re-generate if raw files already exist with matching provenance — saves credits.",
+    "Never publish to YouTube from this pipeline."
+  ],
+  "execution": {
+    "higgsfield_backend": true,
+    "higgsfield_module": "pipeline.higgsfield",
+    "cli": "sleep-video generate --run <dir>",
+    "api": "POST /api/runs/{id}/generate",
+    "openrouter_examples": true,
+    "music_gen": true,
+    "ffmpeg": true,
+    "notes": [
+      "MCP-Plan allein belegt keinen automatischen Lauf.",
+      "Worker nutzt offizielle HTTP-API (submit/poll/download/finalize)."
+    ]
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "source": "openrouter",
+  "theme_id": "beruhigender-schlaf",
+  "slots": {
+    "thema": "Beruhigende Nachtlandschaft",
+    "schauplatz": "Stillgelegter See unter einem klaren Nachthimmel",
+    "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen",
+    "licht": "Zarte Lichtstrahlen durch die Wolken",
+    "motiv": "Ruhiger See mit sanften Wellen",
+    "perspektive": "Leicht erhöhte Sicht auf den See",
+    "bewegte_elemente": "Sanfte Wellenbewegungen auf der Wasseroberfläche",
+    "geraeusche": "Weiches, durchgehendes Plätschern des Wassers",
+    "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+    "keywords": "Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik, Gedankenkarussell, Einschlafmusik"
+  },
+  "window_setup": false,
+  "research_signals": {
+    "ok": true,
+    "keywords": [
+      "Beruhigender Schlaf",
+      "Frequenzen",
+      "Schlafmusik",
+      "Tiefschlaf",
+      "Wellen",
+      "Delta",
+      "Einschlafmeditation",
+      "Entspannungsmusik",
+      "Gedankenkarussell",
+      "Einschlafmusik"
+    ],
+    "title_phrases": [
+      "Schlafmusik 3Hz Delta Wellen für tiefe Erholung",
+      "Delta Wellen Schlafmusik für Tiefschlaf",
+      "Einschlafhilfe bei Grübeln & Gedankenkarussell"
+    ],
+    "top_titles": [
+      "Einschlafmusik mit Meeresrauschen und Naturgeräusche - Entspannungsmusik",
+      "Schlafmusik 3Hz Delta Wellen für tiefe Erholung | Tiefschlaf Frequenzen",
+      "Einschlafmeditation zum Beruhigen des Nervensystems ✨ mit heilsamen 528Hz Frequenzen & Schlussmantra",
+      "Delta Wellen Schlafmusik für Tiefschlaf - Frequenzen zum Einschlafen & Durchschlafen",
+      "Einschlafhilfe bei Grübeln & Gedankenkarussell: Loslassen & Ruhe finden (Hypnose & Meditation)"
+    ],
+    "competition_label": "hoch",
+    "competition_0_100": 79,
+    "query": "Beruhigender Schlaf",
+    "seedance_hint": "Keywords: Beruhigender Schlaf, Frequenzen, Schlafmusik, Tiefschlaf, Wellen, Delta, Einschlafmeditation, Entspannungsmusik. erfolgreiche Titel-Begriffe: Schlafmusik 3Hz Delta Wellen für tiefe Erholung; Delta Wellen Schlafmusik für Tiefschlaf; Einschlafhilfe bei Grübeln & Gedankenkarussell. Wettbewerb: hoch.",
+    "meta_keywords": [
+      "Beruhigender Schlaf",
+      "Frequenzen",
+      "Schlafmusik",
+      "Tiefschlaf",
+      "Wellen",
+      "Delta",
+      "Einschlafmeditation",
+      "Entspannungsmusik",
+      "Gedankenkarussell",
+      "Einschlafmusik"
+    ]
+  },
+  "templates_used": true,
+  "creator_rules_embedded": true,
+  "hard_rules_enforced": true,
+  "hard_rules": {
+    "scene": {
+      "ok": true,
+      "missing": []
+    },
+    "seedance": {
+      "ok": true,
+      "missing": []
+    },
+    "thumbnail": {
+      "ok": true,
+      "missing": []
+    },
+    "ok": true
+  },
+  "llm_slots": true,
+  "notes": [
+    "Slot-Werte und ggf. Thema/Look stammen von OpenRouter (frei aus Regeln).",
+    "Creator-Regeln hart verdrahtet (16:9, 1 Anker, keine Menschen, starkes Still, Start=Ende, Draft 480p, Seedance-Ton szenebezogen + Musik separat, Thumbnail-Text 2–4 Wörter; keine Fensterregel).",
+    "Widersprüche in Licht/Ton/Bewegung nur gestrichen — keine Ersatz-Szenen injiziert.",
+    "Kein YAML-/Theme-Prompt-Fallback.",
+    "Negativliste aus letztem Review: 2 Hinweis(e).",
+    "YouTube-Recherche steuert Seedance-Atmosphäre und Meta-Keywords (10 Keywords)."
+  ],
+  "files": {
+    "scene": "meta\\scene_prompt.txt",
+    "seedance": "meta\\seedance_prompt.txt",
+    "thumbnail": "meta\\thumbnail_prompt.txt"
+  },
+  "creator_system_rules": "Creator-Regeln (verbindlich, nicht abschwächen):\n1) Format immer 16:9.\n2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.\n   Nichts erfinden, was der gewählte Schauplatz nicht trägt.\n3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:\n   dann innen warm/geborgen, außen kühleres Wetter/Licht.\n   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.\n4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).\n5) Keine Personen / keine Menschen im Bild.\n6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.\n7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,\n   durchgehende Bewegung; Kamera fast fest (höchstens minimaler Push-in);\n   kein Schwenk, kein Schnitt.\n8) Seedance zuerst Draft 480p; Finalisierung später 1080p.\n9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.\n10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.\n    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,\n    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.\n11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;\n    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);\n    sonst textfrei.\n12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche\n    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.",
+  "generation_system_prompt": "Du planst Prompts für Loop-Ambient-/Schlafvideos.\nAntworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:\ntopic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.\nSlot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte\n(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.\nErfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.\n\nCreator-Regeln (verbindlich, nicht abschwächen):\n1) Format immer 16:9.\n2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.\n   Nichts erfinden, was der gewählte Schauplatz nicht trägt.\n3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:\n   dann innen warm/geborgen, außen kühleres Wetter/Licht.\n   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.\n4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).\n5) Keine Personen / keine Menschen im Bild.\n6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.\n7) Animation: Startbild = Endbild (gleiche Komposition); erkennbare, langsame,\n   durchgehende Bewegung; Kamera fast fest (höchstens minimaler Push-in);\n   kein Schwenk, kein Schnitt.\n8) Seedance zuerst Draft 480p; Finalisierung später 1080p.\n9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.\n10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.\n    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,\n    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.\n11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;\n    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);\n    sonst textfrei.\n12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche\n    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.\n\nKontext:\n- Nische: Ambient Sleep\n- Nischen-Hinweis: Beruhigende Nachtlandschaft für entspannende Momente.\n- Zielgruppe: Menschen, die Entspannung oder Schlaf suchen\n\nYouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,\nnie als Overlay-Text, keine neuen Schnitte, Startbild bleibt Endbild.\n\nNegativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:\n1) Die Geräusche sind ebenfalls gut gewählt, jedoch könnte die Beschreibung der Umgebungsgeräusche präziser sein.\n2) Es gibt keine Widersprüche zwischen den Elementen, aber die Ankerbeschreibung könnte konkreter sein.\n",
+  "avoid_notes": [
+    "Die Geräusche sind ebenfalls gut gewählt, jedoch könnte die Beschreibung der Umgebungsgeräusche präziser sein.",
+    "Es gibt keine Widersprüche zwischen den Elementen, aber die Ankerbeschreibung könnte konkreter sein."
+  ],
+  "niche_context": {
+    "niche_id": "ambient_sleep",
+    "niche_label": "Ambient Sleep",
+    "niche_notes": "Beruhigende Nachtlandschaft für entspannende Momente.",
+    "audience": "Menschen, die Entspannung oder Schlaf suchen"
+  },
+  "prompt_review": {
+    "ok": true,
+    "passed": false,
+    "verdict": "Es gibt Widersprüche zwischen Licht und Schauplatz.",
+    "notes": [
+      "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.",
+      "Der Schauplatz ist ein Stillgelegter See, was keine Wolken impliziert.",
+      "Die Beschreibung des Lichts passt nicht zur ruhigen Nachtlandschaft.",
+      "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre.",
+      "Die anderen Elemente scheinen gut zusammenzupassen."
+    ],
+    "model": "openai/gpt-4o-mini",
+    "error": null,
+    "usage": {
+      "prompt_tokens": 1212,
+      "completion_tokens": 123,
+      "total_tokens": 1335,
+      "cost": 0.0002556,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0002556,
+        "upstream_inference_prompt_cost": 0.0001818,
+        "upstream_inference_completions_cost": 7.38e-05
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  },
+  "prompt_pipeline_log": "meta\\prompt_pipeline_log.txt",
+  "avoid_notes_for_next_pass": [
+    "Es gibt Widersprüche zwischen Licht und Schauplatz.",
+    "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.",
+    "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre."
+  ]
+}

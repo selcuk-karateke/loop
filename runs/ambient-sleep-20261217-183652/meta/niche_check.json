@@ -1,0 +1,24 @@
+{
+  "ok": false,
+  "topic": "Ambient Sleep",
+  "matched_niche_id": null,
+  "matched_label_de": null,
+  "match_score": 0,
+  "recommended_niche_id": "rain_fireplace",
+  "recommended_label_de": "Regen + Kamin",
+  "recommended_topic": "Regen am Fenster und Kaminfeuer zum Schlafen",
+  "recommended_look": "Warme Kabine innen, großes Fenster mit Regentropfen, Kaminfeuer, eine dampfende Tasse als Anker, keine Personen",
+  "keywords_suggested": [
+    "fireplace ambience",
+    "rain sounds for sleeping",
+    "rain on window",
+    "autumn ambience",
+    "regen kamin",
+    "regen am fenster"
+  ],
+  "warnings": [
+    "Kein Katalog-Match — Default „Regen + Kamin“. Live-Bewertung vor dem Run prüfen."
+  ],
+  "traps": [],
+  "source": "niche_catalog_v1"
+}

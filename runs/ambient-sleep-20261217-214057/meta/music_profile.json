@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "topic": "Beruhigende Nachtlandschaft",
+  "seed": "ambient-sleep-20261217-214057",
+  "root_hz": 246.94,
+  "root_name": "B3",
+  "mode": "major",
+  "intervals": [
+    1.0,
+    1.25,
+    1.5,
+    2.0
+  ],
+  "detune_cents": 3,
+  "gain_scale": 0.35000000000000003,
+  "brightness": 0.7,
+  "label": "B3 · major",
+  "fingerprint": "7:6:0:3:0.350:0.70",
+  "ui_label": "Klavier-Layer (B3 · major)"
+}

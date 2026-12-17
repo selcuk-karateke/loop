@@ -15,26 +15,79 @@ from .models import Theme
 
 _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 
-# Verbindliche Creator-Regeln — Fensterregel nur bei Innen-/Fenster-Setup.
+# Neutrale Creator-Regeln — keine Szenen-Beispiele, keine festen Defaults.
 CREATOR_SYSTEM_RULES = """\
-Feste Creator-Regeln (verbindlich, nicht abschwächen):
+Creator-Regeln (verbindlich, nicht abschwächen):
 1) Format immer 16:9.
-2) Fensterregel nur wenn die Szene Innenraum + Fenster/Außenblick hat:
-   innen warm und geborgen, außen kälteres Wetter/Licht — klarer Kontrast.
-   Reine Außenlandschaften: Fensterregel weglassen.
-3) Genau ein klares Ankerobjekt als zentrales Motiv (erkennbar auch klein).
-4) Keine Personen / keine Menschen im Bild.
-5) Starkes Still: ruhige, klare Komposition ohne Unruhe, starke Lesbarkeit des Motivs.
-6) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).
-7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.
-8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-9) Thumbnail: enger Ausschnitt, ruhigere/gedämpfte Farben, klares Anker-Fokus;
-    Wärme ja ohne Neon; Text optional (wenn Text: 2–4 Wörter, gut lesbar).
-10) Umgebungston: nur weiches, durchgehendes Ambient — aus der Szene abgeleitet
-    (nicht feste Regen-/Kamin-Defaults). Verboten: Holzhacken, Schläge,
-    Impulsgeräusche, Schritte, Stimmen, Türknallen, metallische Hits —
-    gleichmäßiger Pegel ohne abrupte Transienten.
+2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.
+   Nichts erfinden, was der gewählte Schauplatz nicht trägt.
+3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:
+   dann innen warm/geborgen, außen kühleres Wetter/Licht.
+   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.
+4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).
+5) Keine Personen / keine Menschen im Bild.
+6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.
+7) Animation / geschlossener Loop (technisch verbindlich): Frame 0 und der
+   letzte Frame müssen dieselbe Komposition, Kameraposition und Objektlage
+   zeigen — der Clip muss nahtlos in sich selbst übergehen (Ende→Anfang ohne
+   Sprung). Erkennbare, langsame, durchgehende Bewegung; Kamera fast fest;
+   kein Schwenk, kein Schnitt.
+8) Seedance zuerst Draft 480p; Finalisierung später 1080p.
+9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
+10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.
+    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
+    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.
+11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;
+    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);
+    sonst textfrei.
+12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche
+    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.
 """
+
+
+def build_prompt_generation_system(
+    *,
+    niche_label: str = "",
+    niche_notes: str = "",
+    audience: str = "",
+    avoid_notes: list[str] | None = None,
+) -> str:
+    """
+    System-Prompt für Slot-/Prompt-Generierung: nur Regeln + Kontext + Negativliste.
+    Keine vorgefertigten Szenen- oder Beispielsätze.
+    """
+    niche_label = (niche_label or "").strip()
+    niche_notes = (niche_notes or "").strip()
+    audience = (audience or "").strip() or "Menschen, die Entspannung oder Schlaf suchen"
+    avoids = [str(n).strip() for n in (avoid_notes or []) if str(n).strip()]
+
+    parts = [
+        "Du planst Prompts für Loop-Ambient-/Schlafvideos.",
+        "Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:",
+        "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.",
+        "Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte",
+        "(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.",
+        "Erfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.",
+        "",
+        CREATOR_SYSTEM_RULES.strip(),
+        "",
+        "Kontext:",
+        f"- Nische: {niche_label or '—'}",
+        f"- Nischen-Hinweis: {niche_notes or '—'}",
+        f"- Zielgruppe: {audience}",
+        "",
+        "YouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,",
+        "nie als Overlay-Text, keine neuen Schnitte; Frame 0 = letzter Frame "
+        "(geschlossener Loop, Ende geht ohne Sprung in den Anfang).",
+    ]
+    if avoids:
+        parts.append("")
+        parts.append(
+            "Negativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:"
+        )
+        for i, note in enumerate(avoids[:8], 1):
+            parts.append(f"{i}) {note}")
+    return "\n".join(parts).strip() + "\n"
 
 # Indoor / window cues — Fensterregel only when these appear in slots/text.
 _WINDOW_SETUP_MARKERS = (
@@ -78,9 +131,9 @@ HARD_RULE_CHECKS: list[tuple[str, tuple[str, ...]]] = [
 
 SOFT_AMBIENCE_AUDIO_RULE = (
     "Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, "
-    "abgeleitet aus der Szene — {geraeusche}; White-Noise-ähnlich und schlaftauglich. "
-    "Verboten: Holzhacken, Axt-/Schlaggeräusche, knackende Hartholz-Impuls-Hits, "
-    "Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. "
+    "abgeleitet aus dem Schauplatz — {geraeusche}; gleichmäßig und schlaftauglich. "
+    "Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, "
+    "Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. "
     "Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten."
 )
 
@@ -88,7 +141,8 @@ SOFT_AMBIENCE_AUDIO_RULE = (
 SEEDANCE_RESEARCH_APPENDIX = (
     " YouTube-Markt (Recherche): {research_hint} "
     "Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — "
-    "kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild."
+    "kein Text im Bild, keine neuen Schnitte; Frame 0 = letzter Frame "
+    "(geschlossener Loop, Ende→Anfang ohne Sprung)."
 )
 
 PROMPT_FILES = {
@@ -174,12 +228,16 @@ def seedance_template(*, window_setup: bool) -> str:
         "Genau ein Ankerobjekt bleibt zentral und stabil. "
         "Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. "
         "Keine Personen, keine Menschen. "
-        "Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; "
-        "die Szene kehrt fließend zur Ausgangskomposition zurück — "
-        "geeignet für saubere Loop-Übergänge ohne Geisterbild. "
+        "TECHNISCHE LOOP-VORGABE (verbindlich, nicht abschwächen): "
+        "Das Referenzbild ist zugleich Start- und Endbild. "
+        "Frame 0 und der letzte Frame müssen dieselbe Komposition, Kameraposition, "
+        "Perspektive und Objektlage zeigen (visuell austauschbar). "
+        "Bewegung der Elemente ist zyklisch oder kehrt zur Startlage zurück, "
+        "sodass der Clip als geschlossene Schleife ohne Sprung Ende→Anfang "
+        "abspielbar ist — kein Geisterbild, kein Schnitt, kein Drift der Architektur. "
         "Erkennbare Bewegung ist Pflicht (kein Standbild): {bewegte_elemente} "
         "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer "
-        "(nur szenenpassend — z. B. Wellen, Blätter, Dampf, Wolken oder Glut, nie erzwingen). "
+        "(nur was der Schauplatz trägt — nichts Fremdes erzwingen). "
         "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
         "Draft-Vorschau in 480p; Finalisierung später auf 1080p. "
         + SOFT_AMBIENCE_AUDIO_RULE
@@ -215,114 +273,84 @@ THUMBNAIL_TEMPLATE = thumbnail_template(window_setup=True)
 HARD_RULE_APPENDIX = hard_rule_appendix(window_setup=True)
 
 
+def _strip_unanchored_tokens(text: str, drop: tuple[str, ...]) -> str:
+    """Remove whole-word-ish contradiction tokens; do not invent replacement scenes."""
+    out = text or ""
+    for token in drop:
+        out = re.sub(
+            rf"(?i)(^|[\s,/;+&\-]+|{re.escape(' und ')}){re.escape(token)}"
+            rf"($|[\s,/;+&\-]+|{re.escape(' und ')})",
+            lambda m: " " if m.group(1) and m.group(2) else (m.group(1) or m.group(2) or " "),
+            out,
+        )
+    out = re.sub(r"\s{2,}", " ", out)
+    out = re.sub(r"\s*,\s*,+", ", ", out)
+    out = re.sub(r"^\s*,\s*|\s*,\s*$", "", out)
+    out = re.sub(r"(?i)^\s*und\s+|\s+und\s*$", "", out)
+    return out.strip(" ,;/-")
+
+
 def reconcile_slots_to_scene(slots: dict[str, str]) -> dict[str, str]:
     """
-    Align licht / geraeusche / bewegte_elemente with schauplatz+motiv.
-    Drops fixed Regen-/Kamin-/Wolken-Lichtstrahl-Defaults when the scene
-    does not support them.
+    Strip clear contradictions between Schauplatz and licht/bewegung/ton.
+    Never injects replacement scene phrases (no fixed defaults).
     """
     out = dict(slots)
-    # Place/setting only — do not include licht/bewegung/audio (often the dirty defaults).
     scene = _slot_blob(out)
-    licht = _fold_rules(out.get("licht") or "")
-    ger = _fold_rules(out.get("geraeusche") or "")
-    beweg = _fold_rules(out.get("bewegte_elemente") or "")
+    licht = out.get("licht") or ""
+    ger = out.get("geraeusche") or ""
+    beweg = out.get("bewegte_elemente") or ""
 
     has_rain = any(x in scene for x in ("regen", "regentropfen", "niesel"))
     has_fire = any(
         x in scene for x in ("kamin", "feuer", "flamme", "glut", "fireplace")
     )
-    has_water = any(
-        x in scene
-        for x in ("see", "meer", "wasser", "welle", "kueste", "fluss", "lake", "ocean")
+    has_clouds_in_scene = any(
+        x in scene for x in ("wolke", "bewoelkt", "nebel", "nebelschwaden")
     )
     has_stars = any(
         x in scene for x in ("stern", "starfield", "starry", "milchstrasse")
     )
-    has_clouds_in_scene = any(
-        x in scene for x in ("wolke", "bewoelkt", "nebel", "nebelschwaden")
-    )
-    clear_night = has_stars and (
-        "sternklar" in scene
-        or "sterneklar" in scene
-        or "klarer himmel" in scene
-        or "clear night" in scene
-        or (has_stars and not has_clouds_in_scene and not has_rain)
-    )
+    clear_night = has_stars and not has_clouds_in_scene and not has_rain
 
-    # Licht: no “rays through clouds” on a clear starry night
-    if clear_night and not has_clouds_in_scene:
-        if "wolke" in licht or "lichtstrahl" in licht:
-            out["licht"] = "Klares Sternenlicht und sanftes Mondlicht"
-    elif has_stars and not has_clouds_in_scene and ("wolke" in licht):
-        out["licht"] = "Sanftes Sternenlicht und Mondschein"
-
-    # Bewegung: no forced clouds on clear night; keep water motion
-    if clear_night and not has_clouds_in_scene and "wolke" in beweg:
-        if has_water:
-            out["bewegte_elemente"] = (
-                "Sanfte Wellen und schimmernde Sternenreflexe auf dem Wasser"
+    # Drop cloud/ray wording when the place itself has no clouds.
+    if clear_night or (has_stars and not has_clouds_in_scene):
+        licht_f = _fold_rules(licht)
+        if "wolke" in licht_f or "lichtstrahl" in licht_f:
+            cleaned = _strip_unanchored_tokens(
+                licht,
+                ("Wolken", "wolken", "Lichtstrahlen", "lichtstrahlen", "durch Wolken"),
             )
-        else:
-            out["bewegte_elemente"] = "Zartes Sternenglitzern und leichter Nachthauch"
+            if cleaned:
+                out["licht"] = cleaned
+        beweg_f = _fold_rules(beweg)
+        if "wolke" in beweg_f:
+            cleaned_b = _strip_unanchored_tokens(
+                beweg, ("Wolken", "wolken", "Wolkenzug", "wolkenzug")
+            )
+            if cleaned_b:
+                out["bewegte_elemente"] = cleaned_b
 
-    # Motiv must be a concrete anchor — not an abstract mood label
-    motiv_f = _fold_rules(out.get("motiv") or "")
-    if any(
-        x in motiv_f
-        for x in ("atmosphaere", "stimmung", "nachtatmos", "entspannung")
-    ) and not any(
-        x in motiv_f
-        for x in ("stern", "see", "wasser", "mond", "kamin", "fenster", "baum")
-    ):
-        if has_stars and has_water:
-            out["motiv"] = "Sternenhimmel und stiller See"
-        elif has_stars:
-            out["motiv"] = "Sternenhimmel"
-        elif has_water:
-            out["motiv"] = "Stiller See"
-        elif has_fire:
-            out["motiv"] = "Kaminfeuer"
-
-    # Audio: drop rain/fireplace unless the scene actually has them
-    parts: list[str] = []
-    if has_rain or "regen" in ger:
-        if has_rain:
-            parts.append("sanftes Regenprasseln")
-    if has_fire or "kamin" in ger or "knister" in ger:
-        if has_fire:
-            parts.append("leises, gleichmäßiges Kamin-Knistern")
-    if has_water:
-        parts.append("leises Wasserplätschern")
-    if has_stars or "wind" in scene or "nacht" in scene:
-        if "wind" in ger or has_stars or not parts:
-            parts.append("sanftes Windrauschen")
-    # If LLM already had scene-fit phrases without rain/fire junk, prefer rebuild only when dirty
-    dirty_audio = (not has_rain and "regen" in ger) or (
-        not has_fire and ("kamin" in ger or "knister" in ger)
-    )
-    if dirty_audio:
-        seen: set[str] = set()
-        clean_parts: list[str] = []
-        for p in parts:
-            key = p.casefold()
-            if key not in seen:
-                seen.add(key)
-                clean_parts.append(p)
-
-        def _cap(phrase: str) -> str:
-            phrase = phrase.strip()
-            return phrase[:1].upper() + phrase[1:] if phrase else phrase
-
-        if clean_parts:
-            if len(clean_parts) == 1:
-                out["geraeusche"] = _cap(clean_parts[0])
-            else:
-                out["geraeusche"] = _cap(clean_parts[0]) + " und " + " und ".join(
-                    clean_parts[1:]
-                )
-        elif has_water:
-            out["geraeusche"] = "Leises Wasserplätschern und sanftes Windrauschen"
+    # Drop audio that the place does not support — leave remaining LLM text as-is.
+    ger_f = _fold_rules(ger)
+    drop_audio: list[str] = []
+    if not has_rain and "regen" in ger_f:
+        drop_audio.extend(("Regen", "regen", "Regenprasseln", "regenprasseln"))
+    if not has_fire and ("kamin" in ger_f or "knister" in ger_f):
+        drop_audio.extend(
+            (
+                "Kamin",
+                "kamin",
+                "Kamin-Knistern",
+                "Kamin knistern",
+                "Knistern",
+                "knistern",
+            )
+        )
+    if drop_audio:
+        cleaned_g = _strip_unanchored_tokens(ger, tuple(drop_audio))
+        if cleaned_g:
+            out["geraeusche"] = cleaned_g
 
     return out
 
@@ -438,10 +466,15 @@ def build_prompts(
     theme: Theme | None = None,
     use_llm_slots: bool = True,
     research: dict[str, Any] | None = None,
+    niche_label: str = "",
+    niche_notes: str = "",
+    audience: str = "",
+    avoid_notes: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Build scene / seedance / thumbnail prompts via OpenRouter slots + templates.
     Optional ``research`` (YouTube step-2 payload) steers Seedance + slot keywords.
+    ``avoid_notes`` = filtered avoidance rules from the previous regenerate pass.
     No theme-YAML prompt fallback. Empty topic/look → LLM invents them.
     """
     topic_s = _norm(topic)
@@ -457,6 +490,10 @@ def build_prompts(
         topic=topic_s,
         look=look_s,
         research_hints=signals if signals.get("ok") else None,
+        niche_label=niche_label,
+        niche_notes=niche_notes,
+        audience=audience,
+        avoid_notes=avoid_notes,
     )
     if not llm.get("ok"):
         raise RuntimeError(
@@ -525,15 +562,19 @@ def build_prompts(
             theme.title_de = topic_out
 
     notes = [
-        "Slot-Werte und ggf. Thema/Look stammen von OpenRouter.",
+        "Slot-Werte und ggf. Thema/Look stammen von OpenRouter (frei aus Regeln).",
         "Creator-Regeln hart verdrahtet "
-        "(16:9, 1 Anker, keine Menschen, starkes Still, Start=Ende, Draft 480p, "
+        "(16:9, 1 Anker, keine Menschen, starkes Still, Frame0=letzter Frame/Loop, Draft 480p, "
         "Seedance-Ton szenebezogen + Musik separat, Thumbnail-Text 2–4 Wörter"
-        + ("; Fensterregel" if window_setup else "; keine Fensterregel — reine Außen-/Landschaftsszene")
+        + ("; Fensterregel" if window_setup else "; keine Fensterregel")
         + ").",
-        "Licht/Audio/Bewegung an Schauplatz angeglichen (keine festen Regen-/Kamin-Defaults).",
+        "Widersprüche in Licht/Ton/Bewegung nur gestrichen — keine Ersatz-Szenen injiziert.",
         "Kein YAML-/Theme-Prompt-Fallback.",
     ]
+    if avoid_notes:
+        notes.append(
+            f"Negativliste aus letztem Review: {len(list(avoid_notes))} Hinweis(e)."
+        )
     if signals.get("ok"):
         notes.append(
             "YouTube-Recherche steuert Seedance-Atmosphäre und Meta-Keywords "
@@ -603,6 +644,9 @@ def write_prompt_files(run_dir: Path, built: dict[str, Any]) -> dict[str, str]:
         "notes": built.get("notes") or [],
         "files": paths,
         "creator_system_rules": CREATOR_SYSTEM_RULES.strip(),
+        "generation_system_prompt": built.get("generation_system_prompt"),
+        "avoid_notes": built.get("avoid_notes") or [],
+        "niche_context": built.get("niche_context") or {},
     }
     (meta / "prompts.json").write_text(
         json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -698,6 +742,188 @@ def apply_prompt_overrides(
     return current
 
 
+# Persisted after review — consumed on the *next* regenerate only.
+# Never read raw meta/prompt_review.json into the generate system prompt.
+PROMPT_AVOID_NOTES_FILE = "prompt_avoid_notes.json"
+
+# Linguistic roles only — no scene names hardcoded.
+_REVIEW_CONFIRM_RE = re.compile(
+    r"(?i)\b("
+    r"passt|passend|gut zu|stimmig|ist klar|sind klar|"
+    r"was gut|passt gut|ist stimmig|zur .+ passt"
+    r")\b"
+)
+_REVIEW_AVOID_RE = re.compile(
+    r"(?i)\b("
+    r"unpassend|widerspruch|widerspr[uü]che|fehlt|vermeid|"
+    r"nicht typisch|verwirrung|sollte nicht|unklar|st[oö]ren|"
+    r"einschr[aä]nk|nicht erw[aä]hn|k[oö]nnte .+ nicht|"
+    r"fehler|vermeide|darf nicht|nicht vorkommen"
+    r")\b"
+)
+_REVIEW_PROBLEM_CONJ_RE = re.compile(r"(?i)\b(aber|jedoch|allerdings|nur dass)\b")
+
+
+def filter_review_notes_to_avoid_rules(
+    notes: list[str] | None,
+    *,
+    verdict: str = "",
+    passed: bool | None = None,
+) -> list[str]:
+    """
+    Keep only avoidance-oriented review notes for the next generate pass.
+    Drops pure Schauplatz-/Look-Bestätigungen (e.g. „X passt gut zu Y“).
+    No scene-specific hardcoding.
+    """
+    raw: list[str] = []
+    for n in notes or []:
+        s = str(n).strip()
+        if s:
+            raw.append(s)
+    v = (verdict or "").strip()
+    if v and passed is False and _REVIEW_AVOID_RE.search(v):
+        raw = [v, *raw]
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for text in raw:
+        key = text.casefold()
+        if key in seen:
+            continue
+        has_avoid = bool(_REVIEW_AVOID_RE.search(text))
+        has_confirm = bool(_REVIEW_CONFIRM_RE.search(text))
+        has_problem_conj = bool(_REVIEW_PROBLEM_CONJ_RE.search(text))
+        # Pure confirmation — do not lock the next pass onto the current place.
+        if has_confirm and not has_avoid and not has_problem_conj:
+            continue
+        # Affirmation without a concrete avoid signal.
+        if has_confirm and has_problem_conj and not has_avoid:
+            # „…passt, aber …“ without avoid keywords — still weak; keep only
+            # the clause after aber/jedoch/allerdings when it looks negative.
+            m = _REVIEW_PROBLEM_CONJ_RE.search(text)
+            if m:
+                tail = text[m.end() :].strip(" ,;—-")
+                if tail and _REVIEW_AVOID_RE.search(tail):
+                    text = tail[:1].upper() + tail[1:] if tail else text
+                    has_avoid = True
+                else:
+                    continue
+            else:
+                continue
+        if not has_avoid and not has_problem_conj:
+            # Neutral description of the current scene — skip.
+            continue
+        if not has_avoid and has_problem_conj and not has_confirm:
+            # Soft critique with aber/jedoch — keep as avoidance hint.
+            pass
+        elif not has_avoid:
+            continue
+        seen.add(text.casefold())
+        out.append(text)
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _load_previous_review_notes(run_dir: Path) -> list[str]:
+    """
+    Load filtered avoidance rules for generate.
+
+    Reads only meta/prompt_avoid_notes.json (written after the previous review).
+    Does **not** read meta/prompt_review.json — raw notes would re-lock the
+    previous Schauplatz into the system prompt.
+    """
+    path = Path(run_dir) / "meta" / PROMPT_AVOID_NOTES_FILE
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    if isinstance(data, list):
+        notes = data
+    elif isinstance(data, dict):
+        notes = data.get("avoid_notes") or data.get("notes") or []
+    else:
+        return []
+    if not isinstance(notes, list):
+        return []
+    # Re-filter in case an older file was written unfiltered.
+    return filter_review_notes_to_avoid_rules(
+        [str(n).strip() for n in notes if str(n).strip()],
+        passed=False,
+    )
+
+
+def _write_avoid_notes_for_next_pass(
+    run_dir: Path,
+    review: dict[str, Any] | None,
+) -> list[str]:
+    """After a fresh review: persist avoidance-only notes for the next regenerate."""
+    review = review if isinstance(review, dict) else {}
+    filtered = filter_review_notes_to_avoid_rules(
+        list(review.get("notes") or [])
+        if isinstance(review.get("notes"), list)
+        else [],
+        verdict=str(review.get("verdict") or ""),
+        passed=bool(review.get("passed")) if "passed" in review else None,
+    )
+    meta = Path(run_dir) / "meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "avoid_notes": filtered,
+        "source": "prompt_review_filtered",
+        "passed": review.get("passed"),
+        "verdict": review.get("verdict"),
+    }
+    (meta / PROMPT_AVOID_NOTES_FILE).write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return filtered
+
+
+def _load_run_niche_context(run_dir: Path, research: dict[str, Any] | None) -> dict[str, str]:
+    """Resolve niche label/notes/audience for the system prompt (no scene priming)."""
+    niche_id = ""
+    if isinstance(research, dict):
+        wiz = research.get("wizard") if isinstance(research.get("wizard"), dict) else {}
+        niche_id = str(wiz.get("niche_id") or research.get("niche_id") or "").strip()
+    if not niche_id:
+        # Fallback: wizard bag under research.json / prompts sidecar is enough for most runs.
+        try:
+            from .manifest import load_manifest
+            from .wizard_config import wizard_get
+
+            man = load_manifest(run_dir)
+            research_bag = man.research if isinstance(man.research, dict) else {}
+            wiz2 = research_bag.get("wizard") if isinstance(research_bag.get("wizard"), dict) else {}
+            niche_id = str(
+                wiz2.get("niche_id")
+                or wizard_get(wiz2, "nicheId")
+                or ""
+            ).strip()
+        except Exception:  # noqa: BLE001
+            niche_id = ""
+    label = ""
+    notes = ""
+    if niche_id:
+        try:
+            from . import niches as niches_mod
+
+            niche = niches_mod.get_niche(niche_id) or {}
+            label = str(niche.get("label_de") or niche.get("label_en") or niche_id)
+            notes = str(niche.get("notes_de") or niche.get("notes") or "").strip()
+        except Exception:  # noqa: BLE001
+            label = niche_id
+    return {
+        "niche_id": niche_id,
+        "niche_label": label,
+        "niche_notes": notes,
+        "audience": "Menschen, die Entspannung oder Schlaf suchen",
+    }
+
+
 def build_and_write(
     run_dir: Path,
     *,
@@ -706,28 +932,129 @@ def build_and_write(
     theme: Theme | None,
     use_llm_slots: bool = True,
     research: dict[str, Any] | None = None,
+    log: Any | None = None,
 ) -> dict[str, Any]:
     # Prefer explicit research; else load run meta/research.json or skipped empty.
     research_payload = research
     if research_payload is None:
         research_payload = _load_run_research(run_dir)
+
+    meta = Path(run_dir) / "meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    log_path = meta / "prompt_pipeline_log.txt"
+    log_chunks: list[str] = []
+
+    def _log(message: str) -> None:
+        text = str(message)
+        log_chunks.append(text)
+        if log is not None:
+            try:
+                log(text)
+            except Exception:  # noqa: BLE001
+                pass
+
+    avoid_notes = _load_previous_review_notes(run_dir)
+    niche_ctx = _load_run_niche_context(run_dir, research_payload)
+    system_prompt = build_prompt_generation_system(
+        niche_label=niche_ctx.get("niche_label") or "",
+        niche_notes=niche_ctx.get("niche_notes") or "",
+        audience=niche_ctx.get("audience") or "",
+        avoid_notes=avoid_notes,
+    )
+    _log("Prompt-Pipeline: System-Prompt (neutral, ohne Beispielsätze):\n" + system_prompt)
+    if avoid_notes:
+        _log(
+            "Prompt-Pipeline: Negativliste aus letztem Review — "
+            + json.dumps(avoid_notes, ensure_ascii=False)
+        )
+
+    _log("Prompt-Pipeline: build_prompts starten…")
     built = build_prompts(
         topic=topic,
         look=look,
         theme=theme,
         use_llm_slots=use_llm_slots,
         research=research_payload,
+        niche_label=niche_ctx.get("niche_label") or "",
+        niche_notes=niche_ctx.get("niche_notes") or "",
+        audience=niche_ctx.get("audience") or "",
+        avoid_notes=avoid_notes,
     )
+    built["generation_system_prompt"] = system_prompt
+    built["avoid_notes"] = avoid_notes
+    built["niche_context"] = niche_ctx
+    _log(
+        "Prompt-Pipeline: Slots erzeugt — "
+        + json.dumps(built.get("slots") or {}, ensure_ascii=False)
+    )
+    for key in ("scene", "seedance", "thumbnail"):
+        body = str((built.get("prompts") or {}).get(key) or "")
+        _log(f"Prompt-Pipeline · fertiger {key}-Prompt (vollständig):\n{body}")
+
     paths = write_prompt_files(run_dir, built)
     built["files"] = paths
     # Persist research→prompt bridge for debug / package copy
-    meta = Path(run_dir) / "meta"
-    meta.mkdir(parents=True, exist_ok=True)
     signals = built.get("research_signals") or {}
     (meta / "research_prompt_signals.json").write_text(
         json.dumps(signals, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+
+    # Second-pass open quality review (no auto-fix) — UI shows notes before scenes.
+    from .llm import review_generated_prompts
+
+    _log("Prompt-Pipeline: KI-Prüfdurchgang starten…")
+    review = review_generated_prompts(
+        topic=str(built.get("topic") or topic or ""),
+        look=str(built.get("look") or look or ""),
+        slots=dict(built.get("slots") or {}),
+        prompts=dict(built.get("prompts") or {}),
+        log=_log,
+    )
+    built["prompt_review"] = review
+    (meta / "prompt_review.json").write_text(
+        json.dumps(
+            {
+                k: v
+                for k, v in review.items()
+                if k not in {"system_prompt", "user_payload", "raw"}
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Filtered avoidance rules for the *next* regenerate — not used in this pass.
+    next_avoid = _write_avoid_notes_for_next_pass(run_dir, review)
+    built["avoid_notes_for_next_pass"] = next_avoid
+    _log(
+        "Prompt-Pipeline: Vermeidungsregeln für nächsten Regenerieren-Pass — "
+        + json.dumps(next_avoid, ensure_ascii=False)
+    )
+    # Full transcript on disk (Live-Log mirror) — never truncated.
+    log_path.write_text("\n\n".join(log_chunks) + "\n", encoding="utf-8")
+    built["prompt_pipeline_log"] = str(log_path.relative_to(run_dir))
+    sidecar_path = meta / "prompts.json"
+    if sidecar_path.is_file():
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            sidecar = {}
+        if isinstance(sidecar, dict):
+            sidecar["prompt_review"] = {
+                k: v
+                for k, v in review.items()
+                if k not in {"system_prompt", "user_payload", "raw"}
+            }
+            sidecar["prompt_pipeline_log"] = built["prompt_pipeline_log"]
+            sidecar["avoid_notes"] = avoid_notes
+            sidecar["avoid_notes_for_next_pass"] = next_avoid
+            sidecar_path.write_text(
+                json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+    _log("Prompt-Pipeline: fertig")
     return built
 
 

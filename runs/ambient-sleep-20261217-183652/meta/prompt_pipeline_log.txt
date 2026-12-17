@@ -1,0 +1,70 @@
+Prompt-Pipeline: build_prompts starten…
+
+Prompt-Pipeline: Slots erzeugt — {"thema": "Beruhigender Schlaf", "schauplatz": "Stillwassersee unter sternenklarem Himmel", "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen", "licht": "Sternenlicht", "motiv": "reflektierendes Wasser", "perspektive": "Panoramablick auf den See und den Himmel", "bewegte_elemente": "sanfte Wasserwellen", "geraeusche": "leises Wasserplätschern", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"}
+
+Prompt-Pipeline · fertiger scene-Prompt (vollständig):
+Erzeuge ein starkes Still in 16:9 für Beruhigender Schlaf. Schauplatz: Stillwassersee unter sternenklarem Himmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Sternenlicht. Genau ein Ankerobjekt (verbindlich): reflektierendes Wasser — klar erkennbar, ruhige Komposition. Die Kamera zeigt Panoramablick auf den See und den Himmel. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+Prompt-Pipeline · fertiger seedance-Prompt (vollständig):
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): sanfte Wasserwellen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur szenenpassend — z. B. Wellen, Blätter, Dampf, Wolken oder Glut, nie erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus der Szene — leises Wasserplätschern; White-Noise-ähnlich und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, knackende Hartholz-Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+Prompt-Pipeline · fertiger thumbnail-Prompt (vollständig):
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (reflektierendes Wasser) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigender Schlaf“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+Prompt-Pipeline: KI-Prüfdurchgang starten…
+
+Prompt-Review: Start — offene Qualitätsprüfung (keine Auto-Korrektur)
+
+Prompt-Review: Modell = openai/gpt-4o-mini
+
+Prompt-Review · System-Prompt an KI:
+Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults (z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, max 6; leer wenn passed und nichts zu sagen). Kein Umschreiben der Prompts — nur Kontrollblick.
+
+Prompt-Review · User-Payload an KI (vollständig):
+Thema: 'Beruhigender Schlaf'
+Look: 'In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen'
+Slots: {"thema": "Beruhigender Schlaf", "schauplatz": "Stillwassersee unter sternenklarem Himmel", "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen", "licht": "Sternenlicht", "motiv": "reflektierendes Wasser", "perspektive": "Panoramablick auf den See und den Himmel", "bewegte_elemente": "sanfte Wasserwellen", "geraeusche": "leises Wasserplätschern", "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar", "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"}
+
+=== scene ===
+Erzeuge ein starkes Still in 16:9 für Beruhigender Schlaf. Schauplatz: Stillwassersee unter sternenklarem Himmel. Look: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen. Tageszeit und Licht: Sternenlicht. Genau ein Ankerobjekt (verbindlich): reflektierendes Wasser — klar erkennbar, ruhige Komposition. Die Kamera zeigt Panoramablick auf den See und den Himmel. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.
+
+=== seedance ===
+Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): sanfte Wasserwellen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur szenenpassend — z. B. Wellen, Blätter, Dampf, Wolken oder Glut, nie erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus der Szene — leises Wasserplätschern; White-Noise-ähnlich und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, knackende Hartholz-Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.
+
+=== thumbnail ===
+Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (reflektierendes Wasser) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigender Schlaf“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.
+
+
+Prompt-Review: warte auf OpenRouter-Antwort…
+
+Prompt-Review · Rohantwort der KI (vollständig):
+{
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen den Elementen der Szene.",
+  "notes": [
+    "Der Text beschreibt eine ruhige Nachtlandschaft, aber die Bewegung der Wasserwellen könnte als unruhig empfunden werden.",
+    "Die Geräusche sind passend, jedoch könnte das leise Wasserplätschern in Kombination mit sanften Wellen als widersprüchlich wahrgenommen werden.",
+    "Die Beschreibung des Lichts als 'Sternenlicht' passt nicht zu den sanften Wasserwellen, die mehr Bewegung suggerieren.",
+    "Das Ankerobjekt 'reflektierendes Wasser' ist klar, jedoch könnte die Komposition durch die Bewegung der Wellen gestört werden.",
+    "Die Anforderung an die Kamera, keine Schwenks oder Schnitte zu haben, könnte die Wahrnehmung der Bewegung beeinflussen.",
+    "Die Keywords sind gut gewählt, jedoch könnte die Atmosphäre durch die beschriebenen Bewegungen beeinträchtigt werden."
+  ]
+}
+
+Prompt-Review · Usage: {"prompt_tokens": 1150, "completion_tokens": 209, "total_tokens": 1359, "cost": 0.0002979, "is_byok": false, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0, "audio_tokens": 0, "video_tokens": 0}, "cost_details": {"upstream_inference_cost": 0.0002979, "upstream_inference_prompt_cost": 0.0001725, "upstream_inference_completions_cost": 0.0001254}, "completion_tokens_details": {"reasoning_tokens": 0, "image_tokens": 0, "audio_tokens": 0}}
+
+Prompt-Review · Urteil: BEMERKUNGEN — Es gibt Widersprüche zwischen den Elementen der Szene.
+
+Prompt-Review · Prüfung/Hinweis 1/6: Der Text beschreibt eine ruhige Nachtlandschaft, aber die Bewegung der Wasserwellen könnte als unruhig empfunden werden.
+
+Prompt-Review · Prüfung/Hinweis 2/6: Die Geräusche sind passend, jedoch könnte das leise Wasserplätschern in Kombination mit sanften Wellen als widersprüchlich wahrgenommen werden.
+
+Prompt-Review · Prüfung/Hinweis 3/6: Die Beschreibung des Lichts als 'Sternenlicht' passt nicht zu den sanften Wasserwellen, die mehr Bewegung suggerieren.
+
+Prompt-Review · Prüfung/Hinweis 4/6: Das Ankerobjekt 'reflektierendes Wasser' ist klar, jedoch könnte die Komposition durch die Bewegung der Wellen gestört werden.
+
+Prompt-Review · Prüfung/Hinweis 5/6: Die Anforderung an die Kamera, keine Schwenks oder Schnitte zu haben, könnte die Wahrnehmung der Bewegung beeinflussen.
+
+Prompt-Review · Prüfung/Hinweis 6/6: Die Keywords sind gut gewählt, jedoch könnte die Atmosphäre durch die beschriebenen Bewegungen beeinträchtigt werden.
+
+Prompt-Review: Ende

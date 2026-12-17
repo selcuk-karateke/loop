@@ -82,6 +82,34 @@ def http_allowed() -> bool:
     return flag in {"1", "true", "yes", "on"}
 
 
+def finalize_http_preflight() -> tuple[bool, str]:
+    """
+    Vorbedingung Finalize (Open API): HIGGSFIELD_ALLOW_HTTP freigeschaltet + API-Key.
+    Returns (ok, message). message is empty when ok.
+    """
+    load_project_env()
+    missing: list[str] = []
+    if not http_allowed():
+        missing.append("HIGGSFIELD_ALLOW_HTTP=1")
+    if not api_key():
+        missing.append("HIGGSFIELD_API_KEY")
+    if not missing:
+        return True, ""
+    return (
+        False,
+        "Finalize braucht "
+        + " und ".join(missing)
+        + " — kein stiller FFmpeg-Upscale-Fallback.",
+    )
+
+
+def require_finalize_http_ready() -> None:
+    """Hard-stop before Finalize when HTTP opt-in or API key is missing."""
+    ok, message = finalize_http_preflight()
+    if not ok:
+        raise HiggsfieldError(message)
+
+
 def transport_order(*, prefer_http: bool = False) -> list[str]:
     """
     Default: MCP only (Plan credits via Cursor/inbox).
@@ -393,16 +421,52 @@ def _mcp_inbox_dir(run_dir: Path) -> Path:
     return d
 
 
+def _invalidate_mcp_inbox_slot(run_dir: Path, kind: str) -> None:
+    """
+    Drop stale inbox request/result/media for one slot (e.g. loop, scene_option_2).
+    Prevents reclaiming a previous scene's Seedance clip mid-pipeline.
+    """
+    inbox = _mcp_inbox_dir(run_dir)
+    key = (kind or "").strip()
+    if not key:
+        return
+    for name in (
+        f"{key}.request.json",
+        f"{key}.result.json",
+        f"{key}.bin",
+    ):
+        try:
+            (inbox / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _claim_mcp_inbox(run_dir: Path, kind: str, out: Path) -> dict[str, Any] | None:
     """
     If an agent already dropped meta/mcp_inbox/<kind>.result.json (+ media), claim it.
     Result JSON: {request_id, result_url?, local_path?}
+
+    Refuses results older than the current request file — those belong to a
+    previous Seedance/scene call and cause Fremdbild / wrong-clip reclaim.
     """
     inbox = _mcp_inbox_dir(run_dir)
     result_path = inbox / f"{kind}.result.json"
     if not result_path.exists():
         return None
-    data = json.loads(result_path.read_text(encoding="utf-8"))
+    request_path = inbox / f"{kind}.request.json"
+    try:
+        if request_path.exists():
+            if result_path.stat().st_mtime + 0.05 < request_path.stat().st_mtime:
+                # Stale result from before this request — do not reclaim.
+                return None
+    except OSError:
+        pass
+    try:
+        data = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
     src = data.get("local_path")
     url = data.get("result_url")
     if src and Path(src).is_file():
@@ -878,6 +942,9 @@ def _invoke_mcp(
         claimed = _claim_mcp_inbox(run_dir, key, out)
         if claimed:
             return claimed
+    else:
+        # Regenerating: drop stale result so poll-fallback cannot reclaim it.
+        _invalidate_mcp_inbox_slot(run_dir, key)
 
     # Always persist the request for observability / agent fallback
     req_path = _write_mcp_request(run_dir, key, payload)
@@ -953,8 +1020,8 @@ SCENE_OPTION_VARIANTS: tuple[tuple[str, str, int], ...] = (
     ),
     (
         "Cooler Night",
-        "VARIATION B (verbindlich, visuell anders): kühleres blaues Regenlicht außen, "
-        "weiterer Raumblick, Kamin kleiner im Bild, Regen am Glas klar lesbar. ",
+        "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, "
+        "weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas. ",
         20422,
     ),
     (
@@ -1111,8 +1178,13 @@ def generate_seedance_draft(
     scene_path: Path | None = None,
     force: bool = False,
     prefer_http: bool = False,
+    scene_id: str | None = None,
 ) -> Path:
-    """Generate Seedance draft — MCP first, then HTTP (draft:true → 480p)."""
+    """Generate Seedance draft — MCP first, then HTTP (draft:true → 480p).
+
+    Never reclaim a prior loop.result.json when force=True (scene re-pick /
+    explicit regenerate) — that would replay the wrong scene's video.
+    """
     run_dir = Path(manifest.run_dir)
     out = run_dir / "raw" / "loop.mp4"
     if out.exists() and not force:
@@ -1123,6 +1195,17 @@ def generate_seedance_draft(
         raise HiggsfieldError(f"Szene fehlt: {scene}")
 
     from .prompt_builder import prompts_for_generation
+    from .wizard_config import wizard_get
+
+    wizard_bag = (manifest.research or {}).get("wizard") or {}
+    selected = (scene_id or "").strip() or str(
+        wizard_get(wizard_bag, "sceneSelected") or ""
+    ).strip()
+
+    # Always drop stale loop inbox before a new Seedance call — even when
+    # force=False (missing loop.mp4). Otherwise poll-fallback reclaims an old
+    # loop.result.json and the wrong scene appears mid-video / as the clip.
+    _invalidate_mcp_inbox_slot(run_dir, "loop")
 
     prompt = prompts_for_generation(run_dir, theme)["seedance"]
     duration = int(theme.video_duration_seconds or 5)
@@ -1135,11 +1218,19 @@ def generate_seedance_draft(
         "draft": True,
         "generate_audio": True,
         "scene_path": str(scene),
+        "scene_id": selected or None,
         "save_as": str(out),
     }
 
     def via_mcp() -> Path:
-        result = _invoke_mcp("loop", mcp_payload, run_dir, out)
+        # Never reclaim stale loop.result.json — always generate for current scene.
+        result = _invoke_mcp(
+            "loop",
+            mcp_payload,
+            run_dir,
+            out,
+            allow_inbox_claim=False,
+        )
         raw_id = str(result.get("request_id") or result.get("job_id") or "")
         request_id = _first_uuid(raw_id) or _first_uuid(json.dumps(result)) or raw_id
         if not request_id or request_id in {"mcp-loop", "mcp-scene"}:
@@ -1170,7 +1261,10 @@ def generate_seedance_draft(
             prompt=prompt,
             model="seedance_2_5",
             settings=mcp_payload,
-            inputs={"scene": str(scene)},
+            inputs={
+                "scene": str(scene),
+                "scene_id": selected or None,
+            },
             request_id=request_id,
         )
         write_provenance_sidecar(manifest)
@@ -1216,15 +1310,93 @@ def generate_seedance_draft(
             prompt=prompt,
             model=http_model,
             settings=payload,
-            inputs={"image_url": public_url, "scene": str(scene)},
+            inputs={
+                "image_url": public_url,
+                "scene": str(scene),
+                "scene_id": selected or None,
+            },
             request_id=request_id,
         )
         write_provenance_sidecar(manifest)
         return out
 
-    return _with_transport_fallback(
+    out_path = _with_transport_fallback(
         kind="loop", mcp_fn=via_mcp, http_fn=via_http, prefer_http=prefer_http
     )
+    # Warn (do not hard-fail): first/last frame must stay visually comparable.
+    _report_loop_endpoint_warning(manifest, out_path)
+    return out_path
+
+
+def _report_loop_endpoint_warning(manifest: RunManifest, video: Path) -> dict[str, Any]:
+    """
+    After Seedance: compare first vs last frame. Persist QC + note.
+    Surfaces as Job/UI warning when a job is running — never silent.
+    Does not abort generation (assemble seam-check hard-stops later).
+    """
+    from . import ffmpeg_ops
+
+    run_dir = Path(manifest.run_dir)
+    work = run_dir / "meta" / "loop_endpoint_frames"
+    try:
+        qc = ffmpeg_ops.compare_loop_endpoints(Path(video), work_dir=work)
+    except Exception as exc:  # noqa: BLE001
+        qc = {
+            "path": str(video),
+            "passed": False,
+            "ssim_all": None,
+            "min_ssim": ffmpeg_ops.LOOP_ENDPOINT_MIN_SSIM,
+            "message": f"Loop-Endpunkt-Check fehlgeschlagen: {exc}",
+        }
+        logger.warning("loop endpoint check error: %s", exc)
+
+    meta_path = run_dir / "meta" / "loop_endpoint_qc.json"
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+
+    msg = str(qc.get("message") or "Loop-Endpunkt-Check ohne Meldung")
+    note = f"loop_endpoint: {msg}"
+    notes = list(manifest.notes or [])
+    if note not in notes:
+        notes.append(note)
+    manifest.notes = notes
+    try:
+        from .manifest import save_manifest
+
+        save_manifest(manifest)
+    except Exception:  # noqa: BLE001
+        pass
+
+    if not qc.get("passed"):
+        logger.warning("Seedance loop endpoint warning: %s", msg)
+        # Live Log / Job UI — best-effort (avoid hard dependency cycle).
+        try:
+            from . import api as loop_api
+
+            with loop_api._JOBS_LOCK:
+                active = [
+                    jid
+                    for jid, j in loop_api.JOBS.items()
+                    if j.get("run_id") == manifest.run_id
+                    and j.get("status") == "running"
+                ]
+            for jid in active:
+                loop_api._log_pipeline_step(
+                    jid,
+                    "compare_loop_endpoints",
+                    "warn",
+                    msg,
+                )
+                with loop_api._JOBS_LOCK:
+                    job = loop_api.JOBS.get(jid)
+                    if job is not None:
+                        warns = job.setdefault("warnings", [])
+                        if isinstance(warns, list) and msg not in warns:
+                            warns.append(msg)
+                loop_api._persist_job(jid)
+        except Exception:  # noqa: BLE001
+            pass
+    return qc
 
 
 def resolve_seedance_draft_id(
@@ -1345,15 +1517,15 @@ def finalize_seedance_draft(
       - raw/loop_draft_480p.mp4 (480p draft backup)
       - raw/loop.mp4        (updated copy of 1080 for legacy readers)
       - meta/loop_1080p.json
+
+    Vorbedingung: HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY — sonst harter
+    Fehler, kein stiller FFmpeg-Upscale.
     """
     import shutil
 
-    run_dir = Path(manifest.run_dir)
-    if not http_allowed() or not api_key():
-        raise HiggsfieldError(
-            "Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY"
-        )
+    require_finalize_http_ready()
 
+    run_dir = Path(manifest.run_dir)
     draft_id = resolve_seedance_draft_id(manifest, draft_request_id)
     (run_dir / "meta").mkdir(parents=True, exist_ok=True)
     (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
@@ -1488,6 +1660,8 @@ def ensure_native_1080_loop(
 
     finalize_error: Exception | None = None
     if mode == "higgsfield_same_draft":
+        # Vorbedingung zuerst — fehlendes HTTP/Key darf nie in Upscale rutschen.
+        require_finalize_http_ready()
         try:
             finalized = finalize_seedance_draft(manifest, out_name="loop_1080p.mp4")
             if finalized.exists() and not is_sub_1080_source(finalized):
@@ -1503,11 +1677,29 @@ def ensure_native_1080_loop(
                 f"Finalize lieferte keine native 1080p-Datei: {finalized}"
             )
         except Exception as exc:  # noqa: BLE001
+            # Precondition / HTTP-Key Fehler: nie still upscalen.
+            msg = str(exc)
+            if (
+                "HIGGSFIELD_ALLOW_HTTP" in msg
+                or "HIGGSFIELD_API_KEY" in msg
+                or "kein stiller FFmpeg" in msg.lower()
+            ):
+                raise
             finalize_error = exc
             if not allow_ffmpeg_fallback:
                 raise
+    elif mode == "local_ffmpeg_1080p":
+        # Expliziter Opt-in: direkt lokaler 1080p-Pfad (kein Finalize).
+        allow_ffmpeg_fallback = True
 
-    # 4) FFmpeg upscale fallback (explicitly non-native)
+    # 4) FFmpeg upscale — nur bei Opt-in / allow_ffmpeg_fallback nach echtem Finalize-Fehler
+    if mode == "higgsfield_same_draft" and not allow_ffmpeg_fallback:
+        if finalize_error:
+            raise finalize_error
+        raise HiggsfieldError(
+            "Finalize (higgsfield_same_draft) ohne Ergebnis und ohne "
+            "FFmpeg-Upscale-Freigabe."
+        )
     src = loop_main if loop_main.exists() else None
     if src is None:
         for name in ("loop_draft_480p.mp4", "video_loop.mp4", "clip.mp4"):
@@ -1581,11 +1773,7 @@ def generate_assets(
     )
     finalized = None
     if finalize:
-        if not http_allowed():
-            raise HiggsfieldError(
-                "Finalize (1080p) braucht aktuell Open API — "
-                "setze HIGGSFIELD_ALLOW_HTTP=1 oder nutze local_ffmpeg_1080p."
-            )
+        require_finalize_http_ready()
         finalized = finalize_seedance_draft(manifest)
 
     return {

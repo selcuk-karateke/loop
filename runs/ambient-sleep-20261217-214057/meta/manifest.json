@@ -1,0 +1,1554 @@
+{
+  "run_id": "ambient-sleep-20261217-214057",
+  "topic": "Beruhigende Nachtlandschaft",
+  "theme_id": "beruhigende-nachtlandschaft",
+  "duration_minutes": 60,
+  "stage": "full",
+  "created_at": "2026-12-17T21:40:57.724080+00:00",
+  "updated_at": "2026-12-17T22:32:49.760974+00:00",
+  "run_dir": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057",
+  "jobs": [
+    {
+      "job_id": "d3d58ebd-bc75-44e3-96b4-d2be4853b5b1",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_214140_d3d58ebd-bc75-44e3-96b4-d2be4853b5b1.png",
+      "local_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_1.png",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T21:42:09.576287+00:00"
+    },
+    {
+      "job_id": "aaafa6c5-6b1a-4040-9bb0-0f990aec238e",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_214211_aaafa6c5-6b1a-4040-9bb0-0f990aec238e.png",
+      "local_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_2.png",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T21:42:47.298259+00:00"
+    },
+    {
+      "job_id": "82211047-9eb8-4138-84f3-65900dff07b9",
+      "kind": "scene",
+      "model": "soul_cinematic",
+      "status": "completed",
+      "result_url": "https://d8j0ntlcm91z4.cloudfront.net/user_3GJYjYfsGo4jR5Y2gdCFfYazgT8/hf_20261217_214248_82211047-9eb8-4138-84f3-65900dff07b9.png",
+      "local_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_3.png",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "credits": null,
+      "created_at": "2026-12-17T21:43:15.869282+00:00"
+    }
+  ],
+  "assets": {
+    "scene": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_still.png",
+    "loop": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\loop.mp4",
+    "sfx_0": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\sfx_clip.wav",
+    "music": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\music_bed.wav",
+    "thumbnail": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\thumbnail.png"
+  },
+  "provenance": [
+    {
+      "path": "raw\\scene_option_1.png",
+      "sha256": "456ac8ad77b575555ca77a823e00b7dc9e1370ec4652a389c5bb6d7c2e83cfeb",
+      "kind": "scene",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_1.png",
+        "inbox_key": "scene_option_1",
+        "seed": 10421
+      },
+      "inputs": {},
+      "request_id": "d3d58ebd-bc75-44e3-96b4-d2be4853b5b1",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T21:42:09.583091+00:00"
+    },
+    {
+      "path": "raw\\scene_option_2.png",
+      "sha256": "1255aa90f37f9cf4305c0f5731e7192898291fb7fc7d7e6eab08794092a6bad0",
+      "kind": "scene",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_2.png",
+        "inbox_key": "scene_option_2",
+        "seed": 20422
+      },
+      "inputs": {},
+      "request_id": "aaafa6c5-6b1a-4040-9bb0-0f990aec238e",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T21:42:47.305865+00:00"
+    },
+    {
+      "path": "raw\\scene_option_3.png",
+      "sha256": "2d300bc307d377d348a704ae90994727770834aa306d4ff24d800f846bf8669f",
+      "kind": "scene",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "model": "soul_cinematic",
+      "settings": {
+        "model": "soul_cinematic",
+        "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "aspect_ratio": "16:9",
+        "http_model": "higgsfield-ai/soul/standard",
+        "resolution": "720p",
+        "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_3.png",
+        "inbox_key": "scene_option_3",
+        "seed": 30423
+      },
+      "inputs": {},
+      "request_id": "82211047-9eb8-4138-84f3-65900dff07b9",
+      "source": "higgsfield_mcp",
+      "created_at": "2026-12-17T21:43:15.876811+00:00"
+    }
+  ],
+  "approvals": [
+    {
+      "stage": "draft",
+      "file_hashes": {
+        "draft": "99b7a87c1fe5100899bfc99f4b1cd41e4510445abdff21e82550e968036ace7a",
+        "seam": "450fd8d7af4984c01c7aa30a4da1b56cca9cb28d570cf36e9673c74fb065758b",
+        "bed": "58e0306b33be30ee0182ee9d37a3ab6fcbced28a641cd66a9d0455fbd0e6c8a1",
+        "loop": "79ee386ede561aa13d534984b26e0075a557bb0471506b3d77e4ec164f0eb791",
+        "music": "4d019020ecefbd87003cf56eb1756dff1c0605dd664dd32c7b5d146904b40732",
+        "sfx_clip": "abc1747cfdac02a4f66942ae2be860cdf5996b641e1e7e81215eca556d7f3c0a"
+      },
+      "music_gain_db": -18.0,
+      "clip_gain_db": null,
+      "extra": {
+        "kind": "preview_approve"
+      },
+      "approved_at": "2026-12-17T21:46:18.226653+00:00"
+    },
+    {
+      "stage": "final_loop",
+      "file_hashes": {
+        "final_loop": "a068f42ac5fd6277a0223b410f16628a075d3fca092880b90fb9e236f98a74cb",
+        "seam": "dda51cc225a2b48ff9beb17f9659f52b79ba1a16bdeafc0a9964543808b8d2de",
+        "unit": "a4ba18232a4b76dd5ac00e4eff2c6ec62895346cc7581cc668af37e6024eca34",
+        "unit_video": "3bec00c714376440d2a7e6b45180d43da364c7f4b841b3c6b2d15d0eaf977e14",
+        "loop": "79ee386ede561aa13d534984b26e0075a557bb0471506b3d77e4ec164f0eb791",
+        "music": "4d019020ecefbd87003cf56eb1756dff1c0605dd664dd32c7b5d146904b40732",
+        "sfx_clip": "abc1747cfdac02a4f66942ae2be860cdf5996b641e1e7e81215eca556d7f3c0a"
+      },
+      "music_gain_db": -18.0,
+      "clip_gain_db": null,
+      "extra": {
+        "kind": "final_loop_approve",
+        "requires_recheck_after_1080p": true
+      },
+      "approved_at": "2026-12-17T21:47:04.832960+00:00"
+    }
+  ],
+  "preview_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\draft_seam_check.mp4",
+  "full_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\full\\full_60min_1080p.mp4",
+  "title": "Beruhigende Nachtlandschaft Release | 1 Hour | Zum Schlafen",
+  "description": "Loop-Video zum Thema „Ambient Sleep“. Sanfte Bewegung, keine Stimme, keine Schnitte.\nLook: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.",
+  "research": {
+    "query": "Ambient Sleep",
+    "url": "https://www.youtube.com/results?search_query=Ambient+Sleep",
+    "fetched_at": "2026-12-17T21:40:58.106468+00:00",
+    "items": [
+      {
+        "title": "Calm | Serene Meditative Music for Late Nights - Relaxing Ambient Music [Sleep Mode]",
+        "channel": "Astral Ambience",
+        "views": 2540746,
+        "uploaded": "2026-01-21T18:23:19Z",
+        "video_id": "caAVbyTCptw",
+        "thumbnail": "https://i.ytimg.com/vi/caAVbyTCptw/mqdefault.jpg",
+        "duration": "PT2H",
+        "description": "Spotify: https://open.spotify.com/track/302Fj3mG53M9GmZnJt3DtQ?si=e69e80e0f53d4d31 Calm is a slow, spacious ambient piece shaped around deep tones and a soft, steady bass that moves more like a breath than a rhythm. The music unfolds gentl…",
+        "likes": 17428,
+        "comment_count": 289,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "you need to sleep.",
+        "channel": "she's gone",
+        "views": 20685172,
+        "uploaded": "2025-07-16T00:00:06Z",
+        "video_id": "2AH5t_o7lmg",
+        "thumbnail": "https://i.ytimg.com/vi/2AH5t_o7lmg/mqdefault.jpg",
+        "duration": "PT3H",
+        "description": "you need to sleep. (playlist) you can listen to my playlist on spotify & apple music :) https://hypeddit.com/ug2usp music to calm your soul, to fall asleep to or to overthink. i hope you can emerge into the beautiful tones of our talented…",
+        "likes": 366307,
+        "comment_count": 18013,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Deep Sleep Music for Falling Asleep & Sleeping with Black Screen • Ambient Relaxation Music",
+        "channel": "Soothing Relaxation",
+        "views": 7173269,
+        "uploaded": "2020-04-05T16:48:25Z",
+        "video_id": "h287bt6jSjA",
+        "thumbnail": "https://i.ytimg.com/vi/h287bt6jSjA/mqdefault.jpg",
+        "duration": "PT10H5M27S",
+        "description": "Deep sleep music (\"High Above\") for falling asleep with a black screen after one hour. This ambient music for sleeping is composed by Peder B. Helland. Stream or download music from Soothing Relaxation: https://soothingrelaxation.lnk.to/li…",
+        "likes": 53920,
+        "comment_count": 2083,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Starry Night • 12 Hours of Ambient Sleep Music | Black Screen",
+        "channel": "Soothing Relaxation",
+        "views": 23124410,
+        "uploaded": "2020-03-26T12:32:14Z",
+        "video_id": "5dhxKwr6G5c",
+        "thumbnail": "https://i.ytimg.com/vi/5dhxKwr6G5c/mqdefault.jpg",
+        "duration": "PT11H59M54S",
+        "description": "Ambient sleep music with a black screen (\"Starry Night\"), composed by Peder B. Helland. Listen to more music for sleeping with a black screen in this playlist: https://www.youtube.com/playlist?list=PLQ_PIlf6OzqINm_c12CjzmdRcIbMEUr9T Stream…",
+        "likes": 62098,
+        "comment_count": 2786,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Deep Sleep Music ★︎ FALL ASLEEP IMMEDIATELY ★︎ Melatonin Release",
+        "channel": "Nu Meditation Music",
+        "views": 96732705,
+        "uploaded": "2022-08-09T01:00:14Z",
+        "video_id": "rA7m3iKpuko",
+        "thumbnail": "https://i.ytimg.com/vi/rA7m3iKpuko/mqdefault.jpg",
+        "duration": "PT11H11M11S",
+        "description": "We are happy to present you our newest Deep Sleep Music. The idea behind this video was to create a relaxing background atmosphere to convey peace and relaxation. A simple trick to fall asleep fast: Take a moment to relax before you go to…",
+        "likes": 377943,
+        "comment_count": 33026,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Starfield - Ambient Space Music for Sleep/Study/Relaxing 10 Hours",
+        "channel": "Celestial Ambience",
+        "views": 25232852,
+        "uploaded": "2021-04-08T01:33:50Z",
+        "video_id": "k3UevKvP9RU",
+        "thumbnail": "https://i.ytimg.com/vi/k3UevKvP9RU/mqdefault.jpg",
+        "duration": "PT10H",
+        "description": "Flying backwards through space, watching the stars pass by... ⭐️ Original Music and Animation ⭐️ Track: Starfield Artist: Celestial Ambience -------------------------------------------------------- Like 👍 Comment ✏️ Subscribe 🔔 -----------…",
+        "likes": 86236,
+        "comment_count": 815,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "(No Ads) Relaxing Music For Deep Sleep • Anxiety Relief, Melatonin Release • Stop Overthinking",
+        "channel": "Inner Healing Sleep",
+        "views": 53996437,
+        "uploaded": "2025-02-04T02:11:43Z",
+        "video_id": "LFASWuckB1c",
+        "thumbnail": "https://i.ytimg.com/vi/LFASWuckB1c/mqdefault.jpg",
+        "duration": "PT11H54M57S",
+        "description": "(No Ads) Relaxing Music For Deep Sleep • Anxiety Relief, Melatonin Release • Stop Overthinking Channel: Inner Healing Sleep 🎵Track information: Composer: Weightless _________________________ Music to relax sleep, meditate, study, read, mas…",
+        "likes": 223403,
+        "comment_count": 25994,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Radar Station - Relaxing Dystopian Music - Sleep Dark Ambient",
+        "channel": "Eternal Dystopia",
+        "views": 212359,
+        "uploaded": "2026-11-26T18:13:47Z",
+        "video_id": "LosmHmPr8vo",
+        "thumbnail": "https://i.ytimg.com/vi/LosmHmPr8vo/mqdefault.jpg",
+        "duration": "PT1H1S",
+        "description": "A relaxing, immersive dark ambient track featuring minimalist sound design, atmospheric textures, and a subtle sci-fi vibe. A few words from the author: I dedicated this channel to the dark and dystopian side of ambient music. Here you wil…",
+        "likes": 3407,
+        "comment_count": 97,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "(No Ads) 432Hz Healing Sleep Music • Heal Damage In The Body, Emotional & Physical Healing",
+        "channel": "Celestial Calm",
+        "views": 5975719,
+        "uploaded": "2025-08-26T16:14:56Z",
+        "video_id": "bs5PGObT0EI",
+        "thumbnail": "https://i.ytimg.com/vi/bs5PGObT0EI/mqdefault.jpg",
+        "duration": "PT11H54M58S",
+        "description": "Video made by: Celestial Calm _________________________ Immerse yourself in a world of tranquility and restoration with this ad-free 432Hz healing sleep music, designed to guide your body and mind into a deep state of relaxation and rejuve…",
+        "likes": 29534,
+        "comment_count": 497,
+        "category": "Music",
+        "is_sample": false
+      },
+      {
+        "title": "Lighthouse - Space Fantasy Meditative Ambient - Sleep Calming Music",
+        "channel": "Eternal Depth",
+        "views": 41724,
+        "uploaded": "2026-11-18T18:10:00Z",
+        "video_id": "IsPLql91rGI",
+        "thumbnail": "https://i.ytimg.com/vi/IsPLql91rGI/mqdefault.jpg",
+        "duration": "PT1H1S",
+        "description": "A gentle, dreamy ambient piece with magical vocal phrases, organic textures, and lots of little atmospheric sounds. A few words from the author: Hello everyone, I'm Eternal Depth! I compose ambient music in its various manifestations. On t…",
+        "likes": 788,
+        "comment_count": 32,
+        "category": "People & Blogs",
+        "is_sample": false
+      },
+      {
+        "title": "A Storm Rages Outside Your Window | Rain Sounds For Sleeping | Take Shelter In Your Spaceship |",
+        "channel": "Ambient Renders",
+        "views": 6395651,
+        "uploaded": "2025-06-29T20:00:25Z",
+        "video_id": "rt_i7pqZNpo",
+        "thumbnail": "https://i.ytimg.com/vi/rt_i7pqZNpo/mqdefault.jpg",
+        "duration": "PT8H1S",
+        "description": "Take shelter whilst the thunder, howling wind rush by your spaceship bedroom window, with rain lashing against the side of your ship know that your are safe and well here, and pass time until you want to take off to new worlds and explore.…",
+        "likes": 67148,
+        "comment_count": 1076,
+        "category": "Film & Animation",
+        "is_sample": false
+      },
+      {
+        "title": "Rain Sounds in a Dark Bedroom (No Ads) Relaxing Ambience for Deep Sleep, Focus, and Meditation",
+        "channel": "Rainy Room",
+        "views": 11060277,
+        "uploaded": "2025-08-31T01:00:56Z",
+        "video_id": "umYE_5LYg5I",
+        "thumbnail": "https://i.ytimg.com/vi/umYE_5LYg5I/mqdefault.jpg",
+        "duration": "PT8H33S",
+        "description": "🌧 Step into Calm with Japanese Night Rain 🌙 Let the soothing rhythm of rainfall captured on quiet Japanese nights wash over you. Ease your stress, clear your mind, and drift into restful sleep as each drop falls gently outside the window.…",
+        "likes": 76858,
+        "comment_count": 1609,
+        "category": "People & Blogs",
+        "is_sample": false
+      }
+    ],
+    "notes": [
+      "search.list heute bereits aufgebraucht — kein erneuter 100-Unit-Call; HTML-IDs + videos.list (1 Unit).",
+      "Metriken per videos.list (1 Unit): Upload, Dauer, Views, Likes.",
+      "HTML-Scrape — Views/Likes/Dauer nur mit Data API verfügbar.",
+      "Treffer aus Cache (file, TTL 1.0 Tage) — Quota gespart."
+    ],
+    "ok": true,
+    "source": "youtube_cache",
+    "source_label": "Cache (3 Std alt, gültig bis 2026-12-18) — kein API-Aufruf",
+    "is_sample": false,
+    "error_code": null,
+    "error_reason": null,
+    "error_message": null,
+    "quota_fallback": true,
+    "stats_enriched": true,
+    "search_skipped": true,
+    "api_error_message": null,
+    "from_cache": true,
+    "cached_at": "2026-12-17T18:12:26.867408+00:00",
+    "cache_expires_at": "2026-12-18T18:12:26.867408+00:00",
+    "cache_age_seconds": 12511,
+    "cache_ttl_days": 1.0,
+    "cache_origin": "file",
+    "trends_proxy": {
+      "ok": false,
+      "proxy": true,
+      "absolute_volume": false,
+      "disclaimer": "Relativer Proxy, keine absoluten Volumen. Google Trends skaliert 0–100 innerhalb dieses Vergleichssets (Gewinner-Nischen + überhitzte Keywords), nicht als Suchvolumen.",
+      "gprop": null,
+      "timeframe": "today 3-m",
+      "from_cache": false,
+      "cache_origin": null,
+      "error_message": "The request failed: Google returned a response with code 429",
+      "notes": [
+        "The request failed: Google returned a response with code 429"
+      ],
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "niche_id": "rain_fireplace",
+          "label": "Rain + Fireplace",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "niche_id": "cozy_jazz",
+          "label": "Cozy Jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "niche_id": "fantasy_worlds",
+          "label": "Fantasy Worlds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "niche_id": "white_noise",
+          "label": "White Noise",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "niche_id": "rain_sounds_generic",
+          "label": "Rain Sounds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "niche_id": "relaxing_jazz",
+          "label": "Relaxing Jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "niche_id": "spaceship_ambience",
+          "label": "Spaceship Ambience",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "niche_id": "medieval_tavern_ambience",
+          "label": "Medieval Tavern Ambience",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "white noise",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "rain sounds",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "relaxing jazz",
+          "snapshot": null,
+          "latest": null,
+          "latest_date": null,
+          "points": []
+        }
+      ]
+    },
+    "volume_rank": {
+      "ok": true,
+      "proxy": true,
+      "absolute_volume": false,
+      "disclaimer": "Eigenes Ranking aus Cache-Daten, kein echtes Suchvolumen. Score = (Summe Aufrufe ÷ Anzahl Treffer) × mittleres Videoalter in Tagen — hohe Aufrufe, wenige Treffer, ältere Videos → höher; dann 0–100 relativ.",
+      "formula": "(sum_views / n_results) * avg_age_days → 0–100 relativ",
+      "competition_disclaimer": "Konkurrenz-Score aus Cache-Daten, kein Live-API-Wert. Gini der Aufrufe, Kanal-/Videoanzahl und Anteil Treffer mit ≥100k Aufrufen (Proxy für große Kanäle — Abo-Zahlen liegen im Cache nicht vor). Hohe Konzentration auf wenige starke Treffer = hohe Konkurrenz.",
+      "computed_at": "2026-12-17T21:41:04.482168+00:00",
+      "expires_at": "2026-12-18T21:41:04.482168+00:00",
+      "notes": [
+        "Ranking nur aus vorhandenem YouTube-Suchcache — kein zusätzlicher API-Aufruf."
+      ],
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "niche_id": "rain_fireplace",
+          "label": "Rain + Fireplace",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "niche_id": "cozy_jazz",
+          "label": "Cozy Jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "niche_id": "fantasy_worlds",
+          "label": "Fantasy Worlds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "niche_id": "white_noise",
+          "label": "White Noise",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "niche_id": "rain_sounds_generic",
+          "label": "Rain Sounds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "niche_id": "relaxing_jazz",
+          "label": "Relaxing Jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "niche_id": "spaceship_ambience",
+          "label": "Spaceship Ambience",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "niche_id": "medieval_tavern_ambience",
+          "label": "Medieval Tavern Ambience",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "white noise",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "rain sounds",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "niche_id": null,
+          "label": "relaxing jazz",
+          "snapshot": null,
+          "score_0_100": null,
+          "score_raw": null,
+          "views_sum": null,
+          "result_count": null,
+          "avg_age_days": null,
+          "source_topic": null,
+          "available": false
+        },
+        {
+          "keyword": "Ambient Sleep",
+          "role": "current",
+          "niche_id": null,
+          "label": "Ambient Sleep",
+          "snapshot": null,
+          "views_sum": 253171321,
+          "result_count": 12,
+          "avg_age_days": 970.55,
+          "score_raw": 20476259802.181774,
+          "competition_0_100": 68,
+          "competition_label": "mittel",
+          "competition_gini": 0.6053,
+          "competition_channel_count": 11,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "source_topic": "Ambient Sleep",
+          "source_query": "Ambient Sleep",
+          "cache_fetched_at": null,
+          "available": true,
+          "score_0_100": 100
+        }
+      ],
+      "competition_series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "label": "Rain + Fireplace",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "label": "Cozy Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "label": "Fantasy Worlds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "label": "White Noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "label": "Rain Sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "label": "Relaxing Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "label": "Spaceship Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "label": "Medieval Tavern Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "label": "white noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "label": "rain sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "label": "relaxing jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "Ambient Sleep",
+          "role": "current",
+          "label": "Ambient Sleep",
+          "competition_0_100": 68,
+          "competition_label": "mittel",
+          "competition_gini": 0.6053,
+          "competition_channel_count": 11,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "available": true
+        }
+      ],
+      "recommendation": null
+    },
+    "competition_score": {
+      "ok": true,
+      "proxy": true,
+      "disclaimer": "Konkurrenz-Score aus Cache-Daten, kein Live-API-Wert. Gini der Aufrufe, Kanal-/Videoanzahl und Anteil Treffer mit ≥100k Aufrufen (Proxy für große Kanäle — Abo-Zahlen liegen im Cache nicht vor). Hohe Konzentration auf wenige starke Treffer = hohe Konkurrenz.",
+      "series": [
+        {
+          "keyword": "rain fireplace",
+          "role": "niche",
+          "label": "Rain + Fireplace",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "cozy jazz",
+          "role": "niche",
+          "label": "Cozy Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "fantasy worlds",
+          "role": "niche",
+          "label": "Fantasy Worlds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise sleep",
+          "role": "niche",
+          "label": "White Noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "niche",
+          "label": "Rain Sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "niche",
+          "label": "Relaxing Jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "spaceship ambience",
+          "role": "niche",
+          "label": "Spaceship Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "medieval tavern ambience",
+          "role": "niche",
+          "label": "Medieval Tavern Ambience",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "white noise",
+          "role": "overheated",
+          "label": "white noise",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "rain sounds",
+          "role": "overheated",
+          "label": "rain sounds",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "relaxing jazz",
+          "role": "overheated",
+          "label": "relaxing jazz",
+          "competition_0_100": null,
+          "competition_label": null,
+          "competition_gini": null,
+          "competition_channel_count": null,
+          "competition_video_count": null,
+          "competition_large_share": null,
+          "available": false
+        },
+        {
+          "keyword": "Ambient Sleep",
+          "role": "current",
+          "label": "Ambient Sleep",
+          "competition_0_100": 68,
+          "competition_label": "mittel",
+          "competition_gini": 0.6053,
+          "competition_channel_count": 11,
+          "competition_video_count": 12,
+          "competition_large_share": 0.9167,
+          "available": true
+        }
+      ],
+      "notes": [
+        "Nur Cache-Daten — kein channels.list / kein zusätzlicher API-Aufruf."
+      ]
+    },
+    "niche_recommendation": null,
+    "summary": {
+      "keyword": "Ambient Sleep",
+      "video_count": 12,
+      "videos_with_views": 12,
+      "avg_views": 21097610,
+      "median_views": 9116773,
+      "newest_uploads": [
+        {
+          "title": "Radar Station - Relaxing Dystopian Music - Sleep Dark Ambient",
+          "channel": "Eternal Dystopia",
+          "uploaded": "2026-11-26T18:13:47Z",
+          "views": 212359,
+          "video_id": "LosmHmPr8vo"
+        },
+        {
+          "title": "Lighthouse - Space Fantasy Meditative Ambient - Sleep Calming Music",
+          "channel": "Eternal Depth",
+          "uploaded": "2026-11-18T18:10:00Z",
+          "views": 41724,
+          "video_id": "IsPLql91rGI"
+        },
+        {
+          "title": "Calm | Serene Meditative Music for Late Nights - Relaxing Ambient Music [Sleep Mode]",
+          "channel": "Astral Ambience",
+          "uploaded": "2026-01-21T18:23:19Z",
+          "views": 2540746,
+          "video_id": "caAVbyTCptw"
+        },
+        {
+          "title": "Rain Sounds in a Dark Bedroom (No Ads) Relaxing Ambience for Deep Sleep, Focus, and Meditation",
+          "channel": "Rainy Room",
+          "uploaded": "2025-08-31T01:00:56Z",
+          "views": 11060277,
+          "video_id": "umYE_5LYg5I"
+        },
+        {
+          "title": "(No Ads) 432Hz Healing Sleep Music • Heal Damage In The Body, Emotional & Physical Healing",
+          "channel": "Celestial Calm",
+          "uploaded": "2025-08-26T16:14:56Z",
+          "views": 5975719,
+          "video_id": "bs5PGObT0EI"
+        }
+      ],
+      "competition_0_100": 68,
+      "competition_label": "mittel",
+      "competition_channel_count": 11,
+      "trend_interest_0_100": null,
+      "trend_keyword": null,
+      "trend_source": null,
+      "absolute_volume": false,
+      "live": false,
+      "from_cache": true,
+      "source": "youtube_cache",
+      "source_label": "Cache (3 Std alt, gültig bis 2026-12-18) — kein API-Aufruf",
+      "ok": true,
+      "missing": [
+        "Google Trends (kostenlos via pytrends) nicht verfügbar — kein Suchvolumen-/Trendindikator: The request failed: Google returned a response with code 429"
+      ],
+      "fetched_at": "2026-12-17T21:40:58.106468+00:00"
+    },
+    "wizard": {
+      "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.",
+      "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+      "step": 7,
+      "niche_id": "ambient_sleep",
+      "created_via": "loop-ui",
+      "scene_options": [
+        {
+          "id": "scene-1",
+          "label": "Warm Amber · soul (mcp, 720p)",
+          "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_1.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/scene_option_1.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Warm Amber",
+          "seed": 10421,
+          "inbox_key": "scene_option_1",
+          "cache_bust": 1797543729
+        },
+        {
+          "id": "scene-2",
+          "label": "Cooler Night · soul (mcp, 720p)",
+          "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_2.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/scene_option_2.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Cooler Night",
+          "seed": 20422,
+          "inbox_key": "scene_option_2",
+          "cache_bust": 1797543767
+        },
+        {
+          "id": "scene-3",
+          "label": "Closer Fire · soul (mcp, 720p)",
+          "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund. Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+          "notes_de": "Beruhigende Nachtlandschaft für entspannende Momente.",
+          "file": "raw/scene_option_3.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/scene_option_3.png",
+          "sample": false,
+          "is_sample": false,
+          "resolution": "720p",
+          "variant": "Closer Fire",
+          "seed": 30423,
+          "inbox_key": "scene_option_3",
+          "cache_bust": 1797543795
+        }
+      ],
+      "audio_options": [
+        {
+          "id": "sfx-clip",
+          "role": "clip",
+          "label": "Umgebungston aus Video-Clip (weich gefiltert)",
+          "kind": "clip",
+          "gain_db": -3.0,
+          "file": "raw/sfx_clip.wav",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/sfx_clip.wav",
+          "sample": false,
+          "is_sample": false,
+          "note": "Seedance-Tonspur, weich gefiltert (weniger Schläge/Holzhacken) — Regen/Kamin in einer Spur; nur Gesamtlautstärke vs. Musik."
+        },
+        {
+          "id": "music-soft",
+          "role": "music",
+          "label": "Klavier-Layer (B3 · major)",
+          "kind": "music",
+          "gain_db": -18.0,
+          "file": "raw/music_bed.wav",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/music_preview.mp3",
+          "preview_url": "/api/runs/ambient-sleep-20261217-214057/files/raw/music_preview.mp3",
+          "full_url": "/api/runs/ambient-sleep-20261217-214057/files/raw/music_bed.wav",
+          "sample": false,
+          "enabled_default": true,
+          "note": "Klavier-Layer (B3 · major) · pro Thema/Run anders — Kurzvorschau; volle WAV im Draft.",
+          "profile": {
+            "version": "7",
+            "topic": "Beruhigende Nachtlandschaft",
+            "seed": "ambient-sleep-20261217-214057",
+            "root_hz": 246.94,
+            "root_name": "B3",
+            "mode": "major",
+            "intervals": [
+              1.0,
+              1.25,
+              1.5,
+              2.0
+            ],
+            "detune_cents": 3,
+            "gain_scale": 0.35000000000000003,
+            "brightness": 0.7,
+            "label": "B3 · major",
+            "fingerprint": "7:6:0:3:0.350:0.70",
+            "ui_label": "Klavier-Layer (B3 · major)"
+          },
+          "duration_seconds": 180
+        }
+      ],
+      "scene_selected": "scene-2",
+      "audio_approved": true,
+      "preview_approved": true,
+      "draft_approved": true,
+      "loop_final_approved": true,
+      "finalize_mode": "local_ffmpeg_1080p",
+      "audio_source": "clip",
+      "ambient_audio_source": "seedance_clip",
+      "is_sample_run": false,
+      "allow_sample_export": false,
+      "full_job_id": "550efbff-698e-495e-ae33-1cf37c74d0e9",
+      "prompts": {
+        "scene": "Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+        "seedance": "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Leises Wasserplätschern und sanfter Wind; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.",
+        "thumbnail": "Verwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ein einsamer, glatter Stein am Ufer) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos."
+      },
+      "prompt_source": "openrouter",
+      "prompt_slots": {
+        "thema": "Beruhigende Nachtlandschaft",
+        "schauplatz": "Stillsee in der Natur",
+        "look": "Sanfte Nachtfarben und Lichtreflexe",
+        "licht": "Weiches, diffuses Mondlicht",
+        "motiv": "Ein einsamer, glatter Stein am Ufer",
+        "perspektive": "Niedrige Kameraperspektive am Wasser",
+        "bewegte_elemente": "Sanfte Wellenbewegungen",
+        "geraeusche": "Leises Wasserplätschern und sanfter Wind",
+        "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+        "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"
+      },
+      "test_mode": false,
+      "research_signals": {
+        "ok": true,
+        "keywords": [
+          "Ambient Sleep",
+          "Sleep",
+          "Melatonin",
+          "Relaxing",
+          "Release",
+          "Ambient",
+          "Deep",
+          "Overthinking",
+          "IMMEDIATELY",
+          "Starfield"
+        ],
+        "title_phrases": [
+          "Starfield",
+          "Starry Night • 12 Hours of Ambient Sleep Music",
+          "you need to sleep."
+        ],
+        "top_titles": [
+          "Deep Sleep Music ★︎ FALL ASLEEP IMMEDIATELY ★︎ Melatonin Release",
+          "(No Ads) Relaxing Music For Deep Sleep • Anxiety Relief, Melatonin Release • Stop Overthinking",
+          "Starfield - Ambient Space Music for Sleep/Study/Relaxing 10 Hours",
+          "Starry Night • 12 Hours of Ambient Sleep Music | Black Screen",
+          "you need to sleep."
+        ],
+        "competition_label": "mittel",
+        "competition_0_100": 68,
+        "query": "Ambient Sleep",
+        "seedance_hint": "Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep.. Wettbewerb: mittel.",
+        "meta_keywords": [
+          "Ambient Sleep",
+          "Sleep",
+          "Melatonin",
+          "Relaxing",
+          "Release",
+          "Ambient",
+          "Deep",
+          "Overthinking",
+          "IMMEDIATELY",
+          "Starfield"
+        ]
+      },
+      "hard_rules": {
+        "scene": {
+          "ok": true,
+          "missing": []
+        },
+        "seedance": {
+          "ok": true,
+          "missing": []
+        },
+        "thumbnail": {
+          "ok": true,
+          "missing": []
+        },
+        "ok": true
+      },
+      "prompt_review": {
+        "ok": true,
+        "passed": false,
+        "verdict": "Es gibt Widersprüche zwischen den Elementen.",
+        "notes": [
+          "Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.",
+          "Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.",
+          "Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.",
+          "Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.",
+          "Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.",
+          "Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen."
+        ],
+        "model": "openai/gpt-4o-mini",
+        "error": null,
+        "usage": {
+          "prompt_tokens": 1096,
+          "completion_tokens": 205,
+          "total_tokens": 1301,
+          "cost": 0.0002874,
+          "is_byok": false,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "audio_tokens": 0,
+            "video_tokens": 0
+          },
+          "cost_details": {
+            "upstream_inference_cost": 0.0002874,
+            "upstream_inference_prompt_cost": 0.0001644,
+            "upstream_inference_completions_cost": 0.000123
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "image_tokens": 0,
+            "audio_tokens": 0
+          }
+        },
+        "raw": "{\n  \"passed\": false,\n  \"verdict\": \"Es gibt Widersprüche zwischen den Elementen.\",\n  \"notes\": [\n    \"Der Schauplatz ist ein Stillsee, aber die Beschreibung spricht von 'sanften Wellenbewegungen', was nicht zu einem Stillsee passt.\",\n    \"Das Licht ist als 'weiches, diffuses Mondlicht' beschrieben, was gut passt, aber die Bewegung der Wellen könnte die Ruhe stören.\",\n    \"Die Verwendung von 'leises Wasserplätschern' könnte in einem Stillsee unpassend sein, da es nicht zu einem absolut ruhigen Gewässer passt.\",\n    \"Die Anweisung für die Kamera, einen ultra-langsamen Push-in zu machen, könnte die ruhige Komposition stören.\",\n    \"Die Keywords sind gut gewählt, aber die Umsetzung könnte die Ruhe des Themas gefährden.\",\n    \"Die Beschreibung des Tons ist gut, aber die Anforderung an die Bewegung könnte die entspannende Atmosphäre beeinträchtigen.\"\n  ]\n}",
+        "system_prompt": "Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults (z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, max 6; leer wenn passed und nichts zu sagen). Kein Umschreiben der Prompts — nur Kontrollblick.",
+        "user_payload": "Thema: 'Beruhigende Nachtlandschaft'\nLook: 'Sanfte Nachtfarben und Lichtreflexe'\nSlots: {\"thema\": \"Beruhigende Nachtlandschaft\", \"schauplatz\": \"Stillsee in der Natur\", \"look\": \"Sanfte Nachtfarben und Lichtreflexe\", \"licht\": \"Weiches, diffuses Mondlicht\", \"motiv\": \"Ein einsamer, glatter Stein am Ufer\", \"perspektive\": \"Niedrige Kameraperspektive am Wasser\", \"bewegte_elemente\": \"Sanfte Wellenbewegungen\", \"geraeusche\": \"Leises Wasserplätschern und sanfter Wind\", \"zweck\": \"Schlaf- und Entspannungsvideo ohne Kommentar\", \"keywords\": \"Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield\"}\n\n=== scene ===\nErzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.\n\n=== seedance ===\nAnimiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. Genau ein Ankerobjekt bleibt zentral und stabil. Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. Keine Personen, keine Menschen. Startbild = Endbild: dieselbe Komposition am Anfang und am Ende; die Szene kehrt fließend zur Ausgangskomposition zurück — geeignet für saubere Loop-Übergänge ohne Geisterbild. Erkennbare Bewegung ist Pflicht (kein Standbild): Sanfte Wellenbewegungen bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer (nur was der Schauplatz trägt — nichts Fremdes erzwingen). Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. Draft-Vorschau in 480p; Finalisierung später auf 1080p. Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, abgeleitet aus dem Schauplatz — Leises Wasserplätschern und sanfter Wind; gleichmäßig und schlaftauglich. Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten. Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt.YouTube-Markt (Recherche): Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep. Wettbewerb: mittel Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — kein Text im Bild, keine neuen Schnitte, Startbild bleibt Endbild.\n\n=== thumbnail ===\nVerwende das ausgewählte Szenenbild als Referenz. Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). Clear focus: genau ein Ankerobjekt (Ein einsamer, glatter Stein am Ufer) scharf und zentral lesbar, auch klein auf Mobile. Ausgabe in 16:9. Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, passend zum Thema „Beruhigende Nachtlandschaft“; sonst textfrei mit ruhiger Wärme. Keine Personen, keine Menschen. Keine langen Sätze, keine Logos.\n"
+      },
+      "thumbnail_options": [
+        {
+          "id": "thumb-1",
+          "label": "A · warm",
+          "file": "raw/thumb_variant_1.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/thumb_variant_1.png",
+          "is_sample": false
+        },
+        {
+          "id": "thumb-2",
+          "label": "B · kontrast",
+          "file": "raw/thumb_variant_2.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/thumb_variant_2.png",
+          "is_sample": false
+        },
+        {
+          "id": "thumb-3",
+          "label": "C · nah",
+          "file": "raw/thumb_variant_3.png",
+          "url": "/api/runs/ambient-sleep-20261217-214057/files/raw/thumb_variant_3.png",
+          "is_sample": false
+        }
+      ],
+      "music_gain_db": -18.0,
+      "draft_result": {
+        "draft": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\draft_30s.mp4",
+        "seam_check": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\draft_seam_check.mp4",
+        "music_seam_check": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\music_seam_check.wav",
+        "duration_target": 30.0,
+        "repeats": 8,
+        "qc": {
+          "path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\draft_seam_check.mp4",
+          "duration_seconds": 14.333333,
+          "has_video": true,
+          "has_audio": true,
+          "freeze_events": 11,
+          "silence_events": 0,
+          "loudness": {
+            "input_i": "-16.03",
+            "input_tp": "-3.99",
+            "input_lra": "1.60",
+            "input_thresh": "-26.21",
+            "output_i": "-16.15",
+            "output_tp": "-3.65",
+            "output_lra": "0.40",
+            "output_thresh": "-26.30",
+            "normalization_type": "dynamic",
+            "target_offset": "0.15"
+          },
+          "passed": true,
+          "notes": [
+            "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+            "silence_events > 2 usually means the ambient bed failed to mux"
+          ],
+          "draft_width": 854,
+          "draft_height": 480,
+          "xfade_seconds": 1.0,
+          "loop_transitions": 2,
+          "draft_repeats": 8,
+          "draft_unit_seconds": 5.041667,
+          "required_before_1080p": true,
+          "ok_for_1080p": true
+        },
+        "has_music": true,
+        "plays_twice": false,
+        "loop_transitions": 2,
+        "width": 854,
+        "height": 480
+      },
+      "draft_error": null,
+      "final_loop_result": {
+        "final_loop": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\final_loop_1080p.mp4",
+        "final_unit": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\final_unit_1080p.mp4",
+        "seam_check": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\final_loop_seam_check.mp4",
+        "finalize_mode": "local_ffmpeg_1080p",
+        "finalize_mode_requested": "higgsfield_same_draft",
+        "native_1080": false,
+        "loop_1080_path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\loop_1080p.mp4",
+        "upscale": "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native); Finalize: Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY",
+        "qc": {
+          "path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\final_loop_seam_check.mp4",
+          "duration_seconds": 14.333333,
+          "has_video": true,
+          "has_audio": true,
+          "freeze_events": 10,
+          "silence_events": 0,
+          "loudness": {
+            "input_i": "-16.05",
+            "input_tp": "-3.97",
+            "input_lra": "1.30",
+            "input_thresh": "-26.13",
+            "output_i": "-16.16",
+            "output_tp": "-3.62",
+            "output_lra": "0.40",
+            "output_thresh": "-26.25",
+            "normalization_type": "dynamic",
+            "target_offset": "0.16"
+          },
+          "passed": true,
+          "notes": [
+            "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+            "silence_events > 2 usually means the ambient bed failed to mux"
+          ],
+          "loop_transitions": 2,
+          "xfade_seconds": 1.5,
+          "native_1080_source": false,
+          "loop_1080_source": "ffmpeg_upscale",
+          "extend_method": "xfade",
+          "width": 1920,
+          "height": 1080,
+          "encode_crf": 18,
+          "encode_preset": "slow"
+        },
+        "mix_preserved": true,
+        "video_reencoded": "xfade_1080p",
+        "extend_method": "xfade",
+        "loop_transitions": 2,
+        "width": 1920,
+        "height": 1080,
+        "note": "Creator: Seedance-Loop mit softem xfade (wie Kurzvorschau), Musik separat durchgehend unter dem Video. FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native); Finalize: Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY"
+      },
+      "youtube_publish_approved": true,
+      "youtube_publish_approved_at": "2026-12-17T22:03:00.506007+00:00",
+      "youtube_publish": {
+        "ok": true,
+        "video_id": "7SpM4OZ71kM",
+        "url": "https://www.youtube.com/watch?v=7SpM4OZ71kM",
+        "studio_url": "https://studio.youtube.com/video/7SpM4OZ71kM/edit",
+        "privacy_status": "private",
+        "title": "Beruhigende Nachtlandschaft Release | 1 Hour | Zum Schlafen | Ohne Midroll",
+        "description": "Beruhigende Nachtlandschaft — schlafen · ambient · ohne Midroll\n\nLoop-Video zum Thema „Ambient Sleep“. Sanfte Bewegung, keine Stimme, keine Schnitte.\nLook: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.\n\nKapitel / Chapters:\n0:00 Start — Beruhigende Nachtlandschaft\n15:00 Teil 2 — ruhig weiter\n30:00 Teil 3 — ruhig weiter\n45:00 Weiter / weiter entspannen\nPre-Roll an (Creator-Einstellung) · Midroll aus.\n",
+        "tags": [
+          "Beruhigende",
+          "Nachtlandschaft",
+          "fireplace ambience",
+          "rain sounds for sleeping",
+          "rain on window",
+          "autumn ambience",
+          "regen kamin",
+          "regen am fenster",
+          "sleep sounds",
+          "1 hour"
+        ],
+        "thumbnail_set": true,
+        "thumbnail_error": null,
+        "quality": "full_1080p",
+        "file_name": "full_60min_1080p.mp4",
+        "source_quality": "full_1080p",
+        "publish": {
+          "ok": true,
+          "packageId": "pkg_yt_ambient-sleep-20261217-214057",
+          "target": "youtube",
+          "status": "published",
+          "platformRefs": {
+            "externalId": "7SpM4OZ71kM",
+            "url": "https://www.youtube.com/watch?v=7SpM4OZ71kM",
+            "studioUrl": "https://studio.youtube.com/video/7SpM4OZ71kM/edit",
+            "thumbnailSet": true,
+            "raw": {
+              "privacy_status": "private",
+              "title": "Beruhigende Nachtlandschaft Release | 1 Hour | Zum Schlafen | Ohne Midroll",
+              "description": "Beruhigende Nachtlandschaft — schlafen · ambient · ohne Midroll\n\nLoop-Video zum Thema „Ambient Sleep“. Sanfte Bewegung, keine Stimme, keine Schnitte.\nLook: In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen, während zarte Lichtstrahlen durch die Wolken brechen. Ein stiller See spiegelt die Farben des Himmels wider und schafft eine beruhigende Atmosphäre, die zum Entspannen und Träumen einlädt.\n\nKapitel / Chapters:\n0:00 Start — Beruhigende Nachtlandschaft\n15:00 Teil 2 — ruhig weiter\n30:00 Teil 3 — ruhig weiter\n45:00 Weiter / weiter entspannen\nPre-Roll an (Creator-Einstellung) · Midroll aus.\n",
+              "tags": [
+                "Beruhigende",
+                "Nachtlandschaft",
+                "fireplace ambience",
+                "rain sounds for sleeping",
+                "rain on window",
+                "autumn ambience",
+                "regen kamin",
+                "regen am fenster",
+                "sleep sounds",
+                "1 hour"
+              ],
+              "file_name": "full_60min_1080p.mp4",
+              "quality": "full_1080p",
+              "bytes": 1510651198,
+              "thumbnail_error": null,
+              "ads": {
+                "preroll": "on",
+                "midroll": "off",
+                "midroll_seconds": 0,
+                "note": "YouTube Studio/Partner: Pre-Roll aktiv, Midroll deaktiviert. Data API setzt Ads nicht selbst — Absicht in Meta + Beschreibung."
+              },
+              "preroll": "on",
+              "midroll": "off"
+            }
+          },
+          "error": null,
+          "warnings": [],
+          "durationMs": 234021,
+          "video_id": "7SpM4OZ71kM",
+          "url": "https://www.youtube.com/watch?v=7SpM4OZ71kM",
+          "studio_url": "https://studio.youtube.com/video/7SpM4OZ71kM/edit",
+          "thumbnail_set": true,
+          "thumbnail_error": null,
+          "privacy_status": null
+        },
+        "warnings": []
+      },
+      "youtube_video_id": "7SpM4OZ71kM",
+      "youtube_url": "https://www.youtube.com/watch?v=7SpM4OZ71kM"
+    }
+  },
+  "qc": {
+    "path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\preview\\draft_seam_check.mp4",
+    "duration_seconds": 14.333333,
+    "has_video": true,
+    "has_audio": true,
+    "freeze_events": 11,
+    "silence_events": 0,
+    "loudness": {
+      "input_i": "-16.03",
+      "input_tp": "-3.99",
+      "input_lra": "1.60",
+      "input_thresh": "-26.21",
+      "output_i": "-16.15",
+      "output_tp": "-3.65",
+      "output_lra": "0.40",
+      "output_thresh": "-26.30",
+      "normalization_type": "dynamic",
+      "target_offset": "0.15"
+    },
+    "passed": true,
+    "notes": [
+      "freezedetect is advisory for ambient sleep loops (near-static frames are expected)",
+      "silence_events > 2 usually means the ambient bed failed to mux"
+    ],
+    "draft_width": 854,
+    "draft_height": 480,
+    "xfade_seconds": 1.0,
+    "loop_transitions": 2,
+    "draft_repeats": 8,
+    "draft_unit_seconds": 5.041667,
+    "required_before_1080p": true,
+    "ok_for_1080p": true,
+    "approved_for_1080p": true
+  },
+  "notes": [
+    "scene options ×3 via Higgsfield (720p, soul)",
+    "seedance: loop.mp4 aus gewählter Szene",
+    "audio: Seedance-Clip extrahiert + Piano-Layer darunter",
+    "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native); Finalize: Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY",
+    "1080p unit from sub-1080 source (lanczos upscale) — prefer Higgsfield finalize-draft for native 1080p",
+    "Scene variation: 3 units × 34 slots, xfade=1.5s",
+    "YouTube upload: https://www.youtube.com/watch?v=7SpM4OZ71kM (private, full_1080p)"
+  ],
+  "decisions": {
+    "thumbnail_no_text": false,
+    "target_lufs": -16,
+    "true_peak_db": -1.5,
+    "notes": {
+      "thumbnail_no_text": "Creator: kurzer Text (2–4 Wörter) im Thumbnail",
+      "target_lufs": "Loop-Wahl für Sleep-Mix",
+      "true_peak_db": "Loop-Wahl True-Peak-Grenzwert",
+      "thumbnail": "Text optional (2–4 Wörter); Wärme hoch"
+    },
+    "thumbnail_text_optional": true,
+    "thumbnail_warmth": "high",
+    "upload": {
+      "full_minutes_min": 60,
+      "full_minutes_max": 180,
+      "full_minutes_default": 60,
+      "title_formula": "search_intent | duration | purpose",
+      "preroll": "on",
+      "midroll": "off",
+      "midroll_seconds": 0,
+      "thumbnail_text": "optional_2_to_4_words",
+      "thumbnail_warmth": "high"
+    },
+    "music_layer": {
+      "role": "piano_under_ambient",
+      "layer": 2,
+      "default_gain_db": -18.0
+    },
+    "niche": {
+      "ok": false,
+      "matched_niche_id": null,
+      "matched_label_de": null,
+      "recommended_niche_id": "rain_fireplace",
+      "warnings": [
+        "Kein Katalog-Match — Default „Regen + Kamin“. Live-Bewertung vor dem Run prüfen."
+      ],
+      "traps": [],
+      "source": "niche_catalog_v1",
+      "overridden": true
+    }
+  }
+}

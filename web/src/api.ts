@@ -1,6 +1,31 @@
+import {
+  PIPELINE_MILESTONES_CONFIG,
+  WIZARD_ENDPOINTS,
+  WIZARD_RUN_FIELDS,
+  wizardGet,
+  wizardGetBool,
+  wizardUrl,
+} from "./wizardConfig";
+
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
 /** Central request activity — UI subscribes via subscribeActivity. */
+export type ActivityLogEntry = {
+  id: string;
+  at: number;
+  text: string;
+  status: "running" | "ok" | "warn" | "error";
+  /** Pipeline function name when provided by the job log. */
+  function?: string | null;
+};
+
+/** Per-section job progress (Warteschlange / Upload / Metadaten), one decimal. */
+export type ProgressSections = {
+  warteschlange: number;
+  upload: number;
+  metadaten: number;
+};
+
 export type ActivityState = {
   pending: number;
   busy: boolean;
@@ -19,9 +44,45 @@ export type ActivityState = {
   jobStatus: string | null;
   progressPercent: number | null;
   progressStep: string | null;
+  /** Section percents from job payload (preferred over a single number). */
+  progressSections: ProgressSections | null;
+  /** Server wall-clock remaining estimate (seconds). */
+  etaSeconds: number | null;
+  /** Server wall-clock elapsed (seconds). */
+  elapsedSeconds: number | null;
+  /**
+   * Append-only live log (full LLM I/O etc.). Not collapsed by step key.
+   * Cap is high so long review traces stay visible.
+   */
+  logLines: ActivityLogEntry[];
 };
 
+export function normalizeProgressSections(
+  raw: unknown,
+): ProgressSections | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const clamp = (v: unknown) => {
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
+  };
+  return {
+    warteschlange: clamp(o.warteschlange),
+    upload: clamp(o.upload),
+    metadaten: clamp(o.metadaten),
+  };
+}
+
+/** German one-decimal percent label, e.g. 88,4 %. */
+export function formatSectionPercent(value: number): string {
+  const n = Number.isFinite(value) ? value : 0;
+  return `${n.toFixed(1).replace(".", ",")} %`;
+}
+
 type Listener = () => void;
+
+const ACTIVITY_LOG_CAP = 400;
 
 let activity: ActivityState = {
   pending: 0,
@@ -37,7 +98,13 @@ let activity: ActivityState = {
   jobStatus: null,
   progressPercent: null,
   progressStep: null,
+  progressSections: null,
+  etaSeconds: null,
+  elapsedSeconds: null,
+  logLines: [],
 };
+
+let activityLogSeq = 0;
 
 const listeners = new Set<Listener>();
 const labelStack: string[] = [];
@@ -59,6 +126,35 @@ function beginActivity(label: string) {
   activity.pending += 1;
   labelStack.push(label);
   startedAtStack.push(Date.now());
+  // Fresh action — keep prior log history but mark boundary.
+  appendActivityLog(`▶ ${label}`, "running");
+  emit();
+}
+
+/** Append a full live-log line (never truncated; ring-buffer at ACTIVITY_LOG_CAP). */
+export function appendActivityLog(
+  text: string,
+  status: ActivityLogEntry["status"] = "ok",
+  functionName?: string | null,
+) {
+  const trimmed = String(text ?? "");
+  if (!trimmed) return;
+  activityLogSeq += 1;
+  const entry: ActivityLogEntry = {
+    id: `alog-${activityLogSeq}-${Date.now()}`,
+    at: Date.now(),
+    text: trimmed,
+    status,
+    function: functionName ?? null,
+  };
+  const next = [...activity.logLines, entry];
+  activity = {
+    ...activity,
+    logLines:
+      next.length > ACTIVITY_LOG_CAP
+        ? next.slice(next.length - ACTIVITY_LOG_CAP)
+        : next,
+  };
   emit();
 }
 
@@ -74,6 +170,9 @@ function endActivity() {
       jobStatus: null,
       progressPercent: null,
       progressStep: null,
+      progressSections: null,
+      etaSeconds: null,
+      elapsedSeconds: null,
     };
   }
   emit();
@@ -380,6 +479,7 @@ async function requestRunJob(
     const runId = started.run?.run_id;
     let transientFails = 0;
 
+    let logCursor = 0;
     const syncJobProgress = (job: {
       id?: string;
       status?: string;
@@ -389,6 +489,15 @@ async function requestRunJob(
       progress_percent?: number;
       progress_step?: string;
       step?: string;
+      progress_sections?: ProgressSections | Record<string, number>;
+      eta_seconds?: number | null;
+      elapsed_seconds?: number | null;
+      log_lines?: {
+        at?: string;
+        text?: string;
+        status?: string;
+        function?: string;
+      }[];
     }) => {
       const pct =
         typeof job.progress_percent === "number"
@@ -396,6 +505,11 @@ async function requestRunJob(
           : typeof job.progress === "number"
             ? job.progress
             : null;
+      const sections = normalizeProgressSections(job.progress_sections);
+      const eta =
+        typeof job.eta_seconds === "number" ? job.eta_seconds : null;
+      const elapsed =
+        typeof job.elapsed_seconds === "number" ? job.elapsed_seconds : null;
       patchActivity({
         jobId: job.id ?? jobId,
         jobKind: job.kind ?? started.job?.kind ?? null,
@@ -403,7 +517,32 @@ async function requestRunJob(
         progressPercent:
           pct != null ? Math.max(0, Math.min(100, pct)) : activity.progressPercent,
         progressStep: job.progress_step || job.step || activity.progressStep,
+        progressSections: sections ?? activity.progressSections,
+        etaSeconds: eta ?? activity.etaSeconds,
+        elapsedSeconds: elapsed ?? activity.elapsedSeconds,
       });
+      const lines = Array.isArray(job.log_lines) ? job.log_lines : [];
+      if (lines.length > logCursor) {
+        for (const row of lines.slice(logCursor)) {
+          const text = typeof row?.text === "string" ? row.text : "";
+          if (!text) continue;
+          const raw = String(row.status || "").toLowerCase();
+          const st =
+            raw === "error" || raw === "failed"
+              ? ("error" as const)
+              : raw === "ok" || raw === "success"
+                ? ("ok" as const)
+                : raw === "warn" || raw === "warning"
+                  ? ("warn" as const)
+                  : ("running" as const);
+          const fn =
+            typeof row.function === "string" && row.function.trim()
+              ? row.function.trim()
+              : null;
+          appendActivityLog(text, st, fn);
+        }
+        logCursor = lines.length;
+      }
     };
 
     syncJobProgress(started.job);
@@ -425,6 +564,7 @@ async function requestRunJob(
           progress_percent?: number;
           progress_step?: string;
           step?: string;
+          log_lines?: { at?: string; text?: string; status?: string }[];
         }>(`/api/jobs/${jobId}`, { signal });
         transientFails = 0;
         syncJobProgress(job);
@@ -434,7 +574,9 @@ async function requestRunJob(
           const id =
             runId ?? job.run_id ?? job.result?.run?.run_id ?? undefined;
           if (id) {
-            return await rawRequest<RunPayload>(`/api/runs/${id}`, { signal });
+            return await rawRequest<RunPayload>(wizardUrl("run", { runId: id }), {
+              signal,
+            });
           }
           if (job.result?.run) return job.result.run;
           throw new Error("Job fertig, aber kein Run in der Antwort");
@@ -498,6 +640,12 @@ async function request<T>(
   try {
     return await rawRequest<T>(path, init);
   } catch (e) {
+    // Client abort (e.g. discarded prompt PUT while a job runs) — quiet
+    if (isAbortError(e) || init?.signal?.aborted) {
+      throw e instanceof Error
+        ? e
+        : new DOMException("Abgebrochen", "AbortError");
+    }
     const raw = e instanceof Error ? e.message : String(e);
     const friendly = friendlyNetworkError(raw);
     if (!activity.lastError) {
@@ -628,6 +776,8 @@ export type ResearchPreview = {
     absolute_volume?: boolean;
   };
   decision_hint?: string;
+  live_attempted?: boolean;
+  cache_fallback?: boolean;
 };
 
 export type AccessItem = {
@@ -663,6 +813,8 @@ export type SceneOption = {
   id: string;
   label: string;
   prompt: string;
+  /** Short card note from niche complete-look / catalog notes_de. */
+  notes_de?: string | null;
   url: string;
   sample?: boolean;
   is_sample?: boolean;
@@ -750,6 +902,14 @@ export type RunPayload = {
     };
     prompt_source?: string;
     prompts_edited?: boolean;
+    prompt_review?: {
+      ok?: boolean;
+      passed?: boolean;
+      verdict?: string;
+      notes?: string[];
+      model?: string | null;
+      error?: string | null;
+    } | null;
   };
   prompts?: {
     scene?: string;
@@ -885,12 +1045,14 @@ export type RunPayload = {
       rule?: string;
       text?: string;
     } | null;
+    summary?: ResearchPreview["summary"];
   };
   niche?: {
     ok?: boolean;
     matched_niche_id?: string | null;
     matched_label_de?: string | null;
     recommended_niche_id?: string | null;
+    recommended_label_de?: string | null;
     warnings?: string[];
     traps?: string[];
     source?: string;
@@ -1014,6 +1176,9 @@ export const api = {
       ok: boolean;
       look: string;
       label_de?: string | null;
+      keywords?: string[];
+      keywords_text?: string;
+      notes_de?: string;
       source?: string;
       model?: string | null;
       error?: string | null;
@@ -1049,6 +1214,11 @@ export const api = {
       http_status?: number | null;
       error_reason?: string | null;
       checked_at?: string | null;
+      used_units?: number;
+      limit?: number;
+      remaining_units?: number;
+      call_count?: number;
+      search_cost_units?: number;
     }>("/api/youtube/quota", undefined, "YouTube-Quota…"),
   researchPreview: (body: { topic: string; force?: boolean }) =>
     request<ResearchPreview>(
@@ -1080,17 +1250,21 @@ export const api = {
         has_thumbnail?: boolean;
         has_full?: boolean;
       }[];
-    }>("/api/runs", undefined, "Runs laden…"),
+    }>(WIZARD_ENDPOINTS.runs, undefined, "Runs laden…"),
+  /**
+   * Explicit resume helper. Wizard cold-load does NOT call this unless
+   * `AUTO_RESUME_PREFERRED_RUN` is enabled in wizardConfig (default: off).
+   */
   preferredRun: async () => {
     // Soft probe — 404/500 must not paint Job Progress / global error chrome
     try {
-      return await rawRequest<RunPayload>("/api/runs/latest/preferred");
+      return await rawRequest<RunPayload>(WIZARD_ENDPOINTS.preferredRun);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (/404|Keine Runs/i.test(msg)) {
         throw e;
       }
-      // DB/proxy blips: treat as no preferred run for cold start
+      // DB/proxy blips: treat as no preferred run
       throw new Error(msg.includes("Serverfehler") ? "Keine Runs" : msg);
     }
   },
@@ -1104,9 +1278,9 @@ export const api = {
     allow_niche_warning?: boolean;
   }) =>
     requestRunJob(
-      "/api/runs",
+      WIZARD_ENDPOINTS.runs,
       { method: "POST", body: JSON.stringify(body) },
-      "Run starten…",
+      `POST ${WIZARD_ENDPOINTS.runs} — Run anlegen`,
     ),
   uploadAsset: async (
     runId: string,
@@ -1117,176 +1291,337 @@ export const api = {
     body.append("kind", kind);
     body.append("file", file);
     return request<RunPayload>(
-      `/api/runs/${runId}/assets/upload`,
+      wizardUrl("assetsUpload", { runId }),
       { method: "POST", body },
       "Eigene Datei hochladen…",
     );
   },
   getRun: (runId: string) =>
-    request<RunPayload>(`/api/runs/${runId}`, undefined, "Run laden…"),
-  research: (runId: string, opts?: { force?: boolean }) =>
-    request<RunPayload>(
-      `/api/runs/${runId}/research${opts?.force ? "?force=true" : ""}`,
+    request<RunPayload>(wizardUrl("run", { runId }), undefined, "Run laden…"),
+  clearResearchCache: (runId: string) =>
+    request<{
+      ok: boolean;
+      cleared: boolean;
+      topic: string;
+      message: string;
+      removed_file?: boolean;
+      removed_index?: boolean;
+      run_id?: string;
+    }>(
+      wizardUrl("researchCacheClear", { runId }),
       { method: "POST" },
-      "YouTube-Recherche…",
+      "Recherche-Cache leeren…",
     ),
+  research: async (runId: string, opts?: { force?: boolean }) => {
+    const params = new URLSearchParams();
+    params.set("stream", "1");
+    // Manual wizard click defaults to force=true (bypass topic cache).
+    if (opts?.force !== false) params.set("force", "true");
+    const path = `${wizardUrl("research", { runId })}?${params.toString()}`;
+    beginActivity("YouTube-Recherche…");
+    patchActivity({ progressStep: "Recherche starten…" });
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        headers: {
+          Accept: "text/event-stream",
+          "Content-Type": "application/json",
+        },
+      });
+      if (!res.ok) {
+        throw await parseError(res);
+      }
+      if (!res.body) {
+        throw new Error("Recherche-Stream ohne Body");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let run: RunPayload | null = null;
+      let streamError: string | null = null;
+
+      const handleEvent = (event: string, rawData: string) => {
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(rawData) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (event === "progress") {
+          const message =
+            typeof data.message === "string" ? data.message : null;
+          if (message) {
+            const okFlag = data.ok;
+            const status =
+              okFlag === false
+                ? ("error" as const)
+                : ("running" as const);
+            patchActivity({ progressStep: message });
+            // Full text into append-only log (LLM I/O, review steps, …).
+            appendActivityLog(message, status);
+          }
+          return;
+        }
+        if (event === "done") {
+          const payload = data.run;
+          if (payload && typeof payload === "object") {
+            run = payload as RunPayload;
+          }
+          const count =
+            typeof data.item_count === "number"
+              ? data.item_count
+              : (run?.research?.items?.length ?? 0);
+          const doneMsg =
+            count > 0
+              ? `Recherche ok — ${count} Treffer`
+              : "Recherche fertig";
+          patchActivity({ progressStep: doneMsg });
+          appendActivityLog(doneMsg, "ok");
+          return;
+        }
+        if (event === "error") {
+          streamError =
+            typeof data.message === "string"
+              ? data.message
+              : "Recherche-Stream fehlgeschlagen";
+          appendActivityLog(streamError, "error");
+        }
+      };
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        // SSE events separated by blank line
+        for (;;) {
+          const sep = buffer.indexOf("\n\n");
+          if (sep < 0) break;
+          const block = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length) {
+            handleEvent(eventName, dataLines.join("\n"));
+          }
+        }
+      }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+      // `run` is assigned inside the SSE closure — CFA still sees the initial null.
+      let resolved: RunPayload | null =
+        run && typeof run === "object" && "run_id" in run
+          ? (run as RunPayload)
+          : null;
+      if (!resolved) {
+        // Fallback: non-stream or incomplete SSE
+        const fb = new URLSearchParams();
+        if (opts?.force !== false) fb.set("force", "true");
+        const qs = fb.toString();
+        resolved = await rawRequest<RunPayload>(
+          `${wizardUrl("research", { runId })}${qs ? `?${qs}` : ""}`,
+          { method: "POST" },
+        );
+      }
+      if (!(resolved.research?.items?.length)) {
+        // Disk may already have items (cache) even if stream payload was thin
+        const fresh = await rawRequest<RunPayload>(
+          wizardUrl("run", { runId }),
+        );
+        if ((fresh.research?.items?.length ?? 0) > 0) {
+          resolved = fresh;
+        }
+      }
+      return resolved;
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      const friendly = friendlyNetworkError(raw);
+      if (!activity.lastError) {
+        setActivityError(friendly, "YouTube-Recherche…");
+      }
+      if (e instanceof Error) {
+        e.message = friendly;
+        throw e;
+      }
+      throw new Error(friendly);
+    } finally {
+      endActivity();
+    }
+  },
   generateScenes: (
     runId: string,
     body?: { test_mode?: boolean; force?: boolean },
   ) =>
     requestRunJob(
-      `/api/runs/${runId}/scenes/generate`,
+      wizardUrl("scenesGenerate", { runId }),
       {
         method: "POST",
         body: JSON.stringify(body ?? { test_mode: false, force: true }),
       },
       body?.test_mode
-        ? "Beispielbilder erzeugen…"
-        : "Szenenbilder erzeugen…",
+        ? `POST ${WIZARD_ENDPOINTS.scenesGenerate} — Beispielbilder`
+        : `POST ${WIZARD_ENDPOINTS.scenesGenerate} — Higgsfield Szenen ×3`,
     ),
   selectScene: (runId: string, option_id: string) =>
     request<RunPayload>(
-      `/api/runs/${runId}/scenes/select`,
+      wizardUrl("scenesSelect", { runId }),
       { method: "POST", body: JSON.stringify({ option_id }) },
-      "Szene speichern…",
+      `POST ${WIZARD_ENDPOINTS.scenesSelect} — Szene speichern`,
     ),
   getPrompts: (runId: string) =>
     request<{
       prompts: { scene?: string; seedance?: string; thumbnail?: string };
       source?: string;
       edited?: boolean;
-    }>(`/api/runs/${runId}/prompts`, undefined, "Prompts laden…"),
+    }>(wizardUrl("prompts", { runId }), undefined, "Prompts laden…"),
   updatePrompts: (
     runId: string,
     body: { scene?: string; seedance?: string; thumbnail?: string },
+    init?: { signal?: AbortSignal },
   ) =>
     request<RunPayload>(
-      `/api/runs/${runId}/prompts`,
-      { method: "PUT", body: JSON.stringify(body) },
+      wizardUrl("prompts", { runId }),
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+        signal: init?.signal,
+      },
       "Prompts speichern…",
     ),
   regeneratePrompts: (runId: string) =>
     requestRunJob(
-      `/api/runs/${runId}/prompts/regenerate`,
+      wizardUrl("promptsRegenerate", { runId }),
       { method: "POST" },
-      "Prompts neu erzeugen…",
+      `POST ${WIZARD_ENDPOINTS.promptsRegenerate} — OpenRouter`,
     ),
   setAmbientAudioSource: (
     runId: string,
     ambient_source: AmbientAudioSource | string,
   ) =>
     request<RunPayload>(
-      `/api/runs/${runId}/audio/source`,
+      wizardUrl("audioSource", { runId }),
       {
         method: "POST",
         body: JSON.stringify({ ambient_source }),
       },
-      "Audio-Quelle speichern…",
+      `POST ${WIZARD_ENDPOINTS.audioSource} — Tonquelle speichern`,
     ),
   generateAudio: (
     runId: string,
     body?: { ambient_source?: AmbientAudioSource | string },
   ) =>
     requestRunJob(
-      `/api/runs/${runId}/audio/generate`,
+      wizardUrl("audioGenerate", { runId }),
       {
         method: "POST",
         body: JSON.stringify(body ?? {}),
       },
-      "Umgebungston erzeugen…",
+      `POST ${WIZARD_ENDPOINTS.audioGenerate} — Umgebungston`,
     ),
   approveAudio: (runId: string, approved: boolean, music_gain_db?: number) =>
     approved
       ? requestRunJob(
-          `/api/runs/${runId}/audio/approve`,
+          wizardUrl("audioApprove", { runId }),
           {
             method: "POST",
             body: JSON.stringify({ approved, music_gain_db }),
           },
-          "Audio freigeben und Kurzvorschau bauen…",
+          `POST ${WIZARD_ENDPOINTS.audioApprove} — ffmpeg draft_30s`,
         )
       : request<RunPayload>(
-          `/api/runs/${runId}/audio/approve`,
+          wizardUrl("audioApprove", { runId }),
           {
             method: "POST",
             body: JSON.stringify({ approved, music_gain_db }),
           },
-          "Audio ablehnen…",
+          `POST ${WIZARD_ENDPOINTS.audioApprove} — ablehnen`,
         ),
   setMusicGain: (runId: string, music_gain_db: number) =>
     request<RunPayload>(
-      `/api/runs/${runId}/audio/gain`,
+      wizardUrl("audioGain", { runId }),
       { method: "POST", body: JSON.stringify({ music_gain_db }) },
-      "Musik-Lautstärke speichern…",
+      `POST ${WIZARD_ENDPOINTS.audioGain} — Musik-Lautstärke`,
     ),
   setClipGain: (runId: string, clip_gain_db: number) =>
     request<RunPayload>(
-      `/api/runs/${runId}/audio/clip-gain`,
+      wizardUrl("audioClipGain", { runId }),
       { method: "POST", body: JSON.stringify({ clip_gain_db }) },
-      "Clip-Lautstärke speichern…",
+      `POST ${WIZARD_ENDPOINTS.audioClipGain} — Clip-Lautstärke`,
     ),
   generateLoop: (runId: string) =>
     requestRunJob(
-      `/api/runs/${runId}/loop/generate`,
+      wizardUrl("loopGenerate", { runId }),
       { method: "POST" },
-      "Seedance-Clip erzeugen…",
+      `POST ${WIZARD_ENDPOINTS.loopGenerate} — Seedance → raw/loop.mp4`,
     ),
   generateHiggsfield: (
     runId: string,
     body?: { force_scene?: boolean; force_loop?: boolean; finalize?: boolean },
   ) =>
     requestRunJob(
-      `/api/runs/${runId}/generate`,
+      wizardUrl("higgsfieldGenerate", { runId }),
       { method: "POST", body: JSON.stringify(body ?? {}) },
-      "Higgsfield erzeugen (Bild + Seedance)…",
+      `POST ${WIZARD_ENDPOINTS.higgsfieldGenerate} — Higgsfield scene + Seedance`,
     ),
   draft: (runId: string) =>
     requestRunJob(
-      `/api/runs/${runId}/draft`,
+      wizardUrl("draft", { runId }),
       { method: "POST" },
-      "Kurzvorschau rendern…",
+      `POST ${WIZARD_ENDPOINTS.draft} — ffmpeg Kurzvorschau`,
     ),
   preview: (runId: string) =>
     requestRunJob(
-      `/api/runs/${runId}/preview`,
+      wizardUrl("preview", { runId }),
       { method: "POST" },
-      "Vorschau rendern…",
+      `POST ${WIZARD_ENDPOINTS.preview} — ffmpeg Vorschau`,
     ),
   approvePreview: (runId: string, approved: boolean) =>
     request<RunPayload>(
-      `/api/runs/${runId}/preview/approve`,
+      wizardUrl("previewApprove", { runId }),
       { method: "POST", body: JSON.stringify({ approved }) },
-      approved ? "Kurzvorschau freigeben…" : "Kurzvorschau ablehnen…",
+      approved
+        ? `POST ${WIZARD_ENDPOINTS.previewApprove} — freigeben`
+        : `POST ${WIZARD_ENDPOINTS.previewApprove} — ablehnen`,
     ),
   finalLoop: (runId: string) =>
     requestRunJob(
-      `/api/runs/${runId}/final-loop`,
+      wizardUrl("finalLoop", { runId }),
       { method: "POST" },
-      "1080p-Clip rendern…",
+      `POST ${WIZARD_ENDPOINTS.finalLoop} — ffmpeg 1080p`,
     ),
   approveFinalLoop: (runId: string, approved: boolean) =>
     request<RunPayload>(
-      `/api/runs/${runId}/final-loop/approve`,
+      wizardUrl("finalLoopApprove", { runId }),
       { method: "POST", body: JSON.stringify({ approved }) },
-      approved ? "1080p-Clip freigeben…" : "1080p-Clip ablehnen…",
+      approved
+        ? `POST ${WIZARD_ENDPOINTS.finalLoopApprove} — freigeben`
+        : `POST ${WIZARD_ENDPOINTS.finalLoopApprove} — ablehnen`,
     ),
   generateThumbnails: (runId: string) =>
     request<RunPayload>(
-      `/api/runs/${runId}/thumbnails/generate`,
+      wizardUrl("thumbnailsGenerate", { runId }),
       { method: "POST" },
-      "Titelbild erzeugen…",
+      `POST ${WIZARD_ENDPOINTS.thumbnailsGenerate} — Titelbild`,
     ),
   selectThumbnail: (runId: string, option_id: string) =>
     request<RunPayload>(
-      `/api/runs/${runId}/thumbnails/select`,
+      wizardUrl("thumbnailsSelect", { runId }),
       { method: "POST", body: JSON.stringify({ option_id }) },
-      "Titelbild wählen…",
+      `POST ${WIZARD_ENDPOINTS.thumbnailsSelect} — Titelbild`,
     ),
   allowSampleExport: (runId: string, approved: boolean) =>
     request<RunPayload>(
-      `/api/runs/${runId}/export/allow-sample`,
+      wizardUrl("allowSampleExport", { runId }),
       { method: "POST", body: JSON.stringify({ approved }) },
-      "Testlauf-Export freigeben…",
+      `POST ${WIZARD_ENDPOINTS.allowSampleExport} — Testlauf-Export`,
     ),
   full: (runId: string) =>
     request<{
@@ -1297,9 +1632,14 @@ export const api = {
         progress?: number;
         progress_percent?: number;
         progress_step?: string;
+        progress_sections?: ProgressSections;
       };
       run: RunPayload;
-    }>(`/api/runs/${runId}/full`, { method: "POST" }, "Langvideo starten…"),
+    }>(
+      wizardUrl("full", { runId }),
+      { method: "POST" },
+      `POST ${WIZARD_ENDPOINTS.full} — Langvideo (ffmpeg build_full)`,
+    ),
   /** Quiet poll — no activity error spam on transient Failed to fetch. */
   job: (jobId: string, init?: { signal?: AbortSignal }) =>
     rawRequest<{
@@ -1313,7 +1653,11 @@ export const api = {
       progress_percent?: number;
       progress_step?: string;
       step?: string;
-    }>(`/api/jobs/${jobId}`, { signal: init?.signal }),
+      progress_sections?: ProgressSections;
+      eta_seconds?: number | null;
+      elapsed_seconds?: number | null;
+      eta_total_seconds?: number | null;
+    }>(wizardUrl("jobs", { jobId }), { signal: init?.signal }),
   output: (runId: string, allowSample = false) =>
     request<{
       title: string;
@@ -1325,7 +1669,7 @@ export const api = {
       thumbnail_options?: ThumbOption[];
       thumbnail_selected?: string | null;
     }>(
-      `/api/runs/${runId}/output${allowSample ? "?allow_sample=true" : ""}`,
+      `${wizardUrl("output", { runId })}${allowSample ? "?allow_sample=true" : ""}`,
       undefined,
       "Ausgabe laden…",
     ),
@@ -1384,7 +1728,7 @@ export const api = {
     }, "Higgsfield trennen…"),
   youtubePrepare: (runId: string, allowLowQuality = false) =>
     request<YouTubePrepare>(
-      `/api/runs/${runId}/youtube/prepare?allow_low_quality=${
+      `${wizardUrl("youtubePrepare", { runId })}?allow_low_quality=${
         allowLowQuality ? "true" : "false"
       }`,
       undefined,
@@ -1392,7 +1736,7 @@ export const api = {
     ),
   youtubeApprovePublish: (runId: string, approved: boolean) =>
     request<RunPayload>(
-      `/api/runs/${runId}/youtube/approve`,
+      wizardUrl("youtubeApprove", { runId }),
       { method: "POST", body: JSON.stringify({ approved }) },
       approved ? "Upload freigeben…" : "Freigabe zurücknehmen…",
     ),
@@ -1410,7 +1754,7 @@ export const api = {
         configured: boolean;
         authorized: boolean;
       }[];
-    }>(`/api/runs/${runId}/publish/status`, undefined, "Publish-Status…"),
+    }>(wizardUrl("publishStatus", { runId }), undefined, "Publish-Status…"),
   publishApprove: (runId: string, target: string, approved: boolean) =>
     request<{
       platforms: {
@@ -1424,7 +1768,7 @@ export const api = {
         authorized: boolean;
       }[];
     }>(
-      `/api/runs/${runId}/publish/${target}/approve`,
+      wizardUrl("publishTargetApprove", { runId, target }),
       { method: "POST", body: JSON.stringify({ approved }) },
       approved ? "Freigabe…" : "Freigabe zurück…",
     ),
@@ -1444,7 +1788,7 @@ export const api = {
         job: { id: string; status: string };
         run: RunPayload;
         status?: { platforms: unknown[] };
-      }>(`/api/runs/${runId}/publish/${target}`, {
+      }>(wizardUrl("publishTarget", { runId, target }), {
         method: "POST",
         body: JSON.stringify({ confirmed: true, ...body }),
       });
@@ -1456,7 +1800,7 @@ export const api = {
           status: string;
           error?: string;
           result?: { run?: RunPayload; status?: unknown; publish?: unknown };
-        }>(`/api/jobs/${jobId}`);
+        }>(wizardUrl("jobs", { jobId }));
         if (job.status === "completed") {
           return {
             run: job.result?.run ?? started.run,
@@ -1490,7 +1834,7 @@ export const api = {
         job: { id: string; status: string };
         run: RunPayload;
         preview?: { title?: string; file?: string; quality?: string };
-      }>(`/api/runs/${runId}/youtube/publish`, {
+      }>(wizardUrl("youtubePublish", { runId }), {
         method: "POST",
         body: JSON.stringify({
           privacy_status: "private",
@@ -1511,14 +1855,14 @@ export const api = {
               youtube?: YouTubePublishResult;
               run?: RunPayload;
             };
-          }>(`/api/jobs/${jobId}`);
+          }>(wizardUrl("jobs", { jobId }));
           transientFails = 0;
           if (job.status === "completed") {
             return {
               youtube: job.result?.youtube ?? null,
               run:
                 job.result?.run ??
-                (await rawRequest<RunPayload>(`/api/runs/${runId}`)),
+                (await rawRequest<RunPayload>(wizardUrl("run", { runId }))),
             };
           }
           if (job.status === "failed") {
@@ -1615,15 +1959,19 @@ export function mediaUrl(
   return `${absolute}${sep}v=${encodeURIComponent(String(cacheBust))}`;
 }
 
-/** Pipeline milestones for the global progress strip. */
-export const PIPELINE_MILESTONES = [
-  { id: "topic", label: "Thema" },
-  { id: "research", label: "Recherche" },
-  { id: "scene", label: "Szene" },
-  { id: "audio", label: "Audio" },
-  { id: "preview", label: "Vorschau" },
-  { id: "render", label: "Render" },
-] as const;
+/**
+ * Pipeline milestones for the global progress strip — from config/wizard.json.
+ */
+export const PIPELINE_MILESTONES = PIPELINE_MILESTONES_CONFIG.map((m) => ({
+  id: m.id as
+    | "topic"
+    | "research"
+    | "scene"
+    | "audio"
+    | "preview"
+    | "render",
+  label: m.label,
+}));
 
 export type PipelineMilestoneId = (typeof PIPELINE_MILESTONES)[number]["id"];
 
@@ -1636,16 +1984,23 @@ export function pipelineProgress(
     return { current: uiStep >= 2 ? "research" : "topic", done };
   }
   done.add("topic");
-  const w = run.wizard ?? {};
+  const w = (run.wizard ?? {}) as Record<string, unknown>;
   const researchOk =
     Boolean(run.research?.ok) &&
     !run.research?.skipped &&
     (run.research?.items?.length ?? 0) > 0;
   if (researchOk || run.research?.skipped) done.add("research");
-  if (w.scene_selected) done.add("scene");
-  if (w.audio_approved) done.add("audio");
-  if (w.preview_approved || w.draft_approved) done.add("preview");
-  if (w.loop_final_approved || run.urls?.full) done.add("render");
+  if (wizardGet(w, "sceneSelected")) done.add("scene");
+  if (wizardGetBool(w, "audioApproved")) done.add("audio");
+  if (
+    wizardGetBool(w, "previewApproved") ||
+    wizardGetBool(w, "draftApproved")
+  ) {
+    done.add("preview");
+  }
+  if (wizardGetBool(w, "loopFinalApproved") || run.urls?.full) {
+    done.add("render");
+  }
 
   let current: PipelineMilestoneId = "topic";
   if (uiStep <= 1) current = "topic";
@@ -1656,3 +2011,6 @@ export function pipelineProgress(
   else current = "render";
   return { current, done };
 }
+
+// Re-export field map so callers can key off config without importing wizardConfig.
+export { WIZARD_RUN_FIELDS };

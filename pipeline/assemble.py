@@ -42,6 +42,49 @@ ENCODE_CRF = 18
 ENCODE_PRESET = "slow"
 
 
+class SeamCheckError(RuntimeError):
+    """Seam-Check failed — stop the run (no silent continue)."""
+
+
+def _require_seam_qc_pass(
+    qc: dict[str, Any],
+    *,
+    kind: str,
+    loop_unit: Path | None = None,
+) -> dict[str, Any]:
+    """
+    Hard gate: stream/silence QC plus first/last-frame loop check on the unit.
+    Raises SeamCheckError instead of only setting ok_for_1080p=False.
+    """
+    reasons: list[str] = []
+    if not qc.get("passed"):
+        reasons.append(
+            "Basis-QC fehlgeschlagen "
+            f"(video={qc.get('has_video')} audio={qc.get('has_audio')} "
+            f"duration={qc.get('duration_seconds')} "
+            f"silence_events={qc.get('silence_events')})"
+        )
+
+    endpoint: dict[str, Any] | None = None
+    if loop_unit is not None and Path(loop_unit).exists():
+        work = Path(loop_unit).parent / "_seam_loop_endpoint_qc"
+        endpoint = ffmpeg_ops.compare_loop_endpoints(Path(loop_unit), work_dir=work)
+        qc["loop_endpoint"] = endpoint
+        if not endpoint.get("passed"):
+            reasons.append(str(endpoint.get("message") or "Loop-Endpunkt verletzt"))
+
+    if reasons:
+        qc["passed"] = False
+        qc["ok_for_1080p"] = False
+        qc["seam_hard_fail"] = True
+        qc["seam_fail_reasons"] = reasons
+        raise SeamCheckError(
+            f"Seam-Check ({kind}) — Lauf gestoppt: " + " | ".join(reasons)
+        )
+    qc["seam_hard_fail"] = False
+    return qc
+
+
 def _first_existing(folder: Path, names: tuple[str, ...]) -> Path | None:
     for name in names:
         p = folder / name
@@ -451,9 +494,32 @@ def build_draft_30s(
     qc["loop_transitions"] = seam_repeats - 1
     qc["draft_repeats"] = repeats
     qc["draft_unit_seconds"] = unit_dur
-    # Hard gate marker for 1080p: draft seam must exist + QC must pass
+    # Hard gate: draft seam must exist + QC + loop endpoints must pass
     qc["required_before_1080p"] = True
-    qc["ok_for_1080p"] = bool(qc.get("passed")) and (seam_repeats - 1) >= 1
+    if (seam_repeats - 1) < 1:
+        qc["passed"] = False
+    try:
+        _require_seam_qc_pass(qc, kind="draft", loop_unit=loop_unit)
+    except SeamCheckError:
+        qc["ok_for_1080p"] = False
+        qc_draft_path = run_dir / "meta" / "qc_draft.json"
+        qc_draft_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        try:
+            from . import db as loop_db
+
+            loop_db.insert_qc(
+                manifest.run_id,
+                kind="draft",
+                payload=qc,
+                path="meta/qc_draft.json",
+                ok_for_1080p=False,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        manifest.qc = qc
+        save_manifest(manifest)
+        raise
+    qc["ok_for_1080p"] = True
     qc_draft_path = run_dir / "meta" / "qc_draft.json"
     qc_draft_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
     try:
@@ -540,52 +606,32 @@ def _scene_variation_units(
     unit_dur: float,
 ) -> list[Path]:
     """
-    Build Ken-Burns units from alternate scene_option_*.png for soft chapter variety.
-    Always includes primary_unit first. Extra options → distinct pans.
+    Soft chapter variety from the *selected* still only (scene_still.png).
+
+    Never pull unselected scene_option_*.png into the Langvideo — that injects
+    Fremdbilder (other generations) mid-clip when the Seedance animation ends.
     """
     units: list[Path] = [primary_unit]
     raw = run_dir / "raw"
-    options = sorted(raw.glob("scene_option_*.png"))
-    pans = ("left", "up", "center")
-    zooms = (1.035, 1.028, 1.04)
+    still = raw / "scene_still.png"
+    if not still.exists():
+        return units
     out_dir = run_dir / "full"
     out_dir.mkdir(parents=True, exist_ok=True)
     dur = max(2.0, min(float(unit_dur), float(DRAFT_LOOP_UNIT_SECONDS)))
-    for i, opt in enumerate(options):
-        # Skip regenerating a Ken Burns of the exact selected still when it is
-        # already represented by the Seedance primary unit (option_1 → still).
-        if i == 0 and len(options) > 1:
-            continue
-        dest = out_dir / f"kenburns_scene_{i + 1}.mp4"
-        if not dest.exists():
-            ffmpeg_ops.ken_burns_from_still(
-                opt,
-                dest,
-                duration_seconds=dur,
-                zoom_end=zooms[i % len(zooms)],
-                pan=pans[i % len(pans)],
-                crf=ENCODE_CRF,
-                preset=ENCODE_PRESET,
-            )
-        if dest.exists() and dest.resolve() != primary_unit.resolve():
-            units.append(dest)
-    # Single-scene fallback: add one push variant from scene_still for variety
-    if len(units) == 1:
-        still = raw / "scene_still.png"
-        if still.exists():
-            dest = out_dir / "kenburns_push_variant.mp4"
-            if not dest.exists():
-                ffmpeg_ops.ken_burns_from_still(
-                    still,
-                    dest,
-                    duration_seconds=dur,
-                    zoom_end=1.03,
-                    pan="center",
-                    crf=ENCODE_CRF,
-                    preset=ENCODE_PRESET,
-                )
-            if dest.exists():
-                units.append(dest)
+    dest = out_dir / "kenburns_push_variant.mp4"
+    if not dest.exists():
+        ffmpeg_ops.ken_burns_from_still(
+            still,
+            dest,
+            duration_seconds=dur,
+            zoom_end=1.03,
+            pan="center",
+            crf=ENCODE_CRF,
+            preset=ENCODE_PRESET,
+        )
+    if dest.exists() and dest.resolve() != primary_unit.resolve():
+        units.append(dest)
     return units
 
 
@@ -798,6 +844,27 @@ def build_final_loop(
     qc["height"] = 1080
     qc["encode_crf"] = ENCODE_CRF
     qc["encode_preset"] = ENCODE_PRESET
+    try:
+        _require_seam_qc_pass(qc, kind="final_loop", loop_unit=unit_video)
+    except SeamCheckError:
+        (run_dir / "meta" / "qc_final_loop.json").write_text(
+            json.dumps(qc, indent=2) + "\n", encoding="utf-8"
+        )
+        try:
+            from . import db as loop_db
+
+            loop_db.insert_qc(
+                manifest.run_id,
+                kind="final_loop",
+                payload=qc,
+                path="meta/qc_final_loop.json",
+                ok_for_1080p=False,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        manifest.qc = qc
+        save_manifest(manifest)
+        raise
     (run_dir / "meta" / "qc_final_loop.json").write_text(
         json.dumps(qc, indent=2) + "\n", encoding="utf-8"
     )

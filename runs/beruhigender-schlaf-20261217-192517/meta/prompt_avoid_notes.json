@@ -1,0 +1,10 @@
+{
+  "avoid_notes": [
+    "Es gibt Widersprüche zwischen Licht und Schauplatz.",
+    "Zarte Lichtstrahlen durch die Wolken sind unpassend für einen klaren Nachthimmel.",
+    "Die Bewegung der Wellen ist gut beschrieben, aber die Lichtbeschreibung stört die Atmosphäre."
+  ],
+  "source": "prompt_review_filtered",
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen Licht und Schauplatz."
+}

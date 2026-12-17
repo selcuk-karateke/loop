@@ -22,8 +22,11 @@ import {
 import {
   api,
   clearActivityError,
+  formatElapsed,
+  formatSectionPercent,
   getActivity,
   mediaUrl,
+  normalizeProgressSections,
   pipelineProgress,
   setActivityError,
   subscribeActivity,
@@ -32,6 +35,7 @@ import {
   type AmbientAudioSourceOption,
   type AudioOption,
   type Niche,
+  type ProgressSections,
   type ResearchPreview,
   type RunPayload,
   type SceneOption,
@@ -39,6 +43,7 @@ import {
   type YouTubePrepare,
   type YouTubePublishResult,
 } from "./api";
+import { canCommitPromptBlurSave } from "./promptSaveGuard";
 
 const DEFAULT_AMBIENT_AUDIO_SOURCE: AmbientAudioSource = "ffmpeg_piano";
 
@@ -71,6 +76,66 @@ function normalizeAmbientSource(
     return value;
   }
   return DEFAULT_AMBIENT_AUDIO_SOURCE;
+}
+
+
+function PromptReviewPanel({
+  review,
+}: {
+  review:
+    | {
+        ok?: boolean;
+        passed?: boolean;
+        verdict?: string;
+        notes?: string[];
+        error?: string | null;
+      }
+    | null
+    | undefined;
+}) {
+  if (!review) return null;
+  const notes = Array.isArray(review.notes) ? review.notes.filter(Boolean) : [];
+  const hasContent =
+    Boolean(review.verdict) ||
+    notes.length > 0 ||
+    Boolean(review.error) ||
+    review.ok === true ||
+    review.passed === true ||
+    review.passed === false;
+  if (!hasContent) return null;
+  const passed = review.passed === true && review.ok !== false;
+  return (
+    <div
+      className={
+        passed
+          ? "space-y-2 rounded-md border border-mist/20 bg-panel/40 p-4 text-sm text-mist"
+          : "space-y-2 rounded-md border border-ember/35 bg-ember/10 p-4 text-sm text-mist"
+      }
+      data-testid="prompt-review"
+      role="status"
+    >
+      <p className="text-xs uppercase tracking-[0.18em] text-ash">
+        Prompt-Kontrolle (KI)
+      </p>
+      <p className="font-medium text-mist">
+        {passed ? "Bestanden" : "Bemerkungen"}
+        {review.verdict ? ` — ${review.verdict}` : ""}
+      </p>
+      {notes.length > 0 ? (
+        <ul className="list-disc space-y-1 pl-5 text-ash">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
+      {review.error ? (
+        <p className="text-xs text-ember">{review.error}</p>
+      ) : null}
+      <p className="text-xs text-ash/80">
+        Nur Kontrollblick — Prompts werden nicht automatisch geändert.
+      </p>
+    </div>
+  );
 }
 
 function ambientSourceBlurb(source: AmbientAudioSource): string {
@@ -283,6 +348,11 @@ export default function App() {
   const [jobStatus, setJobStatus] = useState<string | null>(null);
   const [jobProgress, setJobProgress] = useState<number | null>(null);
   const [jobProgressStep, setJobProgressStep] = useState<string | null>(null);
+  const [jobProgressSections, setJobProgressSections] =
+    useState<ProgressSections | null>(null);
+  /** Server ETA remaining (seconds); UI counts down between polls. */
+  const [jobEtaSeconds, setJobEtaSeconds] = useState<number | null>(null);
+  const [jobEtaSyncedAt, setJobEtaSyncedAt] = useState<number | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
   const [jobStartedAt, setJobStartedAt] = useState<number | null>(null);
   /** AbortController for the active Langvideo job poll — button can stop it. */
@@ -291,8 +361,60 @@ export default function App() {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   /** Bust browser cache for scene cards after Szenenbilder erzeugen. */
   const [sceneMediaBust, setSceneMediaBust] = useState(() => Date.now());
+  /**
+   * Prompt textarea blur → PUT: abort/epoch so a job (e.g. regenerate) cannot
+   * be overwritten by a stale blur that fired just before the click, or by a
+   * late PUT response after the job refreshed prompts.
+   */
+  const busyRef = useRef(false);
+  const promptPutAbortRef = useRef<AbortController | null>(null);
+  const promptPutEpochRef = useRef(0);
 
   const busy = Boolean(pendingAction) || activity.busy || jobBusy;
+  busyRef.current = busy;
+
+  // Live Restzeit: count down from last server eta between polls.
+  const [etaTick, setEtaTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!busy) return;
+    const id = window.setInterval(() => setEtaTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [busy]);
+  useEffect(() => {
+    if (typeof activity.etaSeconds === "number" && activity.busy) {
+      setJobEtaSeconds(activity.etaSeconds);
+      setJobEtaSyncedAt(Date.now());
+    }
+    if (!activity.busy && !jobBusy) {
+      setJobEtaSeconds(null);
+      setJobEtaSyncedAt(null);
+    }
+  }, [activity.etaSeconds, activity.busy, jobBusy]);
+  const displayEtaSeconds = (() => {
+    if (!busy) return null;
+    if (typeof jobEtaSeconds !== "number" || !Number.isFinite(jobEtaSeconds)) {
+      return null;
+    }
+    if (jobEtaSyncedAt == null) return jobEtaSeconds;
+    const drifted = (etaTick - jobEtaSyncedAt) / 1000;
+    return Math.max(0, jobEtaSeconds - drifted);
+  })();
+
+  const syncJobEta = (job: {
+    eta_seconds?: number | null;
+    elapsed_seconds?: number | null;
+  }) => {
+    if (typeof job.eta_seconds === "number") {
+      setJobEtaSeconds(job.eta_seconds);
+      setJobEtaSyncedAt(Date.now());
+    }
+  };
+
+  const invalidatePromptPuts = () => {
+    promptPutEpochRef.current += 1;
+    promptPutAbortRef.current?.abort();
+    promptPutAbortRef.current = null;
+  };
   const error = localError || activity.lastError;
   const errorStep = activity.lastErrorStep;
   const errorElapsedMs = activity.lastErrorElapsedMs;
@@ -507,6 +629,9 @@ export default function App() {
       setJobProgressStep(
         job.progress_step || job.step || "Langvideo-Mix läuft",
       );
+      setJobProgressSections(
+        normalizeProgressSections(job.progress_sections),
+      );
     }, `Run ${runId} fortsetzen…`);
 
   /** Explicit preferred resume — not used on cold load unless AUTO_RESUME_PREFERRED_RUN. */
@@ -566,6 +691,9 @@ export default function App() {
     setJobBusy(false);
     setJobProgress(null);
     setJobProgressStep(null);
+    setJobProgressSections(null);
+    setJobEtaSeconds(null);
+    setJobEtaSyncedAt(null);
     setJobStartedAt(null);
     setLocalError(null);
     clearActivityError();
@@ -653,9 +781,21 @@ export default function App() {
         if (pct != null) setJobProgress(Math.max(0, Math.min(100, pct)));
         const stepLabel = job.progress_step || job.step || null;
         if (stepLabel) setJobProgressStep(stepLabel);
+        const sections = normalizeProgressSections(job.progress_sections);
+        if (sections) setJobProgressSections(sections);
+        syncJobEta(job);
         if (job.status === "completed") {
           setJobProgress(100);
           setJobProgressStep(stepLabel || "Langvideo fertig");
+          setJobEtaSeconds(0);
+          setJobEtaSyncedAt(Date.now());
+          setJobProgressSections(
+            sections ?? {
+              warteschlange: 100,
+              upload: 100,
+              metadaten: 100,
+            },
+          );
           const fresh = await api.getRun(run!.run_id);
           if (cancelled || ac.signal.aborted) return;
           setRun(fresh);
@@ -718,6 +858,9 @@ export default function App() {
     setJobStatus(null);
     setJobStartedAt(null);
     setJobProgressStep("Abgebrochen");
+    setJobProgressSections(null);
+    setJobEtaSeconds(null);
+    setJobEtaSyncedAt(null);
   };
 
   // Resume Langvideo progress if the run already has a full_job_id
@@ -744,6 +887,9 @@ export default function App() {
           setJobProgress(pct);
           setJobProgressStep(
             job.progress_step || job.step || "Langvideo-Mix läuft",
+          );
+          setJobProgressSections(
+            normalizeProgressSections(job.progress_sections),
           );
         }
       })
@@ -1023,8 +1169,10 @@ export default function App() {
   );
 
   async function wrap(fn: () => Promise<void>, label: string) {
-    // Paint spinner/label BEFORE the long API call (HF can take minutes)
+    // Paint spinner/label BEFORE the long API call (HF can take minutes).
+    // Also drop in-flight / deferred prompt PUTs (blur fires before click).
     flushSync(() => {
+      invalidatePromptPuts();
       setPendingAction(label);
       setLocalError(null);
       clearActivityError();
@@ -1049,6 +1197,64 @@ export default function App() {
       setPendingAction(null);
     }
   }
+
+  /** Blur-save prompts: defer so button click can set busy first; skip/abort while jobs run. */
+  const savePromptsFromBlur = (snapshot: {
+    runId: string;
+    scene?: string;
+    seedance?: string;
+    thumbnail?: string;
+  }) => {
+    if (busyRef.current) return;
+    const epoch = promptPutEpochRef.current;
+    window.setTimeout(() => {
+      if (
+        !canCommitPromptBlurSave({
+          busy: busyRef.current,
+          scheduledEpoch: epoch,
+          currentEpoch: promptPutEpochRef.current,
+        })
+      ) {
+        return;
+      }
+      promptPutAbortRef.current?.abort();
+      const ac = new AbortController();
+      promptPutAbortRef.current = ac;
+      void api
+        .updatePrompts(
+          snapshot.runId,
+          {
+            scene: snapshot.scene,
+            seedance: snapshot.seedance,
+            thumbnail: snapshot.thumbnail,
+          },
+          { signal: ac.signal },
+        )
+        .then((updated) => {
+          if (ac.signal.aborted) return;
+          if (
+            !canCommitPromptBlurSave({
+              busy: busyRef.current,
+              scheduledEpoch: epoch,
+              currentEpoch: promptPutEpochRef.current,
+            })
+          ) {
+            return;
+          }
+          setRun(updated);
+        })
+        .catch((e) => {
+          const aborted =
+            (e instanceof DOMException && e.name === "AbortError") ||
+            (e instanceof Error && e.name === "AbortError") ||
+            /aborted|abgebrochen/i.test(
+              e instanceof Error ? e.message : String(e),
+            );
+          if (aborted) return;
+          // request() already painted activity error for non-abort failures
+        });
+    }, 0);
+  };
 
   function dismissError() {
     setLocalError(null);
@@ -1118,7 +1324,10 @@ export default function App() {
     wrap(async () => {
       if (!run) return;
       const updated = await api.regeneratePrompts(run.run_id);
-      setRun(updated);
+      // Drop any PUT that raced the job; then paint disk-fresh prompts.
+      invalidatePromptPuts();
+      const fresh = await api.getRun(run.run_id);
+      setRun(fresh.run_id ? fresh : updated);
     }, "POST …/prompts/regenerate — OpenRouter");
 
   const pickScene = (id: string) =>
@@ -1132,6 +1341,7 @@ export default function App() {
     wrap(async () => {
       if (!run) return;
       const updated = await api.generateLoop(run.run_id);
+      setSceneMediaBust(Date.now());
       setRun(updated);
     }, "POST …/loop/generate — Seedance → raw/loop.mp4");
 
@@ -1248,6 +1458,9 @@ export default function App() {
       setJobProgress(pct);
       setJobProgressStep(
         res.job.progress_step || "POST …/full — ffmpeg build_full",
+      );
+      setJobProgressSections(
+        normalizeProgressSections(res.job.progress_sections),
       );
     }, "POST …/full — Langvideo (ffmpeg build_full)");
 
@@ -2520,6 +2733,8 @@ export default function App() {
               </ul>
             </div>
 
+            <PromptReviewPanel review={run?.wizard?.prompt_review} />
+
             <Nav
               busy={busy}
               onBack={() => setStep(1)}
@@ -2547,6 +2762,8 @@ export default function App() {
                 Durchklicken, nicht für Produktion.
               </span>
             </label>
+            <PromptReviewPanel review={run.wizard.prompt_review} />
+
             <div className="space-y-4 rounded-md border border-mist/15 bg-panel/60 p-4">
               <p className="text-xs uppercase tracking-[0.18em] text-ash">
                 Prompts für diesen Lauf
@@ -2572,9 +2789,12 @@ export default function App() {
                   <label key={key} className="block space-y-2">
                     <span className="text-sm text-mist">{label}</span>
                     <textarea
-                      className="min-h-[5.5rem] w-full rounded-md border border-mist/20 bg-ink/40 px-3 py-2 text-sm text-mist"
+                      className="min-h-[5.5rem] w-full rounded-md border border-mist/20 bg-ink/40 px-3 py-2 text-sm text-mist disabled:opacity-60"
                       value={value}
+                      disabled={busy}
+                      readOnly={busy}
                       onChange={(e) => {
+                        if (busy) return;
                         const next = e.target.value;
                         setRun({
                           ...run,
@@ -2586,17 +2806,18 @@ export default function App() {
                         });
                       }}
                       onBlur={() => {
-                        if (!run) return;
-                        const body = {
+                        if (!run || busyRef.current) return;
+                        savePromptsFromBlur({
+                          runId: run.run_id,
                           scene:
                             run.prompts?.scene ?? run.wizard.prompts?.scene,
                           seedance:
-                            run.prompts?.seedance ?? run.wizard.prompts?.seedance,
+                            run.prompts?.seedance ??
+                            run.wizard.prompts?.seedance,
                           thumbnail:
                             run.prompts?.thumbnail ??
                             run.wizard.prompts?.thumbnail,
-                        };
-                        void api.updatePrompts(run.run_id, body).then(setRun);
+                        });
                       }}
                     />
                   </label>
@@ -2709,10 +2930,11 @@ export default function App() {
                 </p>
                 {run.urls.loop ? (
                   <video
+                    key={`loop-${sceneMediaBust}`}
                     className="aspect-video w-full rounded-md bg-black object-cover"
                     controls
-                    src={mediaUrl(run.urls.loop)}
-                    poster={mediaUrl(run.urls.thumbnail)}
+                    src={mediaUrl(run.urls.loop, sceneMediaBust)}
+                    poster={mediaUrl(run.urls.thumbnail, sceneMediaBust)}
                   />
                 ) : (
                   <p className="text-sm text-mist">Videoclip liegt unter raw/</p>
@@ -3937,6 +4159,57 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                 }
               >
                 <div className="p-4">
+                  {(() => {
+                    const sections =
+                      jobProgressSections || activity.progressSections;
+                    const showEta =
+                      busy &&
+                      typeof displayEtaSeconds === "number" &&
+                      Number.isFinite(displayEtaSeconds);
+                    if ((!sections || (!busy && !jobBusy)) && !showEta) {
+                      return null;
+                    }
+                    return (
+                      <div className="mb-4 space-y-2">
+                        {showEta ? (
+                          <p
+                            className="flex justify-between gap-3 text-sm tabular-nums text-mist"
+                            data-testid="job-eta-remaining"
+                          >
+                            <span className="text-ash">Restzeit</span>
+                            <span className="font-display text-lg text-glow">
+                              {formatElapsed(displayEtaSeconds * 1000)}
+                            </span>
+                          </p>
+                        ) : null}
+                        {sections && (busy || jobBusy) ? (
+                          <ul
+                            className="space-y-1.5 text-sm tabular-nums text-mist"
+                            data-testid="job-progress-sections"
+                          >
+                            <li className="flex justify-between gap-3">
+                              <span className="text-ash">Warteschlange</span>
+                              <span>
+                                {formatSectionPercent(sections.warteschlange)}
+                              </span>
+                            </li>
+                            <li className="flex justify-between gap-3">
+                              <span className="text-ash">Upload</span>
+                              <span>
+                                {formatSectionPercent(sections.upload)}
+                              </span>
+                            </li>
+                            <li className="flex justify-between gap-3">
+                              <span className="text-ash">Metadaten</span>
+                              <span>
+                                {formatSectionPercent(sections.metadaten)}
+                              </span>
+                            </li>
+                          </ul>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
                   <JobProgressPanel
                     activity={activity}
                     pendingAction={pendingAction}

@@ -1,0 +1,132 @@
+{
+  "source": "openrouter",
+  "theme_id": "beruhigender-schlaf",
+  "slots": {
+    "thema": "Beruhigender Schlaf",
+    "schauplatz": "Stillwassersee unter sternenklarem Himmel",
+    "look": "In einer ruhigen, sanften Nachtlandschaft erstrahlt der Himmel in tiefen Blau- und Violetttönen",
+    "licht": "Sternenlicht",
+    "motiv": "reflektierendes Wasser",
+    "perspektive": "Panoramablick auf den See und den Himmel",
+    "bewegte_elemente": "sanfte Wasserwellen",
+    "geraeusche": "leises Wasserplätschern",
+    "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
+    "keywords": "Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking, IMMEDIATELY, Starfield"
+  },
+  "window_setup": false,
+  "research_signals": {
+    "ok": true,
+    "keywords": [
+      "Ambient Sleep",
+      "Sleep",
+      "Melatonin",
+      "Relaxing",
+      "Release",
+      "Ambient",
+      "Deep",
+      "Overthinking",
+      "IMMEDIATELY",
+      "Starfield"
+    ],
+    "title_phrases": [
+      "Starfield",
+      "Starry Night • 12 Hours of Ambient Sleep Music",
+      "you need to sleep."
+    ],
+    "top_titles": [
+      "Deep Sleep Music ★︎ FALL ASLEEP IMMEDIATELY ★︎ Melatonin Release",
+      "(No Ads) Relaxing Music For Deep Sleep • Anxiety Relief, Melatonin Release • Stop Overthinking",
+      "Starfield - Ambient Space Music for Sleep/Study/Relaxing 10 Hours",
+      "Starry Night • 12 Hours of Ambient Sleep Music | Black Screen",
+      "you need to sleep."
+    ],
+    "competition_label": "mittel",
+    "competition_0_100": 68,
+    "query": "Ambient Sleep",
+    "seedance_hint": "Keywords: Ambient Sleep, Sleep, Melatonin, Relaxing, Release, Ambient, Deep, Overthinking. erfolgreiche Titel-Begriffe: Starfield; Starry Night • 12 Hours of Ambient Sleep Music; you need to sleep.. Wettbewerb: mittel.",
+    "meta_keywords": [
+      "Ambient Sleep",
+      "Sleep",
+      "Melatonin",
+      "Relaxing",
+      "Release",
+      "Ambient",
+      "Deep",
+      "Overthinking",
+      "IMMEDIATELY",
+      "Starfield"
+    ]
+  },
+  "templates_used": true,
+  "creator_rules_embedded": true,
+  "hard_rules_enforced": true,
+  "hard_rules": {
+    "scene": {
+      "ok": true,
+      "missing": []
+    },
+    "seedance": {
+      "ok": true,
+      "missing": []
+    },
+    "thumbnail": {
+      "ok": true,
+      "missing": []
+    },
+    "ok": true
+  },
+  "llm_slots": true,
+  "notes": [
+    "Slot-Werte und ggf. Thema/Look stammen von OpenRouter.",
+    "Creator-Regeln hart verdrahtet (16:9, 1 Anker, keine Menschen, starkes Still, Start=Ende, Draft 480p, Seedance-Ton szenebezogen + Musik separat, Thumbnail-Text 2–4 Wörter; keine Fensterregel — reine Außen-/Landschaftsszene).",
+    "Licht/Audio/Bewegung an Schauplatz angeglichen (keine festen Regen-/Kamin-Defaults).",
+    "Kein YAML-/Theme-Prompt-Fallback.",
+    "YouTube-Recherche steuert Seedance-Atmosphäre und Meta-Keywords (10 Keywords)."
+  ],
+  "files": {
+    "scene": "meta/scene_prompt.txt",
+    "seedance": "meta/seedance_prompt.txt",
+    "thumbnail": "meta/thumbnail_prompt.txt"
+  },
+  "creator_system_rules": "Feste Creator-Regeln (verbindlich, nicht abschwächen):\n1) Format immer 16:9.\n2) Fensterregel nur wenn die Szene Innenraum + Fenster/Außenblick hat:\n   innen warm und geborgen, außen kälteres Wetter/Licht — klarer Kontrast.\n   Reine Außenlandschaften: Fensterregel weglassen.\n3) Genau ein klares Ankerobjekt als zentrales Motiv (erkennbar auch klein).\n4) Keine Personen / keine Menschen im Bild.\n5) Starkes Still: ruhige, klare Komposition ohne Unruhe, starke Lesbarkeit des Motivs.\n6) Startbild = Endbild (gleiche Komposition am Anfang und Ende der Animation).\n7) Seedance zuerst als Draft 480p (draft:true); Finalisierung später 1080p.\n8) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.\n9) Thumbnail: enger Ausschnitt, ruhigere/gedämpfte Farben, klares Anker-Fokus;\n    Wärme ja ohne Neon; Text optional (wenn Text: 2–4 Wörter, gut lesbar).\n10) Umgebungston: nur weiches, durchgehendes Ambient — aus der Szene abgeleitet\n    (nicht feste Regen-/Kamin-Defaults). Verboten: Holzhacken, Schläge,\n    Impulsgeräusche, Schritte, Stimmen, Türknallen, metallische Hits —\n    gleichmäßiger Pegel ohne abrupte Transienten.",
+  "prompt_review": {
+    "ok": true,
+    "passed": false,
+    "verdict": "Es gibt Widersprüche zwischen den Elementen der Szene.",
+    "notes": [
+      "Der Text beschreibt eine ruhige Nachtlandschaft, aber die Bewegung der Wasserwellen könnte als unruhig empfunden werden.",
+      "Die Geräusche sind passend, jedoch könnte das leise Wasserplätschern in Kombination mit sanften Wellen als widersprüchlich wahrgenommen werden.",
+      "Die Beschreibung des Lichts als 'Sternenlicht' passt nicht zu den sanften Wasserwellen, die mehr Bewegung suggerieren.",
+      "Das Ankerobjekt 'reflektierendes Wasser' ist klar, jedoch könnte die Komposition durch die Bewegung der Wellen gestört werden.",
+      "Die Anforderung an die Kamera, keine Schwenks oder Schnitte zu haben, könnte die Wahrnehmung der Bewegung beeinflussen.",
+      "Die Keywords sind gut gewählt, jedoch könnte die Atmosphäre durch die beschriebenen Bewegungen beeinträchtigt werden."
+    ],
+    "model": "openai/gpt-4o-mini",
+    "error": null,
+    "usage": {
+      "prompt_tokens": 1150,
+      "completion_tokens": 209,
+      "total_tokens": 1359,
+      "cost": 0.0002979,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0002979,
+        "upstream_inference_prompt_cost": 0.0001725,
+        "upstream_inference_completions_cost": 0.0001254
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  },
+  "prompt_pipeline_log": "meta\\prompt_pipeline_log.txt",
+  "prompts_edited": true
+}

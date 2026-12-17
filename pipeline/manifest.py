@@ -216,6 +216,18 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
     old_brand_lead = folded.startswith("ohne midroll") or (
         "ohne midroll" in folded and not has_duration
     )
+    from .research import extract_research_prompt_signals
+
+    research_payload = manifest.research if isinstance(manifest.research, dict) else {}
+    # Prefer wizard-cached signals; fall back to extracting from research items.
+    wizard_signals = wizard.get("research_signals")
+    signals = (
+        wizard_signals
+        if isinstance(wizard_signals, dict) and wizard_signals.get("keywords")
+        else extract_research_prompt_signals(research_payload)
+    )
+    research_kws = list(signals.get("meta_keywords") or signals.get("keywords") or [])
+
     if raw_title and has_duration and not old_brand_lead:
         title = raw_title
     else:
@@ -224,6 +236,7 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
             scene_hint=scene_hint,
             purpose="Zum Schlafen",
             duration_minutes=manifest.duration_minutes,
+            research_keywords=research_kws,
         )
         manifest.title = title
     description = format_youtube_description(
@@ -232,7 +245,13 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         duration_minutes=manifest.duration_minutes,
     )
     tags = list(theme.tags or [])
-    for extra in ("sleep sounds", "1 hour", "ohne midroll", "sleep", "ambient"):
+    for extra in list(research_kws) + [
+        "sleep sounds",
+        "1 hour",
+        "ohne midroll",
+        "sleep",
+        "ambient",
+    ]:
         if extra not in {t.casefold() for t in tags}:
             tags.append(extra)
     fixed = autofix_youtube_metadata(
@@ -241,6 +260,7 @@ def write_package_copy(manifest: RunManifest, theme: Theme) -> None:
         tags=tags,
         topic=topic,
         duration_minutes=manifest.duration_minutes,
+        keywords=research_kws,
     )
     title = str(fixed["title"])
     description = str(fixed["description"])

@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "passed": false,
+  "verdict": "Es gibt Widersprüche zwischen den Elementen der Szene.",
+  "notes": [
+    "Der Text beschreibt eine ruhige Nachtlandschaft, aber die Bewegung der Wasserwellen könnte als unruhig empfunden werden.",
+    "Die Geräusche sind passend, jedoch könnte das leise Wasserplätschern in Kombination mit sanften Wellen als widersprüchlich wahrgenommen werden.",
+    "Die Beschreibung des Lichts als 'Sternenlicht' passt nicht zu den sanften Wasserwellen, die mehr Bewegung suggerieren.",
+    "Das Ankerobjekt 'reflektierendes Wasser' ist klar, jedoch könnte die Komposition durch die Bewegung der Wellen gestört werden.",
+    "Die Anforderung an die Kamera, keine Schwenks oder Schnitte zu haben, könnte die Wahrnehmung der Bewegung beeinflussen.",
+    "Die Keywords sind gut gewählt, jedoch könnte die Atmosphäre durch die beschriebenen Bewegungen beeinträchtigt werden."
+  ],
+  "model": "openai/gpt-4o-mini",
+  "error": null,
+  "usage": {
+    "prompt_tokens": 1150,
+    "completion_tokens": 209,
+    "total_tokens": 1359,
+    "cost": 0.0002979,
+    "is_byok": false,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 0,
+      "audio_tokens": 0,
+      "video_tokens": 0
+    },
+    "cost_details": {
+      "upstream_inference_cost": 0.0002979,
+      "upstream_inference_prompt_cost": 0.0001725,
+      "upstream_inference_completions_cost": 0.0001254
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0,
+      "image_tokens": 0,
+      "audio_tokens": 0
+    }
+  }
+}

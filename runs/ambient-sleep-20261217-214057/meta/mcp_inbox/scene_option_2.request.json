@@ -1,0 +1,10 @@
+{
+  "model": "soul_cinematic",
+  "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+  "aspect_ratio": "16:9",
+  "http_model": "higgsfield-ai/soul/standard",
+  "resolution": "720p",
+  "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_2.png",
+  "inbox_key": "scene_option_2",
+  "seed": 20422
+}

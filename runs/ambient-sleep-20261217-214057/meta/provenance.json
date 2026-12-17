@@ -1,0 +1,65 @@
+[
+  {
+    "path": "raw\\scene_option_1.png",
+    "sha256": "456ac8ad77b575555ca77a823e00b7dc9e1370ec4652a389c5bb6d7c2e83cfeb",
+    "kind": "scene",
+    "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung als Anker.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_1.png",
+      "inbox_key": "scene_option_1",
+      "seed": 10421
+    },
+    "inputs": {},
+    "request_id": "d3d58ebd-bc75-44e3-96b4-d2be4853b5b1",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T21:42:09.583091+00:00"
+  },
+  {
+    "path": "raw\\scene_option_2.png",
+    "sha256": "1255aa90f37f9cf4305c0f5731e7192898291fb7fc7d7e6eab08794092a6bad0",
+    "kind": "scene",
+    "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_2.png",
+      "inbox_key": "scene_option_2",
+      "seed": 20422
+    },
+    "inputs": {},
+    "request_id": "aaafa6c5-6b1a-4040-9bb0-0f990aec238e",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T21:42:47.305865+00:00"
+  },
+  {
+    "path": "raw\\scene_option_3.png",
+    "sha256": "2d300bc307d377d348a704ae90994727770834aa306d4ff24d800f846bf8669f",
+    "kind": "scene",
+    "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+    "model": "soul_cinematic",
+    "settings": {
+      "model": "soul_cinematic",
+      "prompt": "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund.Erzeuge ein starkes Still in 16:9 für Beruhigende Nachtlandschaft. Schauplatz: Stillsee in der Natur. Look: Sanfte Nachtfarben und Lichtreflexe. Tageszeit und Licht: Weiches, diffuses Mondlicht. Genau ein Ankerobjekt (verbindlich): Ein einsamer, glatter Stein am Ufer — klar erkennbar, ruhige Komposition. Die Kamera zeigt Niedrige Kameraperspektive am Wasser. Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. Keine Personen, keine Menschen. Kein Text im Standbild.",
+      "aspect_ratio": "16:9",
+      "http_model": "higgsfield-ai/soul/standard",
+      "resolution": "720p",
+      "save_as": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\scene_option_3.png",
+      "inbox_key": "scene_option_3",
+      "seed": 30423
+    },
+    "inputs": {},
+    "request_id": "82211047-9eb8-4138-84f3-65900dff07b9",
+    "source": "higgsfield_mcp",
+    "created_at": "2026-12-17T21:43:15.876811+00:00"
+  }
+]

@@ -272,8 +272,8 @@ def complete_custom_niche_look(
     model: str | None = None,
 ) -> dict[str, Any]:
     """
-    Expand freeform Stichworte into one clean default_look (and optional Name).
-    OpenRouter only — empty look on failure.
+    Expand freeform Stichworte into default_look + keywords + notes_de
+    (and optional Name). OpenRouter only — empty look on failure.
     """
     keywords = re.sub(r"\s+", " ", (keywords or "").strip())
     name = re.sub(r"\s+", " ", (name or "").strip())
@@ -284,6 +284,9 @@ def complete_custom_niche_look(
             "model": None,
             "look": "",
             "label_de": name or None,
+            "keywords": [],
+            "keywords_text": "",
+            "notes_de": "",
             "error": "Stichworte fehlen",
             "note": "Kein Look — Stichworte leer",
         }
@@ -295,6 +298,9 @@ def complete_custom_niche_look(
             "model": None,
             "look": "",
             "label_de": name or None,
+            "keywords": [],
+            "keywords_text": "",
+            "notes_de": "",
             "error": "OPENROUTER_API_KEY fehlt",
             "note": "Kein Look — OpenRouter nicht konfiguriert",
         }
@@ -315,7 +321,11 @@ def complete_custom_niche_look(
         + "Schreibe daraus EINEN sauberen Look (1–2 Sätze DE): Szene, Licht, "
         "Farben/Stimmung, ein Ankerobjekt. Keine Personen im Bild. "
         "Behalte alle genannten Motive; formuliere flüssig, nicht als Stichwortliste. "
-        'JSON: {"look":"…"}.'
+        "Zusätzlich: "
+        '"keywords": Array aus 4–8 kurzen Such-Keywords (DE/EN mix ok, YouTube-tauglich), '
+        'abgeleitet aus den Stichworten; '
+        '"notes_de": eine kurze Notiz (max. ~12 Worte) als Kartenzusammenfassung des Looks. '
+        'JSON: {"look":"…","keywords":["…"],"notes_de":"…"}.'
         + name_rule
     )
     result = chat_completion(
@@ -325,7 +335,7 @@ def complete_custom_niche_look(
         ],
         model=model,
         temperature=0.7,
-        max_tokens=500,
+        max_tokens=700,
     )
     if not result["ok"]:
         return {
@@ -334,6 +344,9 @@ def complete_custom_niche_look(
             "model": result.get("model"),
             "look": "",
             "label_de": name or None,
+            "keywords": [],
+            "keywords_text": "",
+            "notes_de": "",
             "error": result.get("error"),
             "note": "OpenRouter fehlgeschlagen — kein Look",
         }
@@ -342,12 +355,26 @@ def complete_custom_niche_look(
     data = _loads_json_lenient(content, prefer="object")
     look_out = ""
     label_out: str | None = name or None
+    keywords_out: list[str] = []
+    notes_out = ""
     if isinstance(data, dict):
         look_out = re.sub(r"\s+", " ", str(data.get("look") or "").strip())
         if want_name:
             raw_label = re.sub(r"\s+", " ", str(data.get("label_de") or "").strip())
             if raw_label:
                 label_out = raw_label
+        raw_kws = data.get("keywords")
+        if isinstance(raw_kws, list):
+            for item in raw_kws:
+                tok = re.sub(r"\s+", " ", str(item or "").strip())
+                if tok and tok not in keywords_out:
+                    keywords_out.append(tok)
+        elif isinstance(raw_kws, str) and raw_kws.strip():
+            for part in re.split(r"[,;|/]+", raw_kws):
+                tok = re.sub(r"\s+", " ", part.strip())
+                if tok and tok not in keywords_out:
+                    keywords_out.append(tok)
+        notes_out = re.sub(r"\s+", " ", str(data.get("notes_de") or "").strip())
     elif isinstance(data, str):
         look_out = re.sub(r"\s+", " ", data.strip())
 
@@ -358,6 +385,21 @@ def complete_custom_niche_look(
         if prose and not prose.startswith("{"):
             look_out = prose[:400]
 
+    # Fallback keywords: split original Stichworte if LLM omitted them
+    if not keywords_out:
+        for part in re.split(r"[,;|/]+|\s{2,}", keywords):
+            tok = re.sub(r"\s+", " ", part.strip())
+            if len(tok) >= 2 and tok not in keywords_out:
+                keywords_out.append(tok)
+            if len(keywords_out) >= 8:
+                break
+    keywords_out = keywords_out[:10]
+    if not notes_out and look_out:
+        # One-line card note from look lead
+        notes_out = look_out.split(".")[0].strip()
+        if len(notes_out) > 80:
+            notes_out = notes_out[:77].rstrip() + "…"
+
     if not look_out:
         return {
             "ok": False,
@@ -365,18 +407,25 @@ def complete_custom_niche_look(
             "model": result.get("model"),
             "look": "",
             "label_de": label_out,
+            "keywords": [],
+            "keywords_text": "",
+            "notes_de": "",
             "error": "LLM-Look nicht parsebar",
             "note": "Parse-Fehler — kein Look",
         }
 
+    keywords_text = ", ".join(keywords_out)
     return {
         "ok": True,
         "source": "openrouter",
         "model": result.get("model"),
         "look": look_out,
         "label_de": label_out,
+        "keywords": keywords_out,
+        "keywords_text": keywords_text,
+        "notes_de": notes_out,
         "error": None,
-        "note": "Look aus Stichworten vervollständigt",
+        "note": "Look, Keywords und Notiz aus Stichworten vervollständigt",
         "usage": result.get("usage"),
     }
 
@@ -497,10 +546,15 @@ def generate_prompt_slots(
     topic: str = "",
     look: str = "",
     model: str | None = None,
+    research_hints: dict[str, Any] | None = None,
+    niche_label: str = "",
+    niche_notes: str = "",
+    audience: str = "",
+    avoid_notes: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     LLM invents / fills prompt slots. If topic/look empty, invents them too.
-    No YAML / hardcoded scene content.
+    System prompt = neutral rules + niche/audience + review Negativliste (no scene examples).
     """
     if not openrouter_api_key():
         return {
@@ -513,23 +567,36 @@ def generate_prompt_slots(
             "error": "OPENROUTER_API_KEY fehlt",
         }
 
-    system = (
-        "Du planst Loop-/Schlaf-/Affirmation-Videos. "
-        "Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln: "
-        "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche. "
-        "Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte "
-        "(Vorlagen setzen die Satzzeichen). "
-        "bewegte_elemente: reine Nominalphrase (z.B. „Regentropfen und Kaminflammen“), kein ganzer Satz. "
-        "Regeln: 16:9; Fensterregel warm innen / kalt außen; ein Ankerobjekt; "
-        "keine Personen; Bewegung durchgehend sichtbar (kein Standbild); "
-        "deutsche Schreibweise bei Affirmationstext (z.B. „Glaube an dich selbst“); "
-        "geraeusche = nur weiches Ambient (Regenprasseln, sanftes Kamin-Knistern), "
-        "niemals Holzhacken/Schläge/Impulsgeräusche."
+    from .prompt_builder import build_prompt_generation_system
+
+    hints = research_hints if isinstance(research_hints, dict) else {}
+    hint_keywords = [
+        str(k).strip() for k in (hints.get("keywords") or []) if str(k).strip()
+    ][:8]
+    hint_phrases = [
+        str(p).strip() for p in (hints.get("title_phrases") or []) if str(p).strip()
+    ][:4]
+    competition = str(hints.get("competition_label") or "").strip()
+
+    system = build_prompt_generation_system(
+        niche_label=niche_label,
+        niche_notes=niche_notes,
+        audience=audience,
+        avoid_notes=avoid_notes,
     )
+    research_block = ""
+    if hint_keywords or hint_phrases or competition:
+        research_block = (
+            "\nYouTube-Recherche (Atmosphäre/Anker, nicht als Overlay-Text):\n"
+            f"- Keywords: {', '.join(hint_keywords) if hint_keywords else '—'}\n"
+            f"- Titel-Begriffe: {'; '.join(hint_phrases) if hint_phrases else '—'}\n"
+            f"- Wettbewerb: {competition or '—'}\n"
+        )
     user = (
         f"Gegebenes Thema (darf leer sein → erfinde eines): {topic!r}\n"
         f"Gegebener Look (darf leer sein → erfinde einen): {look!r}\n"
-        "Fülle alle Slot-Werte kurz und konkret (DE), ohne Endpunkt."
+        f"{research_block}"
+        "Erzeuge alle Slot-Werte kurz und konkret (DE) frei aus den Regeln — ohne Endpunkt."
     )
     result = chat_completion(
         [
@@ -589,7 +656,11 @@ def generate_prompt_slots(
         ),
         "geraeusche": sanitize_prompt_slot(str(data.get("geraeusche") or "")),
         "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
-        "keywords": "sleep, ambient, loop",
+        "keywords": (
+            ", ".join(hint_keywords)
+            if hint_keywords
+            else "sleep, ambient, loop"
+        ),
     }
     missing = [k for k, v in slots.items() if k in {
         "schauplatz", "licht", "motiv", "perspektive", "bewegte_elemente", "geraeusche"
@@ -614,4 +685,158 @@ def generate_prompt_slots(
         "look": out_look,
         "error": None,
         "usage": result.get("usage"),
+        "system_prompt": system,
+    }
+
+
+def review_generated_prompts(
+    *,
+    topic: str = "",
+    look: str = "",
+    slots: dict[str, str] | None = None,
+    prompts: dict[str, str] | None = None,
+    model: str | None = None,
+    log: Any | None = None,
+) -> dict[str, Any]:
+    """
+    Second-pass open quality review of filled prompt texts.
+    No auto-fix — returns pass/fail + short notes for the UI.
+
+    ``log(message: str)`` receives the FULL transcript (system, user payload,
+    raw model reply, each note) for the Live-Log — nothing truncated.
+    """
+    prompts = prompts or {}
+    slots = slots or {}
+
+    def _log(message: str) -> None:
+        if log is None:
+            return
+        try:
+            log(str(message))
+        except Exception:  # noqa: BLE001
+            pass
+
+    _log("Prompt-Review: Start — offene Qualitätsprüfung (keine Auto-Korrektur)")
+    if not openrouter_api_key():
+        err = "OPENROUTER_API_KEY fehlt"
+        _log(f"Prompt-Review: Abbruch — {err}")
+        return {
+            "ok": False,
+            "passed": False,
+            "verdict": "Review nicht möglich",
+            "notes": [err],
+            "model": None,
+            "error": err,
+        }
+
+    system = (
+        "Du bist Qualitätsprüfer für Loop-Schlaf-/Ambient-Video-Prompts. "
+        "Keine festen Checklisten-Regeln erzwingen — urteile offen und konkret. "
+        "Prüfe: Passt der Text zu Thema und Motiv? Widersprüche zwischen "
+        "Schauplatz, Licht, Bewegung, Ton und Look? Unpassende Defaults "
+        "(z.B. Indoor-Fenster bei reiner Außenlandschaft, Kamin-Ton bei See)? "
+        "Schwammige Anker („Atmosphäre“ statt konkretes Motiv)? "
+        "Antwort NUR als JSON-Objekt (kein Markdown) mit Schlüsseln: "
+        "passed (bool), verdict (kurzer DE-Satz), notes (Array kurzer DE-Sätze, "
+        "max 6; leer wenn passed und nichts zu sagen). "
+        "Kein Umschreiben der Prompts — nur Kontrollblick."
+    )
+    user = (
+        f"Thema: {topic!r}\n"
+        f"Look: {look!r}\n"
+        f"Slots: {json.dumps(slots, ensure_ascii=False)}\n\n"
+        f"=== scene ===\n{prompts.get('scene') or ''}\n\n"
+        f"=== seedance ===\n{prompts.get('seedance') or ''}\n\n"
+        f"=== thumbnail ===\n{prompts.get('thumbnail') or ''}\n"
+    )
+    use_model = resolve_model(model)
+    _log(f"Prompt-Review: Modell = {use_model}")
+    _log("Prompt-Review · System-Prompt an KI:\n" + system)
+    _log("Prompt-Review · User-Payload an KI (vollständig):\n" + user)
+    _log("Prompt-Review: warte auf OpenRouter-Antwort…")
+
+    result = chat_completion(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.2,
+        max_tokens=700,
+        timeout=60.0,
+    )
+    if not result.get("ok"):
+        err = str(result.get("error") or "OpenRouter-Fehler")
+        _log(f"Prompt-Review: OpenRouter-Fehler — {err}")
+        return {
+            "ok": False,
+            "passed": False,
+            "verdict": "Review fehlgeschlagen",
+            "notes": [err],
+            "model": result.get("model"),
+            "error": err,
+        }
+
+    raw_content = str(result.get("content") or "")
+    _log(
+        "Prompt-Review · Rohantwort der KI (vollständig):\n"
+        + (raw_content if raw_content else "(leer)")
+    )
+    if result.get("usage"):
+        _log(
+            "Prompt-Review · Usage: "
+            + json.dumps(result.get("usage"), ensure_ascii=False)
+        )
+
+    data = _loads_json_lenient(raw_content, prefer="object")
+    if not isinstance(data, dict):
+        _log("Prompt-Review: Parse fehlgeschlagen — Antwort kein JSON-Objekt")
+        return {
+            "ok": False,
+            "passed": False,
+            "verdict": "Review nicht parsebar",
+            "notes": ["LLM-Antwort kein JSON-Objekt"],
+            "model": result.get("model"),
+            "error": "LLM-Review nicht parsebar",
+            "raw": raw_content,
+        }
+
+    notes_raw = data.get("notes") or []
+    notes: list[str] = []
+    if isinstance(notes_raw, list):
+        for n in notes_raw[:6]:
+            s = str(n).strip()
+            if s:
+                notes.append(s)
+    elif isinstance(notes_raw, str) and notes_raw.strip():
+        notes.append(notes_raw.strip())
+
+    passed = bool(data.get("passed"))
+    verdict = str(data.get("verdict") or "").strip()
+    if not verdict:
+        verdict = "Bestanden" if passed else "Bemerkungen"
+
+    _log(
+        "Prompt-Review · Urteil: "
+        + ("BESTANDEN" if passed else "BEMERKUNGEN")
+        + f" — {verdict}"
+    )
+    if notes:
+        for i, note in enumerate(notes, 1):
+            _log(f"Prompt-Review · Prüfung/Hinweis {i}/{len(notes)}: {note}")
+    else:
+        _log("Prompt-Review · Keine Einzelhinweise")
+    _log("Prompt-Review: Ende")
+
+    return {
+        "ok": True,
+        "passed": passed,
+        "verdict": verdict,
+        "notes": notes,
+        "model": result.get("model"),
+        "error": None,
+        "usage": result.get("usage"),
+        "raw": raw_content,
+        "system_prompt": system,
+        "user_payload": user,
     }

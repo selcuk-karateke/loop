@@ -1,0 +1,10 @@
+{
+  "path": "A:\\Repos\\loop\\runs\\ambient-sleep-20261217-214057\\raw\\loop_1080p.mp4",
+  "native": true,
+  "source": "ffmpeg_upscale",
+  "draft_id": null,
+  "note": "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native); Finalize: Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY",
+  "updated_at": "2026-12-17T21:49:15Z",
+  "width": 1920,
+  "height": 1080
+}
