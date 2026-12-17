@@ -2,7 +2,7 @@
  * Wizard behaviour — typed view over config/wizard.json (shared with pipeline).
  * Field names, endpoints, gates, panels, and canNext live in the JSON.
  */
-import raw from "../../config/wizard.json";
+import raw from "@loop/wizard.json";
 import {
   uniqueWidgets,
   type WizardRuleSet,

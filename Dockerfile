@@ -3,12 +3,12 @@
 # Run:   docker run --env-file .env -p 8787:8787 -v nachtloop_runs:/app/runs nachtloop
 
 FROM node:22-bookworm AS web
-WORKDIR /web
+# Mirror repo layout: /src/web + /src/config (Vite alias @loop/wizard.json)
+WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
-# wizardConfig.ts imports ../../config/wizard.json (sibling of /web)
-COPY config /config
+COPY config /src/config
 # Same-origin /api when served from the API container
 ENV VITE_API_BASE=
 RUN npm run build
@@ -26,7 +26,7 @@ COPY themes ./themes
 COPY config ./config
 RUN pip install --no-cache-dir -e .
 
-COPY --from=web /web/dist ./web/dist
+COPY --from=web /src/web/dist ./web/dist
 
 ENV LOOP_HOST=0.0.0.0 \
     LOOP_API_PORT=8787 \

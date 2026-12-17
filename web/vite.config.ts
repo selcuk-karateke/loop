@@ -8,9 +8,16 @@ import { defineConfig } from "vite";
 // Vite UI stays on 5173 so it does not collide with the API / OAuth callback host.
 const apiTarget = process.env.LOOP_API_URL || "http://127.0.0.1:4317";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const wizardConfigPath = path.resolve(rootDir, "config", "wizard.json");
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      // Shared with pipeline — keep outside web/; alias so Vite always resolves it
+      "@loop/wizard.json": wizardConfigPath,
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,
