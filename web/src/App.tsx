@@ -85,16 +85,20 @@ function ambientSourceBlurb(source: AmbientAudioSource): string {
 import { ActivityLog } from "./chrome/ActivityLog";
 import { CollapsibleCard } from "./chrome/CollapsibleCard";
 import { JobProgressPanel } from "./JobProgress";
-
-const STAGES = [
-  { id: 1, title: "Thema & Nische" },
-  { id: 2, title: "Recherche" },
-  { id: 3, title: "Szene wählen" },
-  { id: 4, title: "Audio prüfen" },
-  { id: 5, title: "Kurzvorschau" },
-  { id: 6, title: "Endclip & Langvideo" },
-  { id: 7, title: "Ausgabe" },
-] as const;
+import {
+  AUTO_RESUME_PREFERRED_RUN,
+  SKIP_PREFERRED_RESUME_KEY,
+  WIZARD_RUN_FIELDS,
+  WIZARD_STAGES,
+  WIZARD_STEP_MAX,
+  WIZARD_STEP_MIN,
+  panelCanNext,
+  stepUnlockedByConfig,
+  wizardGet,
+  wizardGetBool,
+  wizardGetString,
+} from "./wizardConfig";
+import { ActiveWizardPanel } from "./wizard/ActiveWizardPanel";
 
 /** Sleep/ambient topic chips for step 1 — fill „Dein Thema“. */
 const TOPIC_SUGGESTIONS = [
@@ -103,13 +107,10 @@ const TOPIC_SUGGESTIONS = [
   "Tiefsee-Glühen",
 ] as const;
 
-/** Session flag: „Neuer Run“ skips preferred restore until a new run starts. */
-const SKIP_PREFERRED_RESUME_KEY = "loop.skipPreferredResume";
-
 function clampWizardStep(raw: unknown): number {
   const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n)) return 1;
-  return Math.min(7, Math.max(1, n));
+  if (!Number.isFinite(n)) return WIZARD_STEP_MIN;
+  return Math.min(WIZARD_STEP_MAX, Math.max(WIZARD_STEP_MIN, n));
 }
 
 /** Seedance / draft gate: raw loop must exist after scene pick. */
@@ -121,31 +122,9 @@ function runHasLoop(run: RunPayload | null | undefined): boolean {
   return false;
 }
 
-/**
- * Stepper unlock rules — no free jump past unfinished gates.
- * 4 needs scene + loop video; later steps need prior approvals.
- */
+/** Stepper unlock — gates from config/wizard.json. */
 function stepUnlocked(stepId: number, run: RunPayload | null): boolean {
-  if (stepId <= 1) return true;
-  if (!run) return false;
-  if (stepId === 2 || stepId === 3) return true;
-  const w = run.wizard ?? {};
-  // Cascading gates: later steps require earlier artefacts + approvals.
-  const sceneReady = Boolean(w.scene_selected) && runHasLoop(run);
-  if (stepId === 4) return sceneReady;
-  if (stepId === 5) return sceneReady && w.audio_approved === true;
-  if (stepId === 6) {
-    return sceneReady && w.audio_approved === true && w.preview_approved === true;
-  }
-  if (stepId === 7) {
-    return (
-      sceneReady &&
-      w.audio_approved === true &&
-      w.preview_approved === true &&
-      (w.loop_final_approved === true || Boolean(run.urls?.full))
-    );
-  }
-  return false;
+  return stepUnlockedByConfig(stepId, run);
 }
 
 /** Clamp resume/nav target to the furthest unlocked step. */
@@ -161,11 +140,15 @@ function clampToUnlockedStep(
 }
 
 function nicheIdFromRun(run: RunPayload): string | null {
-  const fromWizard = (run.wizard?.niche_id || "").trim();
+  const w = (run.wizard ?? {}) as Record<string, unknown>;
+  const fromWizard = wizardGetString(w, "nicheId").trim();
   if (fromWizard) return fromWizard;
-  const matched = (run.niche?.matched_niche_id || "").trim();
+  const niche = (run.niche ?? {}) as Record<string, unknown>;
+  const matched = String(niche[WIZARD_RUN_FIELDS.matchedNicheId] || "").trim();
   if (matched) return matched;
-  const recommended = (run.niche?.recommended_niche_id || "").trim();
+  const recommended = String(
+    niche[WIZARD_RUN_FIELDS.recommendedNicheId] || "",
+  ).trim();
   return recommended || null;
 }
 
@@ -286,6 +269,12 @@ export default function App() {
     available: boolean;
     message: string;
     key_configured?: boolean;
+    used_units?: number;
+    limit?: number;
+    remaining_units?: number;
+    call_count?: number;
+    search_cost_units?: number;
+    day_pacific?: string;
   } | null>(null);
   const [topicAccepted, setTopicAccepted] = useState(false);
   const [run, setRun] = useState<RunPayload | null>(null);
@@ -361,8 +350,7 @@ export default function App() {
   const [ytTags, setYtTags] = useState("");
   const [ytAllowLowQuality, setYtAllowLowQuality] = useState(false);
   const [ytPublishApproved, setYtPublishApproved] = useState(false);
-  // listRuns kept (API intact); list not shown in step UI anymore
-  const [, setPriorRuns] = useState<
+  const [priorRuns, setPriorRuns] = useState<
     {
       run_id: string;
       topic: string;
@@ -410,58 +398,6 @@ export default function App() {
     api.access().then(setAccess).catch(() => {
       /* health may already carry access */
     });
-    // Reload restore: preferred/last run → wizard.step + niche/topic/research.
-    // „Neuer Run“ sets session skip until the next createRun.
-    const skipResume =
-      typeof sessionStorage !== "undefined" &&
-      sessionStorage.getItem(SKIP_PREFERRED_RESUME_KEY) === "1";
-    if (!skipResume) {
-      api
-        .preferredRun()
-        .then((latest) => {
-          setRun(latest);
-          setTopic(latest.topic || "");
-          setLook(latest.look || latest.wizard?.look || "");
-          if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-          setSelectedNicheId(nicheIdFromRun(latest));
-          setTopicAccepted(Boolean((latest.topic || "").trim()));
-          setTopicPreview(null);
-          const resumeStep = clampToUnlockedStep(
-            latest.wizard?.step ?? 1,
-            latest,
-          );
-          setStep(resumeStep);
-          const gain = latest.wizard?.music_gain_db;
-          if (typeof gain === "number") setMusicGainDb(gain);
-          setAmbientAudioSource(
-            normalizeAmbientSource(latest.wizard?.ambient_audio_source),
-          );
-
-          const fullJob = latest.wizard?.full_job_id;
-          if (!fullJob || resumeStep < 6) return;
-          return api.job(fullJob).then((job) => {
-            if (job.status !== "queued" && job.status !== "running") return;
-            setJobId(job.id);
-            setJobStatus(job.status);
-            setJobBusy(true);
-            setJobStartedAt((prev) => prev ?? Date.now());
-            const pct =
-              typeof job.progress_percent === "number"
-                ? job.progress_percent
-                : typeof job.progress === "number"
-                  ? job.progress
-                  : 60;
-            setJobProgress(pct);
-            setJobProgressStep(
-              job.progress_step || job.step || "Langvideo-Mix läuft",
-            );
-          });
-        })
-        .catch(() => {
-          clearActivityError();
-          /* no prior run — fine */
-        });
-    }
     api
       .listRuns()
       .then((res) => setPriorRuns(res.runs ?? []))
@@ -494,6 +430,122 @@ export default function App() {
     void api.youtubeQuota().then(setYtQuota).catch(() => setYtQuota(null));
   }, [step]);
 
+  const hydrateFromRun = (
+    latest: RunPayload,
+    opts: { jumpToRunStep: boolean },
+  ) => {
+    const w = (latest.wizard ?? {}) as Record<string, unknown>;
+    const root = latest as unknown as Record<string, unknown>;
+    const topicVal = String(root[WIZARD_RUN_FIELDS.topic] || "");
+    const lookRoot = String(root[WIZARD_RUN_FIELDS.look] || "");
+    setRun(latest);
+    setTopic(topicVal);
+    setLook(lookRoot || wizardGetString(w, "look"));
+    const minutesVal = root[WIZARD_RUN_FIELDS.durationMinutes];
+    if (typeof minutesVal === "number") setMinutes(minutesVal);
+    setSelectedNicheId(nicheIdFromRun(latest));
+    setTopicAccepted(Boolean(topicVal.trim()));
+    setTopicPreview(null);
+    if (opts.jumpToRunStep) {
+      const stepRaw = wizardGet(w, "step");
+      setStep(
+        clampToUnlockedStep(
+          typeof stepRaw === "number" ? stepRaw : WIZARD_STEP_MIN,
+          latest,
+        ),
+      );
+    }
+    const gain = wizardGet(w, "musicGainDb");
+    if (typeof gain === "number") setMusicGainDb(gain);
+    setAmbientAudioSource(
+      normalizeAmbientSource(wizardGetString(w, "ambientAudioSource")),
+    );
+  };
+
+  const syncRunQuery = (runId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (runId) url.searchParams.set("run", runId);
+    else url.searchParams.delete("run");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+  };
+
+  /** Load an existing run by id and jump to its saved wizard step (no page reload). */
+  const openRunById = (runId: string) =>
+    wrap(async () => {
+      try {
+        sessionStorage.removeItem(SKIP_PREFERRED_RESUME_KEY);
+      } catch {
+        /* ignore */
+      }
+      const latest = await api.getRun(runId);
+      const w = (latest.wizard ?? {}) as Record<string, unknown>;
+      const stepRaw = wizardGet(w, "step");
+      const resumeStep = clampToUnlockedStep(
+        typeof stepRaw === "number" ? stepRaw : WIZARD_STEP_MIN,
+        latest,
+      );
+      hydrateFromRun(latest, { jumpToRunStep: true });
+      syncRunQuery(latest.run_id);
+      setMainPanel("pipeline");
+
+      const fullJob = wizardGetString(w, "fullJobId");
+      if (!fullJob || resumeStep < 6) return;
+      const job = await api.job(fullJob);
+      if (job.status !== "queued" && job.status !== "running") return;
+      setJobId(job.id);
+      setJobStatus(job.status);
+      setJobBusy(true);
+      setJobStartedAt((prev) => prev ?? Date.now());
+      const pct =
+        typeof job.progress_percent === "number"
+          ? job.progress_percent
+          : typeof job.progress === "number"
+            ? job.progress
+            : 60;
+      setJobProgress(pct);
+      setJobProgressStep(
+        job.progress_step || job.step || "Langvideo-Mix läuft",
+      );
+    }, `Run ${runId} fortsetzen…`);
+
+  /** Explicit preferred resume — not used on cold load unless AUTO_RESUME_PREFERRED_RUN. */
+  const resumePreferredRun = () =>
+    api
+      .preferredRun()
+      .then((latest) => openRunById(latest.run_id))
+      .catch(() => {
+        clearActivityError();
+      });
+
+  // Deep-link: ?run=<run_id> opens that run at its saved step (no data wipe).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const id = new URLSearchParams(window.location.search).get("run")?.trim();
+    if (!id) return;
+    void openRunById(id);
+    // Cold load only
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount once
+  }, []);
+
+  // Opt-in preferred resume (default off in wizardConfig).
+  useEffect(() => {
+    if (!AUTO_RESUME_PREFERRED_RUN) return;
+    if (typeof window !== "undefined") {
+      const fromQuery = new URLSearchParams(window.location.search)
+        .get("run")
+        ?.trim();
+      if (fromQuery) return; // ?run= wins over preferred
+    }
+    const skipResume =
+      typeof sessionStorage !== "undefined" &&
+      sessionStorage.getItem(SKIP_PREFERRED_RESUME_KEY) === "1";
+    if (skipResume) return;
+    void resumePreferredRun();
+    // Cold load only
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount once
+  }, []);
+
   const clearForNewRun = () => {
     try {
       sessionStorage.setItem(SKIP_PREFERRED_RESUME_KEY, "1");
@@ -501,7 +553,8 @@ export default function App() {
       /* private mode / unavailable */
     }
     setRun(null);
-    setStep(1);
+    syncRunQuery(null);
+    setStep(WIZARD_STEP_MIN);
     setTopic("");
     setLook("");
     setSelectedNicheId(null);
@@ -524,32 +577,34 @@ export default function App() {
     if (!stepUnlocked(id, run)) return;
     setStep(id);
     if (!run) {
-      void api
-        .preferredRun()
-        .then((latest) => {
-          try {
-            sessionStorage.removeItem(SKIP_PREFERRED_RESUME_KEY);
-          } catch {
-            /* ignore */
-          }
-          setRun(latest);
-          setTopic(latest.topic || "");
-          setLook(latest.look || latest.wizard?.look || "");
-          if (latest.duration_minutes) setMinutes(latest.duration_minutes);
-          setSelectedNicheId(nicheIdFromRun(latest));
-          setTopicAccepted(Boolean((latest.topic || "").trim()));
-          setTopicPreview(null);
-          const gain = latest.wizard?.music_gain_db;
-          if (typeof gain === "number") setMusicGainDb(gain);
-          setAmbientAudioSource(
-            normalizeAmbientSource(latest.wizard?.ambient_audio_source),
-          );
-        })
-        .catch(() =>
-          setLocalError("Kein vorhandener Run — zuerst Schritt 1 starten."),
-        );
+      // No silent preferred resume — Neuer Run is default.
+      setLocalError("Kein aktiver Run — zuerst Schritt 1 starten (Neuer Run).");
     }
   };
+
+  // After step change the panel swaps in place — browser keeps the old scrollY
+  // (e.g. "Weiter zu Szenen" from the bottom of research). Scroll to top.
+  // Scroll root is document.scrollingElement (html) — no overflow:auto wizard wrapper.
+  // index.css sets html{scroll-behavior:smooth}, so scrollTo({behavior:"auto"}) still
+  // animates and gets cancelled mid-page when the panel height swaps. Force instant.
+  useEffect(() => {
+    const root = (document.scrollingElement ??
+      document.documentElement) as HTMLElement;
+    const html = document.documentElement;
+    const prevBehavior = html.style.scrollBehavior;
+    html.style.scrollBehavior = "auto";
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const jump = () => {
+      root.scrollTop = 0;
+      root.scrollLeft = 0;
+      window.scrollTo(0, 0);
+    };
+    jump();
+    requestAnimationFrame(() => {
+      jump();
+      html.style.scrollBehavior = prevBehavior;
+    });
+  }, [step]);
 
   useEffect(() => {
     if (!jobId) return;
@@ -607,7 +662,7 @@ export default function App() {
           const out = await api.output(fresh.run_id);
           if (cancelled || ac.signal.aborted) return;
           setOutput(out);
-          setStep(7);
+          setStep(WIZARD_STEP_MAX);
           stopPoll();
           return;
         }
@@ -950,22 +1005,22 @@ export default function App() {
     [run, step],
   );
 
-  const sceneOptions: SceneOption[] = run?.wizard?.scene_options ?? [];
-  const audioOptions: AudioOption[] = run?.wizard?.audio_options ?? [];
+  const wizardBag = (run?.wizard ?? {}) as Record<string, unknown>;
+  const sceneOptions: SceneOption[] =
+    (wizardGet(wizardBag, "sceneOptions") as SceneOption[] | undefined) ?? [];
+  const audioOptions: AudioOption[] =
+    (wizardGet(wizardBag, "audioOptions") as AudioOption[] | undefined) ?? [];
   const thumbOptions: ThumbOption[] =
-    run?.wizard?.thumbnail_options ?? output?.thumbnail_options ?? [];
+    (wizardGet(wizardBag, "thumbnailOptions") as ThumbOption[] | undefined) ??
+    output?.thumbnail_options ??
+    [];
 
   const hasLoop = runHasLoop(run);
 
-  const canNext = useMemo(() => {
-    if (!run) return step === 1;
-    const w = run.wizard ?? {};
-    if (step === 3) return Boolean(w.scene_selected) && runHasLoop(run);
-    if (step === 4) return w.audio_approved === true;
-    if (step === 5) return w.preview_approved === true;
-    if (step === 6) return w.loop_final_approved === true;
-    return true;
-  }, [run, step]);
+  const canNext = useMemo(
+    () => panelCanNext(step, run),
+    [run, step],
+  );
 
   async function wrap(fn: () => Promise<void>, label: string) {
     // Paint spinner/label BEFORE the long API call (HF can take minutes)
@@ -1044,7 +1099,7 @@ export default function App() {
         .listRuns()
         .then((res) => setPriorRuns(res.runs ?? []))
         .catch(() => undefined);
-    }, "Run starten…");
+    }, "POST /api/runs — Run anlegen");
 
   const genScenes = () =>
     wrap(async () => {
@@ -1055,28 +1110,30 @@ export default function App() {
       });
       setSceneMediaBust(Date.now());
       setRun(updated);
-    }, testMode ? "Beispielbilder erzeugen…" : "Szenenbilder erzeugen…");
+    }, testMode
+      ? "POST …/scenes/generate — Beispielbilder"
+      : "POST …/scenes/generate — Higgsfield Szenen ×3");
 
   const regenPrompts = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.regeneratePrompts(run.run_id);
       setRun(updated);
-    }, "Prompts neu erzeugen…");
+    }, "POST …/prompts/regenerate — OpenRouter");
 
   const pickScene = (id: string) =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.selectScene(run.run_id, id);
       setRun(updated);
-    }, "Szene speichern…");
+    }, "POST …/scenes/select — Szene speichern");
 
   const genLoop = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.generateLoop(run.run_id);
       setRun(updated);
-    }, "Seedance-Clip erzeugen…");
+    }, "POST …/loop/generate — Seedance → raw/loop.mp4");
 
   const pickAmbientSource = (source: AmbientAudioSource) =>
     wrap(async () => {
@@ -1087,7 +1144,7 @@ export default function App() {
       setAmbientAudioSource(
         normalizeAmbientSource(updated.wizard?.ambient_audio_source ?? source),
       );
-    }, "Tonquelle speichern…");
+    }, "POST …/audio/source — Tonquelle speichern");
 
   const genAudio = () =>
     wrap(async () => {
@@ -1109,7 +1166,7 @@ export default function App() {
           setMusicGainDb(musicOpt.gain_db);
         }
       }
-    }, "Umgebungston erzeugen…");
+    }, "POST …/audio/generate — Umgebungston");
 
   const decideAudio = (approved: boolean) =>
     wrap(async () => {
@@ -1131,15 +1188,15 @@ export default function App() {
         throw new Error(friendlyDraftError(raw));
       }
     }, approved
-      ? "Audio freigeben und Kurzvorschau bauen…"
-      : "Audio ablehnen…");
+      ? "POST …/audio/approve — ffmpeg draft_30s"
+      : "POST …/audio/approve — ablehnen");
 
   const makePreview = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.draft(run.run_id);
       setRun(updated);
-    }, "Kurzvorschau rendern…");
+    }, "POST …/draft — ffmpeg Kurzvorschau");
 
   const decidePreview = (approved: boolean) =>
     wrap(async () => {
@@ -1151,14 +1208,16 @@ export default function App() {
         return;
       }
       setStep(6);
-    }, approved ? "Kurzvorschau freigeben…" : "Kurzvorschau ablehnen…");
+    }, approved
+      ? "POST …/preview/approve — freigeben"
+      : "POST …/preview/approve — ablehnen");
 
   const makeFinalLoop = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.finalLoop(run.run_id);
       setRun(updated);
-    }, "1080p-Clip rendern…");
+    }, "POST …/final-loop — ffmpeg 1080p");
 
   const decideFinalLoop = (approved: boolean) =>
     wrap(async () => {
@@ -1167,7 +1226,9 @@ export default function App() {
       setRun(updated);
       if (!approved)
         setLocalError("1080p-Clip abgelehnt — Schritt bleibt offen.");
-    }, approved ? "1080p-Clip freigeben…" : "1080p-Clip ablehnen…");
+    }, approved
+      ? "POST …/final-loop/approve — freigeben"
+      : "POST …/final-loop/approve — ablehnen");
 
   const startFull = () =>
     wrap(async () => {
@@ -1185,23 +1246,25 @@ export default function App() {
             ? res.job.progress
             : 60;
       setJobProgress(pct);
-      setJobProgressStep(res.job.progress_step || "Langvideo-Mix vorbereiten");
-    }, "Langvideo starten…");
+      setJobProgressStep(
+        res.job.progress_step || "POST …/full — ffmpeg build_full",
+      );
+    }, "POST …/full — Langvideo (ffmpeg build_full)");
 
   const pickThumb = (id: string) =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.selectThumbnail(run.run_id, id);
       setRun(updated);
-    }, "Titelbild wählen…");
+    }, "POST …/thumbnails/select — Titelbild");
 
   const genThumbs = () =>
     wrap(async () => {
       if (!run) return;
       const updated = await api.generateThumbnails(run.run_id);
       setRun(updated);
-      setStep(7);
-    }, "Titelbild erzeugen…");
+      setStep(WIZARD_STEP_MAX);
+    }, "POST …/thumbnails/generate — Titelbild");
 
   const uploadOwn = (kind: "scene" | "loop" | "music" | "thumbnail" | "sfx") => {
     if (!run) {
@@ -1222,7 +1285,7 @@ export default function App() {
       void wrap(async () => {
         const updated = await api.uploadAsset(run.run_id, kind, file);
         setRun(updated);
-        if (kind === "thumbnail") setStep(7);
+        if (kind === "thumbnail") setStep(WIZARD_STEP_MAX);
       }, `Upload ${kind}…`);
     };
     input.click();
@@ -1322,19 +1385,14 @@ export default function App() {
             {/* Pad inside overflow so active ring isn’t clipped */}
             <div className="-m-1 overflow-x-auto p-1">
               <ol className="stage-rail flex min-w-0 gap-2">
-                {STAGES.map((s) => {
+                {WIZARD_STAGES.map((s) => {
                   const isCurrent = step === s.id;
                   const gateDone =
-                    (s.id === 1 && milestones.done.has("topic")) ||
-                    (s.id === 2 && milestones.done.has("research")) ||
-                    (s.id === 3 && milestones.done.has("scene")) ||
-                    (s.id === 4 && milestones.done.has("audio")) ||
-                    (s.id === 5 && milestones.done.has("preview")) ||
-                    (s.id === 6 && milestones.done.has("render")) ||
-                    (s.id === 7 &&
-                      Boolean(
-                        run?.urls?.full || run?.wizard?.thumbnail_selected,
-                      ));
+                    s.milestone != null
+                      ? milestones.done.has(s.milestone)
+                      : Boolean(
+                          run?.urls?.full || run?.wizard?.thumbnail_selected,
+                        );
                   return (
                     <li
                       key={s.id}
@@ -1384,7 +1442,7 @@ export default function App() {
               </ol>
             </div>
             <p className="mt-3 text-center text-xs tabular-nums text-ash">
-              Schritt {step} / {STAGES.length}
+              Schritt {step} / {WIZARD_STAGES.length}
               {run?.wizard?.is_sample_run ? (
                 <span className="ml-2 text-ember">Beispieldaten</span>
               ) : null}
@@ -1540,25 +1598,100 @@ export default function App() {
             </div>
           </section>
         ) : null}
-        {mainPanel === "pipeline" && step === 1 && (
-          <StepShell
-            stepId={1}
-            title="Thema & Nische"
-            description="Nische wählen (Katalog oder eigene), Thema setzen, nehmen — Look kommt aus der gewählten Nische."
-            status={
-              run
-                ? "Run gestartet"
-                : selectedNicheId && topic.trim()
-                  ? topicAccepted
-                    ? "Bereit"
-                    : "Thema gesetzt"
-                  : selectedNicheId
-                    ? "Nische gewählt"
-                    : "Offen"
-            }
-            testId="step-1-thema"
-          >
-            {error ? (
+        {mainPanel === "pipeline" ? (
+          <ActiveWizardPanel
+            step={step}
+            run={run}
+                        statusFor={(panel) => {
+              switch (panel.componentType) {
+                case "topicNiche":
+                  return (
+                    run
+                      ? "Run gestartet"
+                      : selectedNicheId && topic.trim()
+                        ? topicAccepted
+                          ? "Bereit"
+                          : "Thema gesetzt"
+                        : selectedNicheId
+                          ? "Nische gewählt"
+                          : "Offen"
+                  );
+                case "research":
+                  return run
+                    ? (run.research?.items?.length
+                        ? `${(run.research.items ?? []).length} Treffer`
+                        : "Offen")
+                    : "Offen";
+                case "scene":
+                  return run &&
+                    wizardGetBool(
+                      (run.wizard ?? {}) as Record<string, unknown>,
+                      "sceneSelected",
+                    )
+                    ? "Szene gewählt"
+                    : "Offen";
+                case "audio":
+                  return run &&
+                    wizardGetBool(
+                      (run.wizard ?? {}) as Record<string, unknown>,
+                      "audioApproved",
+                    )
+                    ? "Freigegeben"
+                    : audioOptions.length > 0
+                      ? "Prüfen"
+                      : "Offen";
+                case "preview":
+                  return run &&
+                    wizardGetBool(
+                      (run.wizard ?? {}) as Record<string, unknown>,
+                      "previewApproved",
+                    )
+                    ? "Freigegeben"
+                    : run?.urls?.draft || run?.urls?.preview
+                      ? "Vorschau da"
+                      : "Offen";
+                case "render":
+                  return run &&
+                    wizardGetBool(
+                      (run.wizard ?? {}) as Record<string, unknown>,
+                      "loopFinalApproved",
+                    )
+                    ? "Freigegeben"
+                    : run?.urls?.full
+                      ? "Langvideo da"
+                      : run?.urls?.final_loop
+                        ? "1080p-Clip da"
+                        : "Offen";
+                case "output":
+                  return (
+                    (run &&
+                      wizardGetBool(
+                        (run.wizard ?? {}) as Record<string, unknown>,
+                        "thumbnailSelected",
+                      )) ||
+                    run?.urls?.full
+                      ? "Bereit"
+                      : "Offen"
+                  );
+                default:
+                  return run ? "Aktiv" : "Offen";
+              }
+            }}
+            renderShell={({ panel, status, children }) => (
+              <StepShell
+                stepId={panel.id}
+                title={panel.title}
+                description={panel.description}
+                status={status}
+                testId={panel.testId}
+              >
+                {children}
+              </StepShell>
+            )}
+            widgets={{
+              topicNichePanel: (_panel, _run) => (
+<>
+{error ? (
               <div className="job-error" role="alert">
                 <p className="text-sm text-red-100">{error}</p>
                 <button
@@ -1568,6 +1701,40 @@ export default function App() {
                 >
                   Schließen
                 </button>
+              </div>
+            ) : null}
+
+            {!run && priorRuns.length > 0 ? (
+              <div
+                className="mb-4 space-y-2 rounded-xl border border-mist/15 bg-panel/40 p-4"
+                data-testid="resume-runs"
+              >
+                <p className="text-xs uppercase tracking-[0.18em] text-ash">
+                  Run fortsetzen
+                </p>
+                <ul className="space-y-2">
+                  {priorRuns.slice(0, 8).map((r) => (
+                    <li key={r.run_id}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid={`resume-run-${r.run_id}`}
+                        onClick={() => void openRunById(r.run_id)}
+                        className="flex w-full flex-col gap-0.5 rounded-lg border border-mist/15 bg-ink/40 px-3 py-2 text-left transition hover:border-ember/50 disabled:opacity-40"
+                      >
+                        <span className="truncate text-sm text-mist">
+                          {r.topic || r.run_id}
+                        </span>
+                        <span className="font-mono text-[11px] text-ash">
+                          {r.run_id}
+                          {typeof r.step === "number"
+                            ? ` · Schritt ${r.step}`
+                            : ""}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 
@@ -1692,6 +1859,16 @@ export default function App() {
                                 res.label_de.trim()
                               ) {
                                 setCustomNicheLabel(res.label_de.trim());
+                              }
+                              const kwText = (
+                                res.keywords_text ||
+                                (res.keywords || []).join(", ")
+                              ).trim();
+                              if (kwText) {
+                                setCustomNicheKeywords(kwText);
+                              }
+                              if (res.notes_de?.trim()) {
+                                setCustomNicheNotes(res.notes_de.trim());
                               }
                             }, "Look vervollständigen…");
                           }}
@@ -1820,13 +1997,13 @@ export default function App() {
                                 </span>
                               ) : null}
                             </span>
-                            {lookLine ? (
+                            {n.notes_de?.trim() ? (
+                              <span className="mt-2 block line-clamp-2 text-sm leading-snug text-ash">
+                                {n.notes_de.trim()}
+                              </span>
+                            ) : lookLine ? (
                               <span className="mt-2 block line-clamp-2 text-sm leading-snug text-ash">
                                 {lookLine}
-                              </span>
-                            ) : n.notes_de ? (
-                              <span className="mt-2 block line-clamp-2 text-sm leading-snug text-ash">
-                                {n.notes_de}
                               </span>
                             ) : null}
                           </button>
@@ -1945,25 +2122,13 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </StepShell>
-        )}
+</>
+              ),
+              researchPanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {step > 1 && !run ? (
-          <p className="text-ash">Lade vorhandenen Run… oder starte Schritt 1.</p>
-        ) : null}
-
-        {mainPanel === "pipeline" && step === 2 && run && (
-          <StepShell
-            stepId={2}
-            title="Recherche"
-            description="Nische und Thema prüfen, dann Recherche starten — kein automatischer Abruf."
-            status={
-              (run.research.items ?? []).length > 0
-                ? `${(run.research.items ?? []).length} Treffer`
-                : "Offen"
-            }
-            testId="step-2-research"
-          >
+<>
             {(() => {
               const nicheFromRun =
                 niches.find((n) => n.id === (selectedNicheId || nicheIdFromRun(run))) ??
@@ -2011,6 +2176,7 @@ export default function App() {
                       </dd>
                     </div>
                   </dl>
+                  <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     data-testid="live-research-btn"
@@ -2021,15 +2187,50 @@ export default function App() {
                         if (!q) {
                           throw new Error("Thema fehlt für die Live-Recherche.");
                         }
-                        const preview = await api.researchPreview({
-                          topic: q,
-                          force: false,
+                        // Manual click = force refresh (ignore topic cache).
+                        const updated = await api.research(run.run_id, {
+                          force: true,
                         });
-                        setTopicPreview(preview);
+                        setRun(updated);
+                        const items = updated.research?.items ?? [];
+                        const summary = updated.research?.summary;
+                        setTopicPreview({
+                          ok: Boolean(updated.research?.ok ?? items.length > 0),
+                          topic: updated.topic || q,
+                          summary: summary ?? {
+                            keyword: updated.topic || q,
+                            video_count: items.length,
+                            videos_with_views: items.filter(
+                              (i) => i.views != null,
+                            ).length,
+                            avg_views: null,
+                            median_views: null,
+                            newest_uploads: [],
+                            competition_0_100: null,
+                            competition_label: null,
+                            trend_interest_0_100: null,
+                            absolute_volume: false,
+                            live: !updated.research?.from_cache,
+                            from_cache: Boolean(updated.research?.from_cache),
+                            ok: Boolean(updated.research?.ok),
+                            missing: [],
+                          },
+                          items,
+                          notes: updated.research?.notes ?? [],
+                          source: updated.research?.source,
+                          source_label: updated.research?.source_label,
+                          from_cache: updated.research?.from_cache,
+                          fetched_at: updated.research?.cached_at ?? null,
+                          error_message: updated.research?.error_message,
+                          live_attempted: !updated.research?.from_cache,
+                          cache_fallback: Boolean(updated.research?.from_cache),
+                          decision_hint:
+                            "Thema nehmen und Run starten, oder anderes Keyword wählen.",
+                        });
                         const quotaHit = /429|quota|rate.?limit/i.test(
                           String(
-                            preview.error_message ||
-                              preview.summary?.missing?.join(" ") ||
+                            updated.research?.error_message ||
+                              updated.research?.notes?.join(" ") ||
                               "",
                           ),
                         );
@@ -2037,16 +2238,13 @@ export default function App() {
                           setYtQuotaDismissed(false);
                         }
                         if (
-                          preview.error_message &&
-                          !preview.summary?.ok &&
+                          updated.research?.error_message &&
+                          !updated.research?.ok &&
+                          items.length === 0 &&
                           !quotaHit
                         ) {
-                          setLocalError(preview.error_message);
+                          setLocalError(updated.research.error_message);
                         }
-                        const updated = await api.research(run.run_id, {
-                          force: false,
-                        });
-                        setRun(updated);
                         void api
                           .youtubeQuota()
                           .then(setYtQuota)
@@ -2064,11 +2262,37 @@ export default function App() {
                       "Recherche starten"
                     )}
                   </button>
+                  <button
+                    type="button"
+                    data-testid="clear-research-cache-btn"
+                    disabled={busy || !run.topic.trim()}
+                    onClick={() =>
+                      wrap(async () => {
+                        const res = await api.clearResearchCache(run.run_id);
+                        if (!res.ok) {
+                          throw new Error(
+                            res.message || "Cache konnte nicht geleert werden.",
+                          );
+                        }
+                        setLocalError(null);
+                        // Keep results on screen; next "Recherche starten" hits YouTube.
+                        void api
+                          .youtubeQuota()
+                          .then(setYtQuota)
+                          .catch(() => undefined);
+                      }, "Recherche-Cache leeren…")
+                    }
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-mist/25 px-4 py-2.5 text-sm text-mist disabled:opacity-40 sm:w-auto"
+                    title="Datei-Cache für dieses Thema löschen"
+                  >
+                    Cache leeren
+                  </button>
+                  </div>
                 </div>
               );
             })()}
             {ytQuota ? (
-              <p
+              <div
                 className={`rounded-lg border px-4 py-3 text-sm ${
                   ytQuota.exhausted
                     ? "border-ember/40 bg-ember/10 text-mist"
@@ -2077,8 +2301,25 @@ export default function App() {
                 data-testid="youtube-quota-banner"
                 role="status"
               >
-                {ytQuota.message}
-              </p>
+                <p className="font-medium text-mist">
+                  {typeof ytQuota.remaining_units === "number" &&
+                  typeof ytQuota.limit === "number"
+                    ? `YouTube-Quota heute: ${ytQuota.remaining_units.toLocaleString("de-DE")} / ${ytQuota.limit.toLocaleString("de-DE")} Units übrig`
+                    : ytQuota.message}
+                </p>
+                <p className="mt-1 text-xs text-ash">
+                  {typeof ytQuota.used_units === "number"
+                    ? `${ytQuota.used_units.toLocaleString("de-DE")} heute verbraucht (Summe aller Calls)`
+                    : null}
+                  {typeof ytQuota.search_cost_units === "number"
+                    ? ` · Suche kostet ~${ytQuota.search_cost_units} Units`
+                    : null}
+                  {ytQuota.day_pacific
+                    ? ` · Tag (Pacific): ${ytQuota.day_pacific}`
+                    : null}
+                  {ytQuota.exhausted ? " · aufgebraucht" : null}
+                </p>
+              </div>
             ) : null}
             <div
               className="space-y-4 rounded-xl border border-mist/15 bg-panel/50 p-5"
@@ -2096,7 +2337,12 @@ export default function App() {
               </div>
 
               {(() => {
-                const items = run.research.items ?? [];
+                // Prefer run payload; fall back to topicPreview so cache/preview
+                // hits still paint the list if setRun lagged or was empty.
+                const items =
+                  (run.research?.items?.length ?? 0) > 0
+                    ? (run.research?.items ?? [])
+                    : (topicPreview?.items ?? []);
                 const views = items
                   .map((i) => i.views)
                   .filter((v): v is number => v != null && Number.isFinite(v));
@@ -2106,14 +2352,11 @@ export default function App() {
                         views.reduce((a, b) => a + Number(b), 0) / views.length,
                       )
                     : null;
-                const avgViews =
-                  topicPreview?.summary?.avg_views ?? avgFromItems;
-                const competition =
-                  topicPreview?.summary?.competition_label ?? null;
-                const videoCount =
-                  topicPreview?.summary?.video_count ?? items.length;
-                const keyword =
-                  topicPreview?.summary?.keyword || run.topic;
+                const summary = topicPreview?.summary ?? run.research?.summary;
+                const avgViews = summary?.avg_views ?? avgFromItems;
+                const competition = summary?.competition_label ?? null;
+                const videoCount = summary?.video_count ?? items.length;
+                const keyword = summary?.keyword || run.topic;
                 const hasMetrics =
                   Boolean(topicPreview) || items.length > 0;
                 if (!hasMetrics) {
@@ -2163,17 +2406,26 @@ export default function App() {
                   </dl>
                 );
               })()}
-              {topicPreview &&
-              topicPreview.summary?.avg_views == null &&
-              !topicPreview.error_message ? (
-                <p className="text-xs text-ash" role="status">
-                  Views/Konkurrenz leer — oft ohne{" "}
-                  <span className="text-mist">YOUTUBE_API_KEY</span> (nur Titel-Scrape/Cache).
-                  Pipeline läuft trotzdem weiter.
-                </p>
-              ) : null}
+              {(() => {
+                const items =
+                  (run.research?.items?.length ?? 0) > 0
+                    ? (run.research?.items ?? [])
+                    : (topicPreview?.items ?? []);
+                const noViews =
+                  items.length > 0 &&
+                  items.every((i) => i.views == null) &&
+                  (topicPreview?.summary?.avg_views == null &&
+                    run.research?.summary?.avg_views == null);
+                if (!noViews) return null;
+                return (
+                  <p className="text-xs text-ash" role="status">
+                    Views/Konkurrenz leer — oft Cache/HTML ohne Data-API-Stats.
+                    Pipeline läuft trotzdem weiter.
+                  </p>
+                );
+              })()}
 
-              {run.research.error_message &&
+              {run.research?.error_message &&
               !/quota|kontingent|rate.?limit|429/i.test(
                 run.research.error_message,
               ) ? (
@@ -2183,14 +2435,21 @@ export default function App() {
               ) : null}
 
               <ul className="space-y-3" data-testid="research-results">
-                {(run.research.items ?? []).length === 0 ? (
+                {(() => {
+                  const items =
+                    (run.research?.items?.length ?? 0) > 0
+                      ? (run.research?.items ?? [])
+                      : (topicPreview?.items ?? []);
+                  if (items.length === 0) {
+                    return (
                   <li className="text-sm text-ash">
-                    {(run.research.notes ?? []).map((n) => (
+                    {(run.research?.notes ?? topicPreview?.notes ?? []).map((n) => (
                       <div key={n}>{n}</div>
                     ))}
                   </li>
-                ) : (
-                  (run.research.items ?? []).map((item) => (
+                    );
+                  }
+                  return items.map((item) => (
                     <li
                       key={`${item.video_id ?? item.title}-${item.uploaded ?? ""}`}
                       className="flex gap-4 rounded-lg border border-mist/10 bg-panel/40 p-3 text-mist"
@@ -2256,8 +2515,8 @@ export default function App() {
                         </dl>
                       </div>
                     </li>
-                  ))
-                )}
+                  ));
+                })()}
               </ul>
             </div>
 
@@ -2267,17 +2526,15 @@ export default function App() {
               onNext={() => setStep(3)}
               nextLabel="Weiter zu Szenen"
             />
-          </StepShell>
-        )}
+</>
+              
+                );
+              },
+              scenePanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {mainPanel === "pipeline" && step === 3 && run && (
-          <StepShell
-            stepId={3}
-            title="Szene wählen"
-            description="Prompts prüfen, dann Szenenbilder erzeugen. Titelbild-Varianten später in der Ausgabe (warm / Kontrast / nah). Ohne Guthaben bleibt der Schritt offen."
-            status={run.wizard?.scene_selected ? "Szene gewählt" : "Offen"}
-            testId="step-3-scene"
-          >
+<>
             <label className="flex items-start gap-2 text-sm text-ash">
               <input
                 type="checkbox"
@@ -2377,7 +2634,7 @@ export default function App() {
             <div className="-m-1 overflow-x-auto p-1">
               <div className="mx-auto grid max-w-3xl grid-cols-3 gap-2 sm:gap-3">
                 {sceneOptions.map((opt) => {
-                  const selected = run.wizard.scene_selected === opt.id;
+                  const selected = wizardGet((run.wizard ?? {}) as Record<string, unknown>, "sceneSelected") === opt.id;
                   return (
                     <button
                       key={opt.id}
@@ -2408,7 +2665,11 @@ export default function App() {
                           <p className="truncate text-[11px] font-medium leading-snug text-mist sm:text-xs">
                             {opt.label}
                           </p>
-                          {opt.sample ? (
+                          {opt.notes_de?.trim() ? (
+                            <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-ash">
+                              {opt.notes_de.trim()}
+                            </p>
+                          ) : opt.sample ? (
                             <p className="mt-0.5 text-[10px] text-ash">Beispiel</p>
                           ) : null}
                         </div>
@@ -2418,7 +2679,7 @@ export default function App() {
                 })}
               </div>
             </div>
-            {run.wizard?.scene_selected && !hasLoop ? (
+            {wizardGet((run.wizard ?? {}) as Record<string, unknown>, "sceneSelected") && !hasLoop ? (
               <div
                 className="space-y-3 rounded-md border border-ember/40 bg-ember/10 px-4 py-3"
                 role="status"
@@ -2441,7 +2702,7 @@ export default function App() {
                 </button>
               </div>
             ) : null}
-            {run.wizard?.scene_selected && hasLoop ? (
+            {wizardGet((run.wizard ?? {}) as Record<string, unknown>, "sceneSelected") && hasLoop ? (
               <div className="space-y-2 rounded-md border border-mist/15 bg-panel/60 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
                   Seedance-Clip vorhanden
@@ -2470,7 +2731,7 @@ export default function App() {
               <p className="text-xs text-ash" role="status">
                 {sceneOptions.length === 0
                   ? "Weiter gesperrt — zuerst Szenenbilder erzeugen (oder Testmodus)."
-                  : !run.wizard?.scene_selected
+                  : !wizardGet((run.wizard ?? {}) as Record<string, unknown>, "sceneSelected")
                     ? "Weiter gesperrt — eine Szenen-Karte auswählen."
                     : "Weiter gesperrt — zuerst Seedance-Clip erzeugen."}
               </p>
@@ -2482,26 +2743,15 @@ export default function App() {
               onNext={() => setStep(4)}
               nextLabel="Weiter zu Audio"
             />
-          </StepShell>
-        )}
+</>
+              
+                );
+              },
+              audioPanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {mainPanel === "pipeline" && step === 4 && run && (
-          <StepShell
-            stepId={4}
-            title="Audio prüfen"
-            description={
-              ambientSourceBlurb(ambientAudioSource) +
-              " Fehlt brauchbarer Ton: Testmodus oder erneut erzeugen."
-            }
-            status={
-              run.wizard.audio_approved === true
-                ? "Freigegeben"
-                : audioOptions.length > 0
-                  ? "Prüfen"
-                  : "Offen"
-            }
-            testId="step-4-audio"
-          >
+<>
             <fieldset className="space-y-2">
               <legend className="text-xs uppercase tracking-[0.18em] text-ash">
                 Tonquelle
@@ -2569,8 +2819,8 @@ export default function App() {
                     ? (musicGainDb ??
                       (typeof opt.gain_db === "number" ? opt.gain_db : -18))
                     : opt.kind === "clip"
-                      ? typeof run.wizard.clip_gain_db === "number"
-                        ? run.wizard.clip_gain_db
+                      ? typeof wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb") === "number"
+                        ? Number(wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb"))
                         : -3
                       : typeof opt.gain_db === "number"
                         ? opt.gain_db
@@ -2644,8 +2894,8 @@ export default function App() {
                     <label className="mt-4 block space-y-2">
                       <span className="text-xs uppercase tracking-[0.18em] text-ash">
                         Gesamtlautstärke Clip (
-                        {typeof run.wizard.clip_gain_db === "number"
-                          ? run.wizard.clip_gain_db
+                        {typeof wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb") === "number"
+                        ? Number(wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb"))
                           : -3}{" "}
                         dB)
                       </span>
@@ -2655,8 +2905,8 @@ export default function App() {
                         max={0}
                         step={1}
                         value={
-                          typeof run.wizard.clip_gain_db === "number"
-                            ? run.wizard.clip_gain_db
+                          typeof wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb") === "number"
+                        ? Number(wizardGet((run.wizard ?? {}) as Record<string, unknown>, "clipGainDb"))
                             : -3
                         }
                         onChange={(e) => {
@@ -2730,32 +2980,24 @@ export default function App() {
                 Nein — Schritt bleibt offen
               </button>
             </div>
-            {run.wizard.draft_error ? (
+            {wizardGet((run.wizard ?? {}) as Record<string, unknown>, "draftError") ? (
               <p
                 className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist"
                 role="alert"
               >
-                {friendlyDraftError(String(run.wizard.draft_error))}
+                {friendlyDraftError(String(wizardGet((run.wizard ?? {}) as Record<string, unknown>, "draftError")))}
               </p>
             ) : null}
             <Nav busy={busy} onBack={() => setStep(3)} hideNext />
-          </StepShell>
-        )}
+</>
+              
+                );
+              },
+              previewPanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {mainPanel === "pipeline" && step === 5 && run && (
-          <StepShell
-            stepId={5}
-            title="Kurzvorschau"
-            description="30 Sekunden in 480p, mindestens zwei sichtbare Loop-Übergänge. Die Nahtprüfung zeigt drei Durchläufe mit zwei Übergängen. Musik-Übergang der 3-Minuten-Spur separat prüfen."
-            status={
-              run.wizard.preview_approved === true
-                ? "Freigegeben"
-                : run.urls?.draft || run.urls?.preview
-                  ? "Vorschau da"
-                  : "Offen"
-            }
-            testId="step-5-draft"
-          >
+<>
             {(run.generators?.length ?? 0) > 0 ? (
               <p className="text-xs leading-relaxed text-ash">
                 Erzeugt mit:{" "}
@@ -2768,12 +3010,12 @@ export default function App() {
                 Bild/Video: Higgsfield · Musik: music_gen · Schnitt: FFmpeg
               </p>
             )}
-            {run.wizard.draft_error ? (
+            {wizardGet((run.wizard ?? {}) as Record<string, unknown>, "draftError") ? (
               <p
                 className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm text-mist"
                 role="alert"
               >
-                {friendlyDraftError(String(run.wizard.draft_error))}
+                {friendlyDraftError(String(wizardGet((run.wizard ?? {}) as Record<string, unknown>, "draftError")))}
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-3">
@@ -2856,31 +3098,16 @@ export default function App() {
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(4)} hideNext />
-          </StepShell>
-        )}
+</>
+              
+                );
+              },
+              renderPanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {mainPanel === "pipeline" && step === 6 && run && (
-          <StepShell
-            stepId={6}
-            title="Endclip & Langvideo"
-            description={`Zuerst denselben freigegebenen Clip in 1080p prüfen (${
-              (run.wizard.finalize_mode || "higgsfield_same_draft") ===
-              "higgsfield_same_draft"
-                ? "Higgsfield Finalize-Draft → raw/loop_1080p.mp4 (native); nur bei Fehler FFmpeg-Upscale"
-                : "lokal 1080p (FFmpeg-Upscale) mit denselben weichen Übergängen"
-            }). Musik läuft separat darunter. Danach das Langvideo (${run.duration_minutes} Min).`}
-            status={
-              run.wizard.loop_final_approved === true
-                ? "Freigegeben"
-                : run.urls?.full
-                  ? "Langvideo da"
-                  : run.urls?.final_loop
-                    ? "1080p-Clip da"
-                    : "Offen"
-            }
-            testId="step-6-final"
-          >
-            {run.wizard.preview_approved !== true ? (
+<>
+            {!wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "previewApproved") ? (
               <p className="text-xs text-ash" role="status">
                 1080p-Clip gesperrt — zuerst Kurzvorschau freigeben (Schritt 5).
               </p>
@@ -2888,7 +3115,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || run.wizard.preview_approved !== true}
+                disabled={busy || !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "previewApproved")}
                 onClick={makeFinalLoop}
                 aria-busy={
                   busy && Boolean(statusLabel?.includes("1080p-Clip"))
@@ -2945,7 +3172,7 @@ export default function App() {
                 Nein — Schritt bleibt offen
               </button>
             </div>
-            {run.wizard.loop_final_approved !== true ? (
+            {!wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "loopFinalApproved") ? (
               <p className="text-xs text-ash" role="status">
                 Langvideo gesperrt — zuerst 1080p-Clip freigeben.
               </p>
@@ -2956,7 +3183,7 @@ export default function App() {
                 disabled={
                   busy ||
                   jobBusy ||
-                  run.wizard.loop_final_approved !== true
+                  !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "loopFinalApproved")
                 }
                 onClick={startFull}
                 aria-busy={busy && Boolean(statusLabel?.includes("Langvideo"))}
@@ -2966,21 +3193,15 @@ export default function App() {
               </button>
             </div>
             <Nav busy={busy} onBack={() => setStep(5)} hideNext />
-          </StepShell>
-        )}
+</>
+              
+                );
+              },
+              outputPanel: (_panel, run) => {
+                if (!run) return null;
+                return (
 
-        {mainPanel === "pipeline" && step === 7 && run && (
-          <StepShell
-            stepId={7}
-            title="Ausgabe"
-            description="Titelbild wählen (warm / Kontrast / nah), Titel/Beschreibung kopieren, Dateien herunterladen. Unten: optional YouTube (OAuth)."
-            status={
-              run.wizard.thumbnail_selected || run.urls?.full
-                ? "Bereit"
-                : "Offen"
-            }
-            testId="step-7-output"
-          >
+<>
             <div
               className="space-y-4 rounded-md border border-ember/35 bg-ember/10 px-4 py-4"
               data-testid="title-image-section"
@@ -3018,7 +3239,7 @@ export default function App() {
                 <div className="grid gap-4 sm:grid-cols-3">
                   {thumbOptions.map((opt) => {
                     const selected =
-                      (run.wizard.thumbnail_selected ??
+                      (wizardGet((run.wizard ?? {}) as Record<string, unknown>, "thumbnailSelected") ??
                         output?.thumbnail_selected) === opt.id;
                     return (
                       <button
@@ -3062,7 +3283,7 @@ export default function App() {
                 </p>
               )}
             </div>
-            {run.wizard.is_sample_run && !run.wizard.allow_sample_export ? (
+            {wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "isSampleRun") && !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "allowSampleExport") ? (
               <div className="rounded-md border border-ember/40 bg-ember/10 px-4 py-3 text-sm">
                 <p className="text-mist">
                   Dieser Run enthält Beispieldaten. Export nur nach bewusster Testlauf-Freigabe.
@@ -3091,7 +3312,7 @@ export default function App() {
                   wrap(async () => {
                     const out = await api.output(
                       run.run_id,
-                      Boolean(run.wizard.allow_sample_export),
+                      Boolean(wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "allowSampleExport")),
                     );
                     setOutput(out);
                   }, "Ausgabe laden…")
@@ -3644,8 +3865,13 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
             </div>
 
             <Nav busy={busy} onBack={() => setStep(6)} hideNext />
-          </StepShell>
-        )}
+</>
+              
+                );
+              }
+            }}
+          />
+        ) : null}
           </div>
 
           {mainPanel === "pipeline" ? (
