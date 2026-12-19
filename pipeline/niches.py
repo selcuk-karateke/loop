@@ -82,6 +82,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "notes_de": (
             "Konkrete Szene (Regen + Kamin) — Live-Volumen/Konkurrenz aus YouTube."
         ),
+        "image_style": "photoreal",
     },
     {
         "id": "cozy_jazz",
@@ -113,6 +114,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "notes_de": (
             "Cozy Jazz / Café-Atmosphäre — Live-Bewertung aus YouTube-Suche."
         ),
+        "image_style": "photoreal",
     },
     {
         "id": "fantasy_worlds",
@@ -146,6 +148,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "notes_de": (
             "Fantasy-/Weltflucht-Szene — Live-Bewertung aus YouTube-Suche."
         ),
+        "image_style": "fantasy",
     },
     {
         "id": "white_noise",
@@ -161,6 +164,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "keywords": ["white noise", "weißes rauschen", "sleep white noise"],
         "match_terms": ["white noise", "weisses rauschen", "weißes rauschen"],
         "notes_de": "Oft hohe Konkurrenz — Live-Zahlen entscheiden, nicht Snapshot.",
+        "image_style": "abstract",
     },
     {
         "id": "rain_sounds_generic",
@@ -177,6 +181,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "notes_de": (
             "Generisches Keyword — Live-Vergleich mit Regen+Kamin empfohlen."
         ),
+        "image_style": "photoreal",
     },
     {
         "id": "relaxing_jazz",
@@ -191,6 +196,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "keywords": ["relaxing jazz"],
         "match_terms": ["relaxing jazz"],
         "notes_de": "Oft überhitzt — Live-Konkurrenz prüfen.",
+        "image_style": "photoreal",
     },
     {
         "id": "spaceship_ambience",
@@ -206,6 +212,7 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "keywords": ["spaceship ambience", "spaceship", "starship bunk"],
         "match_terms": ["spaceship ambience", "spaceship", "starship"],
         "notes_de": "Historisch oft schwach — Live-Volumen/Wachstum prüfen.",
+        "image_style": "sci_fi",
     },
     {
         "id": "medieval_tavern_ambience",
@@ -223,8 +230,85 @@ NICHE_CATALOG: list[dict[str, Any]] = [
         "notes_de": (
             "Generische Tavern-Ambience — Live mit Fantasy Worlds vergleichen."
         ),
+        "image_style": "fantasy",
     },
 ]
+
+# Still-Prompt-Anhänge je Nischen-Stil (Bildpfad Nano Banana / Soul-Fallback).
+IMAGE_STYLE_PROMPT: dict[str, str] = {
+    "photoreal": (
+        "STYLE (nischengebunden): real documentary photograph, natural optical lens, "
+        "true materials and imperfect real-world lighting, subtle film grain, "
+        "no illustration, no CGI, no 3D render, no plastic skin, no oversaturated HDR, "
+        "no dreamy AI glow, no fake bokeh balls, no uncanny smoothness."
+    ),
+    "fantasy": (
+        "STYLE (nischengebunden): painterly fantasy atmosphere, soft magical light, "
+        "believable world-building, not photoreal travel photo."
+    ),
+    "abstract": (
+        "STYLE (nischengebunden): abstract soft gradients and texture, minimal "
+        "subject, atmospheric and non-literal, no sharp product photography."
+    ),
+    "sci_fi": (
+        "STYLE (nischengebunden): quiet science-fiction interior, controlled panels "
+        "and ambient glow, restrained practical lights, no cartoon."
+    ),
+    "stylized": (
+        "STYLE (nischengebunden): intentional color grade and art direction, "
+        "coherent look, not raw phone photo and not hyper-real CGI."
+    ),
+}
+
+
+def resolve_image_style(
+    *,
+    niche_id: str | None = None,
+    topic: str = "",
+    look: str = "",
+) -> str:
+    """
+    Nischen-gesteuerter Bildstil für Still-Prompts.
+
+    Priority: niche.image_style → keyword/topic inference → photoreal.
+    """
+    niche = get_niche(niche_id) if niche_id else None
+    if niche:
+        explicit = str(niche.get("image_style") or "").strip().lower()
+        if explicit in IMAGE_STYLE_PROMPT:
+            return explicit
+    blob = _fold(
+        " ".join(
+            [
+                str(niche_id or ""),
+                str((niche or {}).get("label_de") or ""),
+                str((niche or {}).get("label_en") or ""),
+                topic,
+                look,
+                " ".join(str(x) for x in ((niche or {}).get("match_terms") or [])),
+            ]
+        )
+    )
+    if any(k in blob for k in ("abstract", "white noise", "weisses rauschen", "rauschen")):
+        return "abstract"
+    if any(
+        k in blob
+        for k in ("fantasy", "medieval", "mittelalter", "elf", "magic", "tavern", "dorf")
+    ):
+        return "fantasy"
+    if any(
+        k in blob
+        for k in ("spaceship", "starship", "sci-fi", "sci fi", "raumschiff", "cyber")
+    ):
+        return "sci_fi"
+    if any(k in blob for k in ("anime", "illustration", "stylized", "cartoon")):
+        return "stylized"
+    return "photoreal"
+
+
+def image_style_prompt_suffix(style: str) -> str:
+    key = (style or "").strip().lower() or "photoreal"
+    return IMAGE_STYLE_PROMPT.get(key) or IMAGE_STYLE_PROMPT["photoreal"]
 
 OVERHEATED_TERMS = ["white noise", "rain sounds", "relaxing jazz"]
 WEAK_TRAP_TERMS = [
@@ -249,6 +333,7 @@ def _public_row(n: dict[str, Any], *, source: str) -> dict[str, Any]:
         "default_look": n.get("default_look") or "",
         "keywords": list(n.get("keywords") or []),
         "notes_de": n.get("notes_de") or "",
+        "image_style": str(n.get("image_style") or "").strip() or None,
         "hint_volume": None,
         "hint_competition": None,
         "source": source,

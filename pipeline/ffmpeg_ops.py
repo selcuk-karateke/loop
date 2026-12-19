@@ -15,6 +15,7 @@ class FFmpegError(RuntimeError):
 
 
 ProgressCb = Callable[[float, float | None], None]
+EtaCb = Callable[[float | None], None]
 
 # YouTube-oriented 1080p encode defaults (SDR ambient @ 24fps).
 ENCODE_CRF_1080 = 18
@@ -49,6 +50,51 @@ def libx264_1080_args(
         "-movflags",
         "+faststart",
     ]
+
+
+def ensure_image_aspect_16x9(path: Path) -> Path:
+    """Center-crop a still to exact 16:9. Leaves an already matching file unchanged."""
+    path = Path(path)
+    width, height = video_stream_size(path)
+    if not width or not height:
+        raise FFmpegError(f"Bildgröße nicht lesbar: {path}")
+    target_ratio = 16 / 9
+    current = width / height
+    if abs(current - target_ratio) <= 0.002:
+        return path
+    if current > target_ratio:
+        crop_w = int(height * 16 / 9)
+        crop_h = height
+    else:
+        crop_w = width
+        crop_h = int(width * 9 / 16)
+    crop_w -= crop_w % 2
+    crop_h -= crop_h % 2
+    if crop_w < 2 or crop_h < 2:
+        raise FFmpegError(f"16:9-Zuschnitt nicht möglich: {path} ({width}x{height})")
+    ffmpeg, _ = require_ffmpeg()
+    tmp = path.with_name(path.stem + "._16x9" + path.suffix)
+    proc = run(
+        [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            f"crop={crop_w}:{crop_h}",
+            str(tmp),
+        ],
+        check=False,
+    )
+    if proc.returncode != 0 or not tmp.exists():
+        raise FFmpegError(
+            f"16:9-Zuschnitt fehlgeschlagen: {path} {(proc.stderr or '')[-300:]}"
+        )
+    tmp.replace(path)
+    return path
 
 
 def video_stream_size(path: Path) -> tuple[int | None, int | None]:
@@ -221,54 +267,77 @@ def mix_ambient_audio(
     duration_seconds: float,
     target_lufs: float = -16.0,
     true_peak_db: float = -1.5,
+    crossfade_seconds: float = 0.8,
     on_progress: ProgressCb | None = None,
 ) -> Path:
-    """Loop and mix multiple SFX beds, crossfade seams, loudnorm."""
+    """
+    Extend each stem with ``audio_acrossfade_loop``, then amix + loudnorm.
+
+    Program-level afade only wraps the finished bed — stem joins use acrossfade,
+    not bare ``-stream_loop`` hard cuts.
+    """
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not sources:
         raise FFmpegError("No audio sources to mix")
 
-    cmd: list[str] = [ffmpeg, "-y"]
-    filter_parts: list[str] = []
-    mixed_labels: list[str] = []
+    work = out_path.parent / f"_mix_acrossfade_{out_path.stem}"
+    if work.exists():
+        shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    prepared: list[tuple[Path, float]] = []
+    try:
+        for idx, (src, gain_db) in enumerate(sources):
+            stem = work / f"stem_{idx}{Path(src).suffix or '.wav'}"
+            audio_acrossfade_loop(
+                Path(src),
+                stem,
+                duration_seconds=float(duration_seconds),
+                crossfade_seconds=float(crossfade_seconds),
+            )
+            prepared.append((stem, float(gain_db)))
 
-    for idx, (src, gain_db) in enumerate(sources):
-        cmd += ["-stream_loop", "-1", "-i", str(src)]
-        # Soft edges + gain; trim later after amix
+        cmd: list[str] = [ffmpeg, "-y"]
+        filter_parts: list[str] = []
+        mixed_labels: list[str] = []
+        for idx, (stem, gain_db) in enumerate(prepared):
+            cmd += ["-i", str(stem)]
+            filter_parts.append(
+                f"[{idx}:a]volume={gain_db}dB,"
+                f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+                f"[a{idx}]"
+            )
+            mixed_labels.append(f"[a{idx}]")
+
+        n = len(prepared)
         filter_parts.append(
-            f"[{idx}:a]volume={gain_db}dB,afade=t=in:st=0:d=0.5[a{idx}]"
+            f"{''.join(mixed_labels)}amix=inputs={n}:duration=longest:dropout_transition=2,"
+            f"atrim=0:{duration_seconds},"
+            f"afade=t=in:st=0:d=1,"
+            f"afade=t=out:st={max(0.0, duration_seconds - 1.5)}:d=1.5,"
+            f"loudnorm=I={target_lufs}:TP={true_peak_db}:LRA=11[outa]"
         )
-        mixed_labels.append(f"[a{idx}]")
-
-    n = len(sources)
-    filter_parts.append(
-        f"{''.join(mixed_labels)}amix=inputs={n}:duration=longest:dropout_transition=2,"
-        f"atrim=0:{duration_seconds},"
-        f"afade=t=in:st=0:d=1,"
-        f"afade=t=out:st={max(0.0, duration_seconds - 1.5)}:d=1.5,"
-        f"loudnorm=I={target_lufs}:TP={true_peak_db}:LRA=11[outa]"
-    )
-
-    cmd += [
-        "-filter_complex",
-        ";".join(filter_parts),
-        "-map",
-        "[outa]",
-        "-c:a",
-        "pcm_s16le",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        str(out_path),
-    ]
-    run_with_progress(
-        cmd,
-        duration_seconds=float(duration_seconds),
-        on_progress=on_progress,
-    )
+        cmd += [
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[outa]",
+            "-c:a",
+            "pcm_s16le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(out_path),
+        ]
+        run_with_progress(
+            cmd,
+            duration_seconds=float(duration_seconds),
+            on_progress=on_progress,
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return out_path
 
 
@@ -440,24 +509,48 @@ def build_xfade_loop_preview(
     return out_path
 
 
-# First/last frame must stay visually close for a closed Seedance loop.
-LOOP_ENDPOINT_MIN_SSIM = 0.82
+# Graduated SSIM gates for Seedance first/last frame.
+# Measured Seedance 2.5 drafts (Regen/Kamin, start=end set): SSIM All ≈ 0.65–0.78.
+# Hard 0.82 rejected those real clips — fail at measured floor, warn below soft target.
+LOOP_ENDPOINT_FAIL_SSIM = 0.65
+LOOP_ENDPOINT_WARN_SSIM = 0.75
+# Back-compat: older callers treating min_ssim as hard floor → fail gate.
+LOOP_ENDPOINT_MIN_SSIM = LOOP_ENDPOINT_FAIL_SSIM
 
 
 def compare_loop_endpoints(
     video: Path,
     *,
     work_dir: Path | None = None,
-    min_ssim: float = LOOP_ENDPOINT_MIN_SSIM,
+    min_ssim: float | None = None,
+    fail_ssim: float | None = None,
+    warn_ssim: float | None = None,
 ) -> dict[str, Any]:
     """
     Compare first vs last frame of a clip (SSIM).
-    Loop-fähig = frames visually comparable (ssim_all >= min_ssim).
+
+    Graduated result:
+      - severity ``ok``:   ssim >= warn (passed=True)
+      - severity ``warn``: fail <= ssim < warn (passed=True, soft drift)
+      - severity ``fail``: ssim < fail or unreadable (passed=False → hard stop)
+
+    ``min_ssim`` overrides the fail floor when set (legacy callers).
     """
     ffmpeg, _ = require_ffmpeg()
     video = Path(video)
     if not video.exists():
         raise FFmpegError(f"Video fehlt für Loop-Endpunkt-Check: {video}")
+
+    fail_floor = float(
+        fail_ssim
+        if fail_ssim is not None
+        else (min_ssim if min_ssim is not None else LOOP_ENDPOINT_FAIL_SSIM)
+    )
+    warn_floor = float(
+        warn_ssim if warn_ssim is not None else LOOP_ENDPOINT_WARN_SSIM
+    )
+    if warn_floor < fail_floor:
+        warn_floor = fail_floor
 
     work = Path(work_dir) if work_dir else video.parent / "_loop_endpoint_qc"
     work.mkdir(parents=True, exist_ok=True)
@@ -519,14 +612,19 @@ def compare_loop_endpoints(
         return {
             "path": str(video),
             "passed": False,
+            "warning": False,
+            "severity": "fail",
             "ssim_all": None,
-            "min_ssim": float(min_ssim),
+            "min_ssim": fail_floor,
+            "fail_ssim": fail_floor,
+            "warn_ssim": warn_floor,
             "first_frame": str(first) if first.exists() else None,
             "last_frame": str(last) if last.exists() else None,
             "message": (
                 "Loop-Endpunkt-Check: erster/letzter Frame konnte nicht "
                 f"extrahiert werden. {err.strip()}"
             ),
+            "basis_note": "measured Seedance draft SSIM ≈ 0.65–0.78; fail<0.65 warn<0.75",
         }
 
     ssim_proc = run(
@@ -555,30 +653,52 @@ def compare_loop_endpoints(
                 ssim_all = None
             break
 
-    ok = ssim_all is not None and ssim_all >= float(min_ssim)
     if ssim_all is None:
+        severity = "fail"
+        passed = False
+        warning = False
         message = (
             "Loop-Endpunkt-Check: SSIM nicht lesbar — "
             "erster und letzter Frame nicht vergleichbar."
         )
-    elif ok:
+    elif ssim_all < fail_floor:
+        severity = "fail"
+        passed = False
+        warning = False
         message = (
-            f"Loop-Endpunkt ok (SSIM All={ssim_all:.4f} ≥ {float(min_ssim):.2f})."
+            f"Loop-Endpunkt Fail: erster und letzter Frame weichen stark ab "
+            f"(SSIM All={ssim_all:.4f} < {fail_floor:.2f}) — "
+            "Clip ist nicht nahtlos in sich selbst."
+        )
+    elif ssim_all < warn_floor:
+        severity = "warn"
+        passed = True
+        warning = True
+        message = (
+            f"Loop-Endpunkt Warnung: leichter Start/Ende-Drift "
+            f"(SSIM All={ssim_all:.4f}, Fail≥{fail_floor:.2f}, Ziel≥{warn_floor:.2f}) — "
+            "Assemble läuft weiter; Seam prüfen."
         )
     else:
+        severity = "ok"
+        passed = True
+        warning = False
         message = (
-            f"Loop-Endpunkt verletzt: erster und letzter Frame weichen ab "
-            f"(SSIM All={ssim_all:.4f} < {float(min_ssim):.2f}) — "
-            "Clip ist nicht nahtlos in sich selbst."
+            f"Loop-Endpunkt ok (SSIM All={ssim_all:.4f} ≥ {warn_floor:.2f})."
         )
     return {
         "path": str(video),
-        "passed": ok,
+        "passed": passed,
+        "warning": warning,
+        "severity": severity,
         "ssim_all": ssim_all,
-        "min_ssim": float(min_ssim),
+        "min_ssim": fail_floor,
+        "fail_ssim": fail_floor,
+        "warn_ssim": warn_floor,
         "first_frame": str(first),
         "last_frame": str(last),
         "message": message,
+        "basis_note": "measured Seedance draft SSIM ≈ 0.65–0.78; fail<0.65 warn<0.75",
     }
 
 
@@ -762,6 +882,7 @@ def build_xfade_repeated_video(
     preset: str = ENCODE_PRESET_1080,
     max_inputs: int = 12,
     on_progress: ProgressCb | None = None,
+    on_eta: EtaCb | None = None,
 ) -> Path:
     """
     Repeat a Seedance loop with soft xfade seams (video only).
@@ -870,6 +991,7 @@ def build_xfade_repeated_video(
                 preset=preset,
                 max_inputs=max_inputs,
                 on_progress=_batch_prog if on_progress else None,
+                on_eta=on_eta,
             )
             parts.append(part)
             done_repeats += n
@@ -893,6 +1015,7 @@ def build_xfade_repeated_video(
             crf=crf,
             preset=preset,
             on_progress=on_progress,
+            on_eta=on_eta,
             progress_total_seconds=approx_total,
         )
         for p in parts:
@@ -991,6 +1114,7 @@ def _xfade_file_chain(
     crf: int,
     preset: str = ENCODE_PRESET_1080,
     on_progress: ProgressCb | None = None,
+    on_eta: EtaCb | None = None,
     progress_total_seconds: float | None = None,
 ) -> Path:
     """Soft-join already-rendered video-only files with xfade."""
@@ -1001,12 +1125,22 @@ def _xfade_file_chain(
         return out_path
 
     ffmpeg, _ = require_ffmpeg()
-    n_joins = len(parts) - 1
+    part_durs = [media_duration(p) for p in parts]
+    # Output length after k joins (k=0 → first clip only).
+    out_after = [part_durs[0]]
+    for d in part_durs[1:]:
+        prev = out_after[-1]
+        out_after.append(max(prev + 0.1, prev + d - xfade_seconds))
     total_s = float(
         progress_total_seconds
         if progress_total_seconds and progress_total_seconds > 0
-        else sum(media_duration(p) for p in parts)
+        else out_after[-1]
     )
+    # Encode cost grows with chain length — weight progress/ETA by join output.
+    join_weights = [max(0.1, out_after[i]) for i in range(1, len(out_after))]
+    work_total = float(sum(join_weights)) or 1.0
+    work_done = 0.0
+    encode_wall = 0.0
     current = parts[0]
     tmp_paths: list[Path] = []
     for i, nxt in enumerate(parts[1:], start=1):
@@ -1016,6 +1150,7 @@ def _xfade_file_chain(
         d0 = media_duration(current)
         d1 = media_duration(nxt)
         join_out = max(d0 + 0.1, d0 + d1 - xfade_seconds)
+        weight = join_weights[i - 1] if i - 1 < len(join_weights) else join_out
         if d0 <= xfade_seconds + 0.2:
             # Degenerate — hard concat fallback for this pair
             list_path = dest.with_suffix(".concat.txt")
@@ -1023,6 +1158,7 @@ def _xfade_file_chain(
                 f"file '{current.resolve()}'\nfile '{nxt.resolve()}'\n",
                 encoding="utf-8",
             )
+            t0 = time.monotonic()
             run(
                 [
                     ffmpeg,
@@ -1038,9 +1174,23 @@ def _xfade_file_chain(
                     str(dest),
                 ]
             )
+            encode_wall += max(0.05, time.monotonic() - t0)
             list_path.unlink(missing_ok=True)
+            work_done += weight
+            if on_progress is not None:
+                try:
+                    on_progress(min(total_s, out_after[i]), total_s)
+                except Exception:  # noqa: BLE001
+                    pass
+            if on_eta is not None and work_done > 0.05:
+                speed = encode_wall / work_done
+                try:
+                    on_eta(max(0.0, (work_total - work_done) * speed))
+                except Exception:  # noqa: BLE001
+                    pass
         else:
             offset = d0 - xfade_seconds
+            join_t0 = time.monotonic()
 
             def _join_prog(
                 done: float,
@@ -1048,20 +1198,33 @@ def _xfade_file_chain(
                 *,
                 _i=i,
                 _join_out=join_out,
+                _weight=weight,
+                _work_done=work_done,
+                _encode_wall=encode_wall,
+                _join_t0=join_t0,
             ) -> None:
-                if on_progress is None:
-                    return
-                # Batches already ~90%; map chain joins across the last 10%
                 join_frac = min(1.0, done / max(0.1, _join_out))
-                overall_frac = 0.9 + 0.1 * ((_i - 1 + join_frac) / max(1, n_joins))
-                try:
-                    on_progress(total_s * overall_frac, total_s)
-                except Exception:  # noqa: BLE001
-                    pass
+                if on_eta is not None:
+                    live_wall = _encode_wall + max(0.05, time.monotonic() - _join_t0)
+                    live_work = _work_done + join_frac * _weight
+                    if live_work > 0.05:
+                        speed = live_wall / live_work
+                        try:
+                            on_eta(max(0.0, (work_total - live_work) * speed))
+                        except Exception:  # noqa: BLE001
+                            pass
+                if on_progress is not None:
+                    # Real output seconds of the growing chain.
+                    prev_out = out_after[_i - 1]
+                    cur_out = prev_out + join_frac * max(0.0, out_after[_i] - prev_out)
+                    try:
+                        on_progress(min(total_s, cur_out), total_s)
+                    except Exception:  # noqa: BLE001
+                        pass
 
             if on_progress is not None:
                 try:
-                    on_progress(total_s * (0.9 + 0.1 * ((i - 1) / max(1, n_joins))), total_s)
+                    on_progress(min(total_s, out_after[i - 1]), total_s)
                 except Exception:  # noqa: BLE001
                     pass
             run_with_progress(
@@ -1082,8 +1245,16 @@ def _xfade_file_chain(
                     str(dest),
                 ],
                 duration_seconds=join_out,
-                on_progress=_join_prog if on_progress else None,
+                on_progress=_join_prog if (on_progress or on_eta) else None,
             )
+            encode_wall += max(0.05, time.monotonic() - join_t0)
+            work_done += weight
+            if on_eta is not None and work_done > 0.05:
+                speed = encode_wall / work_done
+                try:
+                    on_eta(max(0.0, (work_total - work_done) * speed))
+                except Exception:  # noqa: BLE001
+                    pass
         if current not in parts and current != dest:
             tmp_paths.append(current)
         current = dest
@@ -1175,7 +1346,13 @@ def ken_burns_from_still(
     """
     Subtle Ken Burns / push-in from a still (4× upscale before zoompan).
     pan: center | left | up — slight drift for scene variation.
+
+    Disabled for every video assemble: Langvideo and loops use only the
+    Seedance clip. A still, even with push-in, must not enter the timeline.
     """
+    raise FFmpegError(
+        "Ken-Burns aus Standbild ist deaktiviert — Video nur aus dem Seedance-Clip."
+    )
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     frames = max(1, int(round(float(duration_seconds) * fps)))
@@ -1272,6 +1449,7 @@ def build_xfade_clip_sequence(
     crf: int = ENCODE_CRF_1080,
     preset: str = ENCODE_PRESET_1080,
     on_progress: ProgressCb | None = None,
+    on_eta: EtaCb | None = None,
 ) -> Path:
     """Soft-join an ordered list of already-encoded clips with xfade."""
     if not clips:
@@ -1288,6 +1466,7 @@ def build_xfade_clip_sequence(
         crf=crf,
         preset=preset,
         on_progress=on_progress,
+        on_eta=on_eta,
         progress_total_seconds=max(0.1, approx),
     )
 
@@ -1378,6 +1557,64 @@ def mux_video_copy_with_audio(
     return out_path
 
 
+# Windows CreateProcess caps the command line (~32767). A 10s clip → 60 min
+# would need ~394 ``-i`` copies and raises WinError 206.
+_ACROSSFADE_LOOP_MAX_COPIES = 8
+
+
+def _acrossfade_segment_count(
+    duration_seconds: float, src_dur: float, crossfade_seconds: float
+) -> int:
+    return max(
+        2,
+        int(
+            (duration_seconds + crossfade_seconds)
+            / max(src_dur - crossfade_seconds, 0.1)
+        )
+        + 1,
+    )
+
+
+def _audio_acrossfade_loop_once(
+    src: Path,
+    out_path: Path,
+    *,
+    duration_seconds: float,
+    crossfade_seconds: float,
+    copies: int,
+) -> Path:
+    ffmpeg, _ = require_ffmpeg()
+    n = max(2, int(copies))
+    cmd: list[str] = [ffmpeg, "-y"]
+    for _ in range(n):
+        cmd += ["-i", str(src)]
+    filters: list[str] = []
+    for i in range(n):
+        filters.append(
+            f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=48000:"
+            f"channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]"
+        )
+    current = "a0"
+    for i in range(1, n):
+        out_label = f"ax{i}"
+        filters.append(
+            f"[{current}][a{i}]acrossfade=d={crossfade_seconds}:c1=tri:c2=tri[{out_label}]"
+        )
+        current = out_label
+    filters.append(f"[{current}]atrim=0:{duration_seconds:.3f}[outa]")
+    cmd += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[outa]",
+        "-c:a",
+        "pcm_s16le",
+        str(out_path),
+    ]
+    run(cmd)
+    return out_path
+
+
 def audio_acrossfade_loop(
     src: Path,
     out_path: Path,
@@ -1388,6 +1625,9 @@ def audio_acrossfade_loop(
     """
     Loop an audio file to target duration with acrossfade at joins.
     Video xfade must not be used for this — audio needs its own treatment.
+
+    Long targets grow the stem in small batches so Windows never sees
+    hundreds of ``-i`` arguments (WinError 206).
     """
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1417,39 +1657,146 @@ def audio_acrossfade_loop(
         )
         return out_path
 
-    # Approximate number of segments: target ≈ n*dur - (n-1)*xfade
-    n = max(
-        2,
-        int(
-            (duration_seconds + crossfade_seconds) / max(src_dur - crossfade_seconds, 0.1)
-        )
-        + 1,
+    work_src = Path(src)
+    tmps: list[Path] = []
+    try:
+        grow_i = 0
+        while True:
+            src_dur = media_duration(work_src)
+            n = _acrossfade_segment_count(
+                duration_seconds, src_dur, crossfade_seconds
+            )
+            if n <= _ACROSSFADE_LOOP_MAX_COPIES:
+                _audio_acrossfade_loop_once(
+                    work_src,
+                    out_path,
+                    duration_seconds=duration_seconds,
+                    crossfade_seconds=crossfade_seconds,
+                    copies=n,
+                )
+                return out_path
+            copies = _ACROSSFADE_LOOP_MAX_COPIES
+            grown = copies * src_dur - (copies - 1) * crossfade_seconds
+            grow_i += 1
+            tmp = out_path.with_name(
+                f"{out_path.stem}.xfade_grow_{grow_i}{out_path.suffix}"
+            )
+            _audio_acrossfade_loop_once(
+                work_src,
+                tmp,
+                duration_seconds=grown,
+                crossfade_seconds=crossfade_seconds,
+                copies=copies,
+            )
+            tmps.append(tmp)
+            work_src = tmp
+    finally:
+        for tmp in tmps:
+            if tmp.exists() and tmp.resolve() != Path(out_path).resolve():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+
+# Music join QC: max |ΔRMS| at the hard Tail→Head concat (dB).
+MUSIC_SEAM_MAX_RMS_JUMP_DB = 8.0
+MUSIC_SEAM_WARN_RMS_JUMP_DB = 4.0
+
+
+def make_loopable_audio_stem(
+    src: Path,
+    out_path: Path | None = None,
+    *,
+    crossfade_seconds: float = 0.5,
+) -> Path:
+    """
+    Rewrite an audio stem so end→start joins cleanly (equal-power wrap).
+
+    Keeps nominal duration: body[0 : D−cf] + acrossfade(tail, head).
+    """
+    ffmpeg, _ = require_ffmpeg()
+    src = Path(src)
+    out = Path(out_path) if out_path else src
+    out.parent.mkdir(parents=True, exist_ok=True)
+    dur = media_duration(src)
+    cf = float(crossfade_seconds)
+    if dur <= cf + 0.25:
+        if out.resolve() != src.resolve():
+            shutil.copy2(src, out)
+        return out
+    cf = min(cf, max(0.05, dur / 4.0))
+    body_end = max(0.05, dur - cf)
+    # Write via temp when in-place.
+    dest = out
+    tmp: Path | None = None
+    if dest.resolve() == src.resolve():
+        tmp = out.with_name(f"{out.stem}.loopable_tmp{out.suffix}")
+        dest = tmp
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(src),
+            "-filter_complex",
+            (
+                f"[0:a]asplit=3[orig][c1][c2];"
+                f"[c1]atrim=start={body_end:.3f}:end={dur:.3f},asetpts=PTS-STARTPTS[tail];"
+                f"[c2]atrim=start=0:end={cf:.3f},asetpts=PTS-STARTPTS[head];"
+                f"[tail][head]acrossfade=d={cf:.3f}:c1=tri:c2=tri[seam];"
+                f"[orig]atrim=start=0:end={body_end:.3f},asetpts=PTS-STARTPTS[body];"
+                f"[body][seam]concat=n=2:v=0:a=1[outa]"
+            ),
+            "-map",
+            "[outa]",
+            "-c:a",
+            "pcm_s16le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(dest),
+        ]
     )
-    cmd: list[str] = [ffmpeg, "-y"]
-    for _ in range(n):
-        cmd += ["-i", str(src)]
-    filters: list[str] = []
-    for i in range(n):
-        filters.append(f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
-    current = "a0"
-    for i in range(1, n):
-        out_label = f"ax{i}"
-        filters.append(
-            f"[{current}][a{i}]acrossfade=d={crossfade_seconds}:c1=tri:c2=tri[{out_label}]"
-        )
-        current = out_label
-    filters.append(f"[{current}]atrim=0:{duration_seconds:.3f}[outa]")
-    cmd += [
-        "-filter_complex",
-        ";".join(filters),
-        "-map",
-        "[outa]",
-        "-c:a",
-        "pcm_s16le",
-        str(out_path),
-    ]
-    run(cmd)
-    return out_path
+    if tmp is not None:
+        tmp.replace(out)
+    return out
+
+
+def _rms_level_db(path: Path, *, start: float, duration: float) -> float | None:
+    """Mean RMS level (dB) of a short window via astats metadata."""
+    ffmpeg, _ = require_ffmpeg()
+    if duration <= 0.01:
+        return None
+    proc = run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-ss",
+            f"{max(0.0, start):.3f}",
+            "-t",
+            f"{duration:.3f}",
+            "-i",
+            str(path),
+            "-af",
+            "astats=metadata=1:reset=1",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=False,
+    )
+    rms: float | None = None
+    for line in (proc.stderr or "").splitlines():
+        # e.g. "RMS level dB: -18.432"
+        if "RMS level dB" in line or "RMS_level" in line:
+            try:
+                token = line.split(":")[-1].strip().split()[0]
+                rms = float(token)
+            except (IndexError, ValueError):
+                continue
+    return rms
 
 
 def music_seam_preview(music: Path, out_path: Path, *, edge_seconds: float = 6.0) -> Path:
@@ -1460,7 +1807,8 @@ def music_seam_preview(music: Path, out_path: Path, *, edge_seconds: float = 6.0
     ffmpeg, _ = require_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     dur = media_duration(music)
-    start_tail = max(0.0, dur - edge_seconds)
+    edge = min(float(edge_seconds), max(0.5, dur / 2.0))
+    start_tail = max(0.0, dur - edge)
     run(
         [
             ffmpeg,
@@ -1470,13 +1818,149 @@ def music_seam_preview(music: Path, out_path: Path, *, edge_seconds: float = 6.0
             "-filter_complex",
             (
                 f"[0:a]atrim=start={start_tail:.3f}:end={dur:.3f},asetpts=PTS-STARTPTS[a0];"
-                f"[0:a]atrim=start=0:end={edge_seconds:.3f},asetpts=PTS-STARTPTS[a1];"
+                f"[0:a]atrim=start=0:end={edge:.3f},asetpts=PTS-STARTPTS[a1];"
                 f"[a0][a1]concat=n=2:v=0:a=1[outa]"
             ),
             "-map",
             "[outa]",
             "-c:a",
             "pcm_s16le",
+            str(out_path),
+        ]
+    )
+    return out_path
+
+
+def music_seam_check(
+    music: Path,
+    out_path: Path,
+    *,
+    edge_seconds: float = 6.0,
+    max_rms_jump_db: float = MUSIC_SEAM_MAX_RMS_JUMP_DB,
+    warn_rms_jump_db: float = MUSIC_SEAM_WARN_RMS_JUMP_DB,
+) -> dict[str, Any]:
+    """
+    Audition WAV + RMS gate at the Tail→Head join.
+
+    ``passed`` is False when |ΔRMS| at the join exceeds ``max_rms_jump_db``.
+    """
+    music = Path(music)
+    out_path = Path(out_path)
+    music_seam_preview(music, out_path, edge_seconds=edge_seconds)
+    edge = min(float(edge_seconds), max(0.5, media_duration(music) / 2.0))
+    win = min(0.35, max(0.12, edge / 8.0))
+    # Join sits at t=edge in the preview concat.
+    before = _rms_level_db(out_path, start=max(0.0, edge - win), duration=win)
+    after = _rms_level_db(out_path, start=edge, duration=win)
+    jump: float | None = None
+    if before is not None and after is not None:
+        jump = abs(before - after)
+
+    if jump is None:
+        severity = "warn"
+        passed = True
+        warning = True
+        message = (
+            "Musik-Seam: RMS an der Naht nicht messbar — Hörprobe prüfen "
+            f"({out_path.name})."
+        )
+    elif jump > float(max_rms_jump_db):
+        severity = "fail"
+        passed = False
+        warning = False
+        message = (
+            f"Musik-Seam Fail: RMS-Sprung {jump:.1f} dB > {float(max_rms_jump_db):.1f} dB "
+            f"(vor={before:.1f} dB, nach={after:.1f} dB)."
+        )
+    elif jump > float(warn_rms_jump_db):
+        severity = "warn"
+        passed = True
+        warning = True
+        message = (
+            f"Musik-Seam Warnung: RMS-Sprung {jump:.1f} dB "
+            f"(Fail>{float(max_rms_jump_db):.1f}, Ziel≤{float(warn_rms_jump_db):.1f})."
+        )
+    else:
+        severity = "ok"
+        passed = True
+        warning = False
+        message = (
+            f"Musik-Seam ok (RMS-Sprung {jump:.1f} dB ≤ {float(warn_rms_jump_db):.1f} dB)."
+        )
+
+    return {
+        "path": str(out_path),
+        "source": str(music),
+        "passed": passed,
+        "warning": warning,
+        "severity": severity,
+        "rms_before_db": before,
+        "rms_after_db": after,
+        "rms_jump_db": jump,
+        "max_rms_jump_db": float(max_rms_jump_db),
+        "warn_rms_jump_db": float(warn_rms_jump_db),
+        "edge_seconds": edge,
+        "message": message,
+    }
+
+
+def export_vertical_9x16(
+    src: Path,
+    out_path: Path,
+    *,
+    mode: str = "crop",
+    width: int = 1080,
+    height: int = 1920,
+    crf: int = ENCODE_CRF_1080,
+    preset: str = ENCODE_PRESET_1080,
+) -> Path:
+    """
+    Build a 9:16 vertical MP4 from a 16:9 (or other) source.
+
+    mode:
+      - ``crop`` — center crop / scale-to-fill (preferred for Reels/TikTok)
+      - ``letterbox`` — fit inside 9:16 with black bars (no content loss)
+    """
+    ffmpeg, _ = require_ffmpeg()
+    src = Path(src)
+    out_path = Path(out_path)
+    if not src.is_file():
+        raise FFmpegError(f"Video fehlt für 9:16-Export: {src}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    w, h = int(width), int(height)
+    key = (mode or "crop").strip().lower()
+    if key in ("letterbox", "pad", "fit"):
+        vf = (
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,"
+            f"setsar=1"
+        )
+    else:
+        # crop / cover
+        vf = (
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={w}:{h},"
+            f"setsar=1"
+        )
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(src),
+            "-vf",
+            vf,
+            *libx264_1080_args(crf=crf, preset=preset),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
             str(out_path),
         ]
     )

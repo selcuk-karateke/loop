@@ -198,6 +198,7 @@ export const WIZARD_ENDPOINTS = cfg.endpoints as {
   publishTarget: string;
   publishTargetApprove: string;
   jobs: string;
+  jobsCancel: string;
 };
 
 export type WizardEndpoint = keyof typeof WIZARD_ENDPOINTS;

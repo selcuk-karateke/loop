@@ -2,8 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import {
   activePhaseIndex,
   formatElapsed,
+  formatProgressPercent,
+  formatSectionPercent,
   jobPhasesFor,
+  phaseCardStats,
   type ActivityState,
+  type ProgressSectionEtas,
+  type ProgressSections,
 } from "./api";
 
 export type JobProgressProps = {
@@ -21,6 +26,13 @@ export type JobProgressProps = {
     startedAt?: number | null;
     onAbort?: () => void;
   } | null;
+  /** Cancel any active activity job (Seedance, scenes, …). */
+  onCancelJob?: () => void;
+  /** Section percents — mapped onto job-specific phase cards. */
+  progressSections?: ProgressSections | null;
+  progressSectionEtas?: ProgressSectionEtas | null;
+  /** Drifted overall remaining seconds (for the active phase card). */
+  etaSeconds?: number | null;
   /** Local error with optional step context (from App). */
   error?: string | null;
   errorStep?: string | null;
@@ -39,10 +51,19 @@ function useNow(active: boolean, intervalMs = 1000): number {
   return now;
 }
 
+function formatPhaseRemain(seconds: number | null | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "—";
+  return formatElapsed(Math.max(0, seconds) * 1000);
+}
+
 export function JobProgressPanel({
   activity,
   pendingAction,
   fullJob,
+  onCancelJob,
+  progressSections = null,
+  progressSectionEtas = null,
+  etaSeconds = null,
   error,
   errorStep,
   errorElapsedMs,
@@ -92,6 +113,26 @@ export function JobProgressPanel({
         elapsedMs: elapsedMs ?? 0,
       })
     : -1;
+  const sections =
+    progressSections ?? activity.progressSections;
+  const sectionEtas =
+    progressSectionEtas ?? activity.progressSectionEtas;
+  const cardEta =
+    typeof etaSeconds === "number" && Number.isFinite(etaSeconds)
+      ? etaSeconds
+      : activity.etaSeconds;
+  const cardStats = busy
+    ? phaseCardStats(phases.length, {
+        sections,
+        sectionEtas,
+        percent: percent ?? null,
+        etaSeconds: cardEta,
+        phaseIdx,
+        useUploadSections: /youtube|upload|publish/.test(
+          (kindOrLabel || "").toLowerCase(),
+        ),
+      })
+    : [];
 
   const showError = Boolean(error);
   if (!busy && !showError) return null;
@@ -189,7 +230,7 @@ export function JobProgressPanel({
           </p>
           {determinate ? (
             <p className="mt-1 font-display text-2xl text-glow">
-              {Math.round(percent!)}%
+              {formatProgressPercent(percent!)}
             </p>
           ) : null}
         </div>
@@ -199,7 +240,9 @@ export function JobProgressPanel({
         className="job-progress-track"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={determinate ? Math.round(percent!) : undefined}
+        aria-valuenow={
+          determinate ? Math.round(percent! * 10) / 10 : undefined
+        }
       >
         {determinate ? (
           <i
@@ -215,28 +258,48 @@ export function JobProgressPanel({
         {phases.map((phase, i) => {
           const done = phaseIdx > i;
           const current = phaseIdx === i;
+          const stats = cardStats[i];
           return (
             <li
               key={phase.id}
               className={`job-phase ${
                 done ? "is-done" : current ? "is-current" : "is-pending"
               }`}
+              data-testid={`job-phase-${phase.id}`}
             >
               <span className="job-phase-mark" aria-hidden>
                 {done ? "✓" : current ? "●" : "○"}
               </span>
-              <span>{phase.label}</span>
+              <div className="job-phase-body min-w-0 flex-1">
+                <span className="job-phase-label">{phase.label}</span>
+                {stats ? (
+                  <span
+                    className="job-phase-meta"
+                    data-testid={`job-phase-meta-${phase.id}`}
+                  >
+                    <span className="tabular-nums">
+                      {formatSectionPercent(stats.percent)}
+                    </span>
+                    <span className="tabular-nums text-ash">
+                      {formatPhaseRemain(stats.etaSeconds)}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
             </li>
           );
         })}
       </ol>
 
-      {fullBusy && fullJob?.onAbort ? (
+      {(fullBusy && fullJob?.onAbort) || (busy && onCancelJob) ? (
         <div className="mt-3 flex justify-end">
           <button
             type="button"
-            data-testid="full-job-abort"
-            onClick={fullJob.onAbort}
+            data-testid="job-abort"
+            onClick={() => {
+              if (fullBusy && fullJob?.onAbort) fullJob.onAbort();
+              else onCancelJob?.();
+            }}
             className="rounded-md border border-mist/30 bg-ink/40 px-4 py-2 text-sm text-mist hover:border-ember/60 hover:text-ember"
           >
             Abbrechen

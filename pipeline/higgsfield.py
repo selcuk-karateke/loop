@@ -15,6 +15,7 @@ import logging
 import mimetypes
 import os
 import re
+import shutil
 import time
 import uuid
 from collections.abc import Callable
@@ -31,17 +32,29 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.higgsfield.ai"
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
+# Seedance draft: first call plus retries only when the MCP connection drops.
+SEEDANCE_MCP_CONNECTION_ATTEMPTS = 3
 # How long to wait for an agent to drop meta/mcp_inbox/<kind>.result.json
-_DEFAULT_MCP_WAIT = {"scene": 300.0, "loop": 900.0, "thumbnail": 300.0}
+_DEFAULT_MCP_WAIT = {
+    "scene": 300.0,
+    "loop": 900.0,
+    "finalize": 900.0,
+    "thumbnail": 300.0,
+    "audio": 300.0,
+}
 _UUID_RE = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
 
+# MCP image model id (Open API has no Banana slug — scene path is MCP-first).
+DEFAULT_IMAGE_MODEL = "nano_banana_2_1"
+# Legacy HTTP-only aliases (Soul) — not used for the default scene path.
 IMAGE_MODEL_ALIASES = {
     "soul_cinematic": "higgsfield-ai/soul/standard",
     "soul_standard": "higgsfield-ai/soul/standard",
     "soul_v2": "higgsfield-ai/soul/v2/standard",
+    "nano_banana_2_1": "nano_banana_2_1",
 }
 
 VIDEO_MODEL_ALIASES = {
@@ -155,14 +168,49 @@ def mcp_available() -> bool:
     return True
 
 
+_MCP_TOOL_CACHE: set[str] | None = None
+
+
+def clear_mcp_tool_cache() -> None:
+    global _MCP_TOOL_CACHE
+    _MCP_TOOL_CACHE = None
+
+
+def mcp_tool_names(*, force_refresh: bool = False) -> set[str]:
+    """
+    List tool names from Higgsfield MCP (tools/list).
+    Requires MCP bearer; caches for the process lifetime.
+    """
+    global _MCP_TOOL_CACHE
+    load_project_env()
+    if _MCP_TOOL_CACHE is not None and not force_refresh:
+        return set(_MCP_TOOL_CACHE)
+    bearer = mcp_bearer()
+    if not bearer:
+        _MCP_TOOL_CACHE = set()
+        return set()
+    try:
+        client = McpHttpClient(MCP_URL, bearer=bearer)
+        client.initialize()
+        names = client.list_tool_names()
+        _MCP_TOOL_CACHE = set(names)
+        return set(names)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("MCP tools/list fehlgeschlagen: %s", exc)
+        _MCP_TOOL_CACHE = set()
+        return set()
+
+
 def seed_audio_available() -> bool:
     """
-    True when Higgsfield Seed Audio can be invoked through the Loop MCP/HTTP path.
-
-    Catalog lists Seed Audio 1.0, but this client's MCP executor only wires
-    scene / Seedance / thumbnail — no seed_audio tool yet. Keep False until wired.
+    True when Higgsfield Seed Audio can run via Loop's MCP client
+    (``generate_audio`` tool present after initialize).
     """
-    return False
+    load_project_env()
+    if not mcp_bearer():
+        return False
+    tools = mcp_tool_names()
+    return "generate_audio" in tools
 
 
 def mcp_wait_seconds(kind: str) -> float:
@@ -406,8 +454,37 @@ def _video_url_from_status(result: dict[str, Any]) -> str:
 
 
 def resolve_image_model(theme: Theme) -> str:
-    alias = theme.image_model
+    """MCP / logical image model id (default Nano Banana 2.1)."""
+    alias = (theme.image_model or DEFAULT_IMAGE_MODEL).strip() or DEFAULT_IMAGE_MODEL
     return IMAGE_MODEL_ALIASES.get(alias, alias)
+
+
+def mcp_image_model_id(theme: Theme | None = None, *, model: str | None = None) -> str:
+    """Model id passed to MCP generate_image (Nano Banana 2.1; Soul remapped away)."""
+    raw = (model or (theme.image_model if theme else None) or DEFAULT_IMAGE_MODEL).strip()
+    mid = (raw or DEFAULT_IMAGE_MODEL).strip() or DEFAULT_IMAGE_MODEL
+    # Legacy Soul must not run for Loop stills — wrong look vs. scene prompt.
+    if mid.startswith("soul") or mid in {"soul_cinematic", "soul_standard"}:
+        return DEFAULT_IMAGE_MODEL
+    return mid
+
+
+def mcp_check_resolution(resolution: str | None, *, model: str) -> str:
+    """
+    Banana MCP accepts 1k/2k/4k. Default scene stills use 4k.
+    """
+    res = (resolution or SCENE_OPTION_RESOLUTION).strip() or SCENE_OPTION_RESOLUTION
+    mid = (model or "").lower()
+    if mid.startswith("nano_banana"):
+        low = res.lower()
+        if low in {"4k", "2160p"}:
+            return "4k"
+        if low in {"1080p", "2k"}:
+            return "2k"
+        if low in {"480p", "540p", "720p", "1k"}:
+            return "1k"
+        return "4k"
+    return res
 
 
 def resolve_video_model(theme: Theme) -> str:
@@ -550,10 +627,114 @@ def _first_uuid(text: str) -> str | None:
 def _first_media_url(text: str) -> str | None:
     for m in _URL_RE.finditer(text or ""):
         url = m.group(0).rstrip(").,;\"'")
-        if any(ext in url.lower() for ext in (".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm")):
+        if any(
+            ext in url.lower()
+            for ext in (
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".webp",
+                ".mp4",
+                ".webm",
+                ".wav",
+                ".mp3",
+            )
+        ):
             return url
         if "cloudfront.net" in url or "higgsfield" in url:
             return url
+    return None
+
+
+def _iter_json_objects(text: str) -> list[dict[str, Any]]:
+    """Best-effort JSON object scrape from MCP tool text."""
+    out: list[dict[str, Any]] = []
+    raw = text or ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            data = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            out.append(data)
+    # Whole-text fallback (single blob)
+    start = raw.find("{")
+    while start >= 0:
+        depth = 0
+        for i in range(start, len(raw)):
+            ch = raw[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    chunk = raw[start : i + 1]
+                    try:
+                        data = json.loads(chunk)
+                    except json.JSONDecodeError:
+                        break
+                    if isinstance(data, dict) and data not in out:
+                        out.append(data)
+                    break
+        start = raw.find("{", start + 1)
+    return out
+
+
+def _mcp_job_status_from_text(text: str, job_id: str) -> str | None:
+    """Extract per-job status from jobs_wait text (JSON or CSV row)."""
+    jid = (job_id or "").lower()
+    if not jid:
+        return None
+    for blob in _iter_json_objects(text):
+        jobs = blob.get("jobs")
+        if not isinstance(jobs, list):
+            continue
+        for row in jobs:
+            if not isinstance(row, dict):
+                continue
+            rid = str(row.get("job_id") or "").lower()
+            if rid == jid or (rid and rid in jid) or (jid and jid in rid):
+                st = str(row.get("status") or "").strip().lower()
+                if st:
+                    return st
+    for line in (text or "").splitlines():
+        if jid not in line.lower():
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 3 and jid in parts[1].lower():
+            st = parts[2].strip().lower()
+            if st in TERMINAL or st in {"queued", "in_progress", "pending"}:
+                return st
+    return None
+
+
+def _mcp_job_error_from_text(text: str, job_id: str) -> str | None:
+    jid = (job_id or "").lower()
+    for blob in _iter_json_objects(text):
+        jobs = blob.get("jobs")
+        if not isinstance(jobs, list):
+            continue
+        for row in jobs:
+            if not isinstance(row, dict):
+                continue
+            rid = str(row.get("job_id") or "").lower()
+            if rid != jid and not (rid and jid and (rid in jid or jid in rid)):
+                continue
+            err = row.get("error") or row.get("message")
+            if err:
+                return str(err).strip()
+    # CSV row: index,job_id,status,type,model,short_id,error...
+    for line in (text or "").splitlines():
+        if jid not in line.lower():
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 7 and jid in parts[1].lower():
+            err = ",".join(parts[6:]).strip()
+            if err:
+                return err
     return None
 
 
@@ -660,6 +841,26 @@ class McpHttpClient:
         msg = self._decode_response(status, headers, body)
         return msg.get("result")
 
+    def list_tool_names(self) -> list[str]:
+        """Return MCP tool names from ``tools/list`` (after initialize)."""
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._next_id(),
+            "method": "tools/list",
+            "params": {},
+        }
+        status, headers, body = self._post(payload, timeout=60.0)
+        msg = self._decode_response(status, headers, body)
+        result = msg.get("result") or {}
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            return []
+        names: list[str] = []
+        for tool in tools:
+            if isinstance(tool, dict) and tool.get("name"):
+                names.append(str(tool["name"]))
+        return names
+
     def wait_job(
         self,
         job_id: str,
@@ -667,7 +868,11 @@ class McpHttpClient:
         timeout_seconds: float,
         poll_window: int = 15,
     ) -> dict[str, Any]:
-        """Poll jobs_wait until terminal or timeout."""
+        """Poll jobs_wait until terminal or timeout.
+
+        ``nsfw`` / ``failed`` / cancel end immediately — do not wait out the
+        full timeout (summary text often contains ``completed: 0``).
+        """
         deadline = time.monotonic() + timeout_seconds
         last_text = ""
         while time.monotonic() < deadline:
@@ -683,23 +888,34 @@ class McpHttpClient:
             text = _tool_result_text(result)
             last_text = text
             low = text.lower()
-            if "failed" in low and job_id.lower() in low and "completed" not in low:
-                raise HiggsfieldError(f"MCP-Job {job_id} failed: {text[:500]}")
+            st = _mcp_job_status_from_text(text, job_id)
+            if st in TERMINAL and st != "completed":
+                err = _mcp_job_error_from_text(text, job_id) or text[:400]
+                raise HiggsfieldError(f"MCP-Job {job_id} {st}: {err}")
             url = _first_media_url(text)
-            terminal = (
-                "completed" in low
-                or "all_terminal: true" in low
-                or '"status": "completed"' in low
+            all_terminal = (
+                "all_terminal: true" in low
+                or "all_terminal:true" in low.replace(" ", "")
+            )
+            completed = st == "completed" or (
+                '"status": "completed"' in low
                 or "status:completed" in low.replace(" ", "")
             )
-            if "in_progress" in low and not terminal:
+            if "in_progress" in low and not all_terminal and not completed:
                 time.sleep(2.0)
                 continue
-            if url and terminal:
+            if url and (completed or all_terminal or "failed" not in low):
+                if all_terminal and st in TERMINAL and st != "completed":
+                    err = _mcp_job_error_from_text(text, job_id) or text[:400]
+                    raise HiggsfieldError(f"MCP-Job {job_id} {st}: {err}")
                 return {"job_id": job_id, "result_url": url, "raw_text": text}
-            if url and "failed" not in low:
-                # Some payloads only return the URL once done
-                return {"job_id": job_id, "result_url": url, "raw_text": text}
+            if all_terminal and not url:
+                err = _mcp_job_error_from_text(text, job_id) or text[:400]
+                raise HiggsfieldError(
+                    f"MCP-Job {job_id} terminal ohne Ergebnis"
+                    + (f" ({st})" if st else "")
+                    + f": {err}"
+                )
             time.sleep(2.0)
         raise McpUnavailable(
             f"MCP-Job {job_id} Timeout nach {timeout_seconds:.0f}s. "
@@ -756,6 +972,128 @@ def _mcp_upload_local_image(client: McpHttpClient, path: Path) -> str:
     return media_id
 
 
+def is_mcp_connection_drop(exc: BaseException) -> bool:
+    """True for transport drops. Job failure and auth errors stay terminal."""
+    if isinstance(exc, HiggsfieldError):
+        return False
+    if isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError)):
+        return True
+    text = str(exc).lower()
+    if "mcp-job" in text or "nsfw" in text or "401" in text:
+        return False
+    needles = (
+        "connection reset",
+        "connection aborted",
+        "connection refused",
+        "forcibly closed",
+        "10054",
+        "10053",
+        "broken pipe",
+        "remoteprotocol",
+        "server disconnected",
+        "timed out",
+        "timeout",
+        "eof occurred",
+    )
+    return any(token in text for token in needles)
+
+
+def _seedance_job_id_path(payload: dict[str, Any]) -> Path | None:
+    save_as = str(payload.get("save_as") or "").strip()
+    if not save_as:
+        return None
+    return Path(save_as).parent.parent / "meta" / "seedance_draft_request_id.txt"
+
+
+def _seedance_job_id_from_payload(payload: dict[str, Any]) -> str:
+    path = _seedance_job_id_path(payload)
+    if path is None or not path.is_file():
+        return ""
+    raw = path.read_text(encoding="utf-8").strip()
+    return _first_uuid(raw) or ""
+
+
+def _persist_seedance_job_id(payload: dict[str, Any], job_id: str) -> None:
+    path = _seedance_job_id_path(payload)
+    if path is None or not job_id:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(job_id + "\n", encoding="utf-8")
+
+
+def _mcp_client() -> McpHttpClient:
+    bearer = mcp_bearer()
+    if not bearer:
+        raise McpUnavailable(
+            "Kein HIGGSFIELD_MCP_BEARER — MCP-HTTP übersprungen, Inbox-Fallback."
+        )
+    client = McpHttpClient(MCP_URL, bearer=bearer)
+    client.initialize()
+    return client
+
+
+def _submit_seedance_draft(
+    client: McpHttpClient, args: dict[str, Any], payload: dict[str, Any]
+) -> str:
+    last: BaseException | None = None
+    for attempt in range(1, SEEDANCE_MCP_CONNECTION_ATTEMPTS + 1):
+        try:
+            submitted = client.call_tool("generate_video", args, timeout=180.0)
+            text = _tool_result_text(submitted)
+            job_id = _first_uuid(text)
+            if not job_id:
+                raise McpUnavailable(f"generate_video ohne job_id: {text[:400]}")
+            _persist_seedance_job_id(payload, job_id)
+            return job_id
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if not is_mcp_connection_drop(exc) or attempt >= SEEDANCE_MCP_CONNECTION_ATTEMPTS:
+                raise
+            logger.warning(
+                "Seedance MCP submit drop %s/%s: %s",
+                attempt,
+                SEEDANCE_MCP_CONNECTION_ATTEMPTS,
+                exc,
+            )
+            client = _mcp_client()
+    raise McpUnavailable(f"Seedance-MCP submit fehlgeschlagen: {last}")
+
+
+def _wait_seedance_job(
+    client: McpHttpClient, job_id: str, wait_s: float
+) -> dict[str, Any]:
+    last: BaseException | None = None
+    for attempt in range(1, SEEDANCE_MCP_CONNECTION_ATTEMPTS + 1):
+        try:
+            return client.wait_job(job_id, timeout_seconds=wait_s)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if not is_mcp_connection_drop(exc) or attempt >= SEEDANCE_MCP_CONNECTION_ATTEMPTS:
+                raise
+            logger.warning(
+                "Seedance MCP wait drop %s/%s job=%s: %s",
+                attempt,
+                SEEDANCE_MCP_CONNECTION_ATTEMPTS,
+                job_id,
+                exc,
+            )
+            client = _mcp_client()
+    raise McpUnavailable(f"Seedance-MCP wait fehlgeschlagen: {last}")
+
+
+def _resume_seedance_wait(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    client = _mcp_client()
+    wait_s = mcp_wait_seconds("loop")
+    done = _wait_seedance_job(client, job_id, wait_s)
+    return {
+        "request_id": job_id,
+        "job_id": job_id,
+        "result_url": done.get("result_url"),
+        "transport": "mcp_http",
+        "model": payload.get("model") or "seedance_2_5",
+    }
+
+
 def _default_mcp_http_executor(
     kind: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -773,25 +1111,25 @@ def _default_mcp_http_executor(
     wait_s = mcp_wait_seconds(kind if kind in _DEFAULT_MCP_WAIT else "scene")
 
     if kind == "scene" or str(kind).startswith("scene"):
+        model_id = mcp_image_model_id(model=str(payload.get("model") or ""))
         args = {
             "params": {
-                "model": payload.get("model") or "soul_cinematic",
+                "model": model_id,
                 "prompt": payload.get("prompt") or "",
                 "aspect_ratio": payload.get("aspect_ratio") or "16:9",
                 "count": 1,
             },
-            "context": "Loop pipeline scene still via MCP HTTP",
+            "context": "Loop pipeline scene still via MCP HTTP (Nano Banana 2.1)",
         }
-        # Higher tiers cost more credits — only set when explicitly requested.
-        # Default choice-step uses 720p without quality bump (cheaper base).
         quality = payload.get("quality")
         resolution = payload.get("resolution")
+        mapped = mcp_check_resolution(
+            str(resolution) if resolution is not None else None, model=model_id
+        )
         if quality and str(quality) in {"1.5k", "2k"}:
             args["params"]["quality"] = str(quality)
-        elif resolution and str(resolution) in {"1.5k", "2k"}:
-            args["params"]["quality"] = str(resolution)
-        elif resolution and str(resolution) in {"480p", "540p", "720p"}:
-            args["params"]["resolution"] = str(resolution)
+        elif mapped:
+            args["params"]["resolution"] = mapped
         seed = payload.get("seed")
         if seed is not None:
             try:
@@ -812,19 +1150,39 @@ def _default_mcp_http_executor(
             "model": args["params"]["model"],
         }
 
-    if kind in ("loop", "seedance", "thumbnail"):
-        if kind == "thumbnail":
-            # Thumbnail still via image model
-            args = {
+    if kind in ("loop", "seedance", "thumbnail", "finalize"):
+        if kind == "thumbnail" or str(kind).startswith("thumbnail"):
+            # YouTube thumb via Banana (+ optional scene still as reference).
+            model_id = str(payload.get("model") or DEFAULT_IMAGE_MODEL)
+            args: dict[str, Any] = {
                 "params": {
-                    "model": payload.get("model") or "soul_cinematic",
+                    "model": model_id,
                     "prompt": payload.get("prompt") or "",
                     "aspect_ratio": payload.get("aspect_ratio") or "16:9",
                     "count": 1,
                 },
-                "context": "Loop pipeline thumbnail via MCP HTTP",
+                "context": "Loop pipeline YouTube thumbnail via MCP",
             }
-            submitted = client.call_tool("generate_image", args, timeout=120.0)
+            resolution = payload.get("resolution")
+            mapped = mcp_check_resolution(
+                str(resolution) if resolution is not None else "2k",
+                model=model_id,
+            )
+            if mapped:
+                args["params"]["resolution"] = mapped
+            seed = payload.get("seed")
+            if seed is not None:
+                try:
+                    args["params"]["seed"] = int(seed)
+                except (TypeError, ValueError):
+                    pass
+            scene_path = payload.get("scene_path")
+            if scene_path and Path(str(scene_path)).is_file():
+                media_id = _mcp_upload_local_image(client, Path(str(scene_path)))
+                args["params"]["medias"] = [
+                    {"value": media_id, "role": "image"},
+                ]
+            submitted = client.call_tool("generate_image", args, timeout=180.0)
             text = _tool_result_text(submitted)
             job_id = _first_uuid(text)
             if not job_id:
@@ -835,6 +1193,39 @@ def _default_mcp_http_executor(
                 "job_id": job_id,
                 "result_url": done.get("result_url"),
                 "transport": "mcp_http",
+                "model": model_id,
+            }
+
+        # Finalize existing 480p draft → 1080p (or 4k) via draft_job_id.
+        draft_job_id = str(payload.get("draft_job_id") or "").strip()
+        if kind == "finalize" or draft_job_id:
+            if not draft_job_id:
+                raise McpUnavailable("finalize braucht draft_job_id")
+            fin_res = str(payload.get("resolution") or "1080p").strip() or "1080p"
+            args = {
+                "params": {
+                    "model": payload.get("model") or "seedance_2_5",
+                    "draft_job_id": draft_job_id,
+                    "resolution": fin_res,
+                    "draft": False,
+                    "generate_audio": bool(payload.get("generate_audio", True)),
+                },
+                "context": "Loop pipeline Seedance finalize-draft via MCP",
+            }
+            submitted = client.call_tool("generate_video", args, timeout=180.0)
+            text = _tool_result_text(submitted)
+            job_id = _first_uuid(text)
+            if not job_id:
+                raise McpUnavailable(
+                    f"generate_video finalize ohne job_id: {text[:400]}"
+                )
+            done = client.wait_job(job_id, timeout_seconds=wait_s)
+            return {
+                "request_id": job_id,
+                "job_id": job_id,
+                "result_url": done.get("result_url"),
+                "transport": "mcp_http",
+                "model": args["params"]["model"],
             }
 
         medias: list[dict[str, str]] = []
@@ -849,7 +1240,7 @@ def _default_mcp_http_executor(
                 "mode": payload.get("mode") or "omni_reference",
                 "prompt": payload.get("prompt") or "",
                 "aspect_ratio": payload.get("aspect_ratio") or "16:9",
-                "duration": int(payload.get("duration") or 5),
+                "duration": int(payload.get("duration") or 10),
                 "draft": bool(payload.get("draft", True)),
                 "generate_audio": bool(payload.get("generate_audio", True)),
             },
@@ -857,11 +1248,44 @@ def _default_mcp_http_executor(
         }
         if medias:
             args["params"]["medias"] = medias
-        submitted = client.call_tool("generate_video", args, timeout=180.0)
+        job_id = _seedance_job_id_from_payload(payload)
+        if not job_id:
+            job_id = _submit_seedance_draft(client, args, payload)
+        done = _wait_seedance_job(client, job_id, wait_s)
+        return {
+            "request_id": job_id,
+            "job_id": job_id,
+            "result_url": done.get("result_url"),
+            "transport": "mcp_http",
+            "model": args["params"]["model"],
+        }
+
+    if kind in ("audio", "seed_audio"):
+        # MCP generate_audio — Seed Audio 1.0 (ambience / SFX / TTS).
+        prompt = str(payload.get("prompt") or "").strip()
+        if not prompt:
+            raise McpUnavailable("generate_audio braucht einen Prompt")
+        args = {
+            "params": {
+                "model": payload.get("model") or "seed_audio",
+                "prompt": prompt,
+                "format": payload.get("format") or "wav",
+            },
+            "context": payload.get("context")
+            or "Loop pipeline Seed Audio via MCP generate_audio",
+        }
+        sample_rate = payload.get("sample_rate")
+        if sample_rate is not None:
+            try:
+                args["params"]["sample_rate"] = int(sample_rate)
+            except (TypeError, ValueError):
+                pass
+        wait_s = mcp_wait_seconds("audio")
+        submitted = client.call_tool("generate_audio", args, timeout=120.0)
         text = _tool_result_text(submitted)
         job_id = _first_uuid(text)
         if not job_id:
-            raise McpUnavailable(f"generate_video ohne job_id: {text[:400]}")
+            raise McpUnavailable(f"generate_audio ohne job_id: {text[:400]}")
         done = client.wait_job(job_id, timeout_seconds=wait_s)
         return {
             "request_id": job_id,
@@ -902,8 +1326,13 @@ def _apply_executor_result(
 def _poll_mcp_inbox(
     run_dir: Path, kind: str, out: Path, *, wait_s: float
 ) -> dict[str, Any]:
+    from .job_runtime import JobCancelled, _active_job_id, is_job_cancelled
+
+    job_id = _active_job_id()
     deadline = time.time() + wait_s
     while time.time() < deadline:
+        if job_id and is_job_cancelled(job_id):
+            raise JobCancelled("Abgebrochen")
         claimed = _claim_mcp_inbox(run_dir, kind, out)
         if claimed:
             return claimed
@@ -991,6 +1420,26 @@ def _invoke_mcp(
                 exc,
             )
 
+    # Seedance draft: a drop must not fall into a silent inbox wait.
+    # A saved job UUID means Higgsfield registered the request — resume wait only.
+    if kind in ("loop", "seedance") and http_errors:
+        saved = _seedance_job_id_from_payload(payload)
+        if saved:
+            try:
+                resumed = _resume_seedance_wait(saved, payload)
+                applied = _apply_executor_result(resumed, out)
+                return applied
+            except Exception as exc:  # noqa: BLE001
+                raise McpUnavailable(
+                    "Seedance-MCP-Verbindung abgebrochen nach Job-Registrierung "
+                    f"{saved}. Kein Inbox-Warten. {exc}"
+                ) from exc
+        raise McpUnavailable(
+            "Seedance-MCP-Verbindung abgebrochen, bevor Higgsfield eine Job-UUID "
+            "geliefert hat. Request ist nicht registriert. "
+            + " | ".join(http_errors)
+        )
+
     # Fallback: agent / Cursor fills inbox while we poll
     try:
         return _poll_mcp_inbox(run_dir, key, out, wait_s=wait_s)
@@ -1005,30 +1454,53 @@ def _invoke_mcp(
         raise McpUnavailable(detail) from exc
 
 
-# Choice-step stills: 720p = 1 MCP credit / cheaper HTTP than 1080p (see docs/cost-mcp-vs-api.md).
-SCENE_OPTION_RESOLUTION = "720p"
+# Scene stills: Nano Banana 2.1 ×3 variants at 4K (MCP: 1k|2k|4k).
+SCENE_OPTION_RESOLUTION = "4k"
+SCENE_OPTION_COUNT = 3
 
-# Distinct framing/light cues + seeds so three real options are not identical.
-# prompt_lead is prepended (models weight the start); seed diversifies sampling.
+# Distinct framing cues + seeds (niche-agnostic — style from niches.image_style).
 SCENE_OPTION_VARIANTS: tuple[tuple[str, str, int], ...] = (
     (
-        "Warm Amber",
-        "VARIATION A (verbindlich, visuell anders): wärmeres bernsteinfarbenes Kaminlicht, "
-        "engerer Ausschnitt auf den Herd, weniger Fensterfläche, mehr sichtbare Flammenbewegung "
-        "als Anker. ",
+        "Warm Close",
+        "VARIATION A (verbindlich, visuell anders): wärmeres Licht, engerer Ausschnitt "
+        "auf das Ankerobjekt, weniger Randfläche. ",
         10421,
     ),
     (
-        "Cooler Night",
-        "VARIATION B (verbindlich, visuell anders): kühlere blaue Nachtstimmung, "
-        "weiterer Bildausschnitt, ruhigere Komposition — ohne Regen und ohne Glas. ",
+        "Wide Cool",
+        "VARIATION B (verbindlich, visuell anders): kühlere Stimmung, weiterer Bildausschnitt, "
+        "ruhigere Komposition. ",
         20422,
     ),
     (
-        "Closer Fire",
-        "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Feuers als alleiniger "
-        "Anker, Fensterregen nur weich im Hintergrund, Glut und Funken im Vordergrund. ",
+        "Anchor Focus",
+        "VARIATION C (verbindlich, visuell anders): Nahaufnahme des Ankerobjekts, "
+        "Umgebung weich im Hintergrund. ",
         30423,
+    ),
+)
+
+# YouTube thumbnails: Banana 2.1 ×3 from scene still (2k — punchy, cheaper than 4k).
+THUMBNAIL_RESOLUTION = "2k"
+THUMBNAIL_OPTION_COUNT = 3
+THUMBNAIL_OPTION_VARIANTS: tuple[tuple[str, str, int], ...] = (
+    (
+        "A · Warm Punch",
+        "VARIATION A (verbindlich, YouTube-Thumb): warmer glow, tight crop on the anchor, "
+        "bold readable mood, little empty margin, clickable sleep-thumbnail punch. ",
+        41421,
+    ),
+    (
+        "B · Cool Depth",
+        "VARIATION B (verbindlich, YouTube-Thumb): cooler depth, richer shadows, "
+        "clear single focal point, calmer palette without neon. ",
+        51422,
+    ),
+    (
+        "C · Anchor Close",
+        "VARIATION C (verbindlich, YouTube-Thumb): extreme close on the anchor object, "
+        "soft background, maximum subject readability at mobile size. ",
+        61423,
     ),
 )
 
@@ -1045,13 +1517,17 @@ def generate_scene_still(
     resolution: str | None = None,
     seed: int | None = None,
     inbox_key: str | None = None,
+    model: str | None = None,
 ) -> Path:
-    """Generate or reuse a scene still — MCP first, then HTTP.
+    """Generate or reuse a scene still via MCP (Nano Banana 2.1 default).
 
-    Default out is raw/scene_still.png. Choice-step options pass distinct
-    out_path, prompt_prefix, seed, inbox_key and 720p resolution.
+    Default out is raw/scene_still.png. Choice-step passes distinct
+    out_path / prompt_prefix / seed / inbox_key at 4K.
     force=True skips reclaiming a prior inbox result (avoids identical copies).
+
+    Open HTTP has no Banana slug — scene generation does not fall back to Soul.
     """
+    del prefer_http  # Scene path is MCP-only (Banana).
     run_dir = Path(manifest.run_dir)
     out = Path(out_path) if out_path is not None else (run_dir / "raw" / "scene_still.png")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1069,106 +1545,454 @@ def generate_scene_still(
     if suffix:
         prompt = f"{prompt.rstrip()} {suffix}".strip()
     res = (resolution or SCENE_OPTION_RESOLUTION).strip() or SCENE_OPTION_RESOLUTION
-    http_model = resolve_image_model(theme)
+    mcp_model = mcp_image_model_id(theme, model=model)
+    mapped_res = mcp_check_resolution(res, model=mcp_model)
     slot = (inbox_key or "scene").strip() or "scene"
     mcp_payload: dict[str, Any] = {
-        "model": "soul_cinematic",
+        "model": mcp_model,
         "prompt": prompt,
         "aspect_ratio": "16:9",
-        "http_model": http_model,
-        "resolution": res,
+        "resolution": mapped_res,
+        "check_resolution": res,
         "save_as": str(out),
         "inbox_key": slot,
     }
-    http_payload: dict[str, Any] = {
-        "prompt": prompt,
-        "aspect_ratio": "16:9",
-        "resolution": res,
-        "batch_size": 1,
-        "enhance_prompt": True,
-    }
     if seed is not None:
         mcp_payload["seed"] = int(seed)
-        http_payload["seed"] = int(seed)
 
-    def via_mcp() -> Path:
-        # force → never reclaim stale scene.result.json into a new option path
-        result = _invoke_mcp(
-            "scene",
-            mcp_payload,
-            run_dir,
-            out,
-            allow_inbox_claim=not force,
-            inbox_key=slot,
-        )
-        request_id = str(result.get("request_id") or result.get("job_id") or "mcp-scene")
-        (run_dir / "meta" / "scene_request_id.txt").write_text(
-            request_id + "\n", encoding="utf-8"
-        )
-        manifest.jobs.append(
-            JobRecord(
-                job_id=request_id,
-                kind="scene",
-                model="soul_cinematic",
-                status="completed",
-                result_url=result.get("result_url"),
-                local_path=str(out),
-                prompt=prompt,
-            )
-        )
-        record_asset(
-            manifest,
-            path=out,
-            kind="scene",
-            source="higgsfield_mcp",
-            prompt=prompt,
-            model="soul_cinematic",
-            settings=mcp_payload,
-            inputs={},
-            request_id=request_id,
-        )
-        write_provenance_sidecar(manifest)
-        return out
-
-    def via_http() -> Path:
-        submitted = submit(http_model, http_payload)
-        request_id = str(submitted.get("request_id") or "")
-        if not request_id:
-            raise HiggsfieldError(f"Kein request_id: {submitted}")
-        (run_dir / "meta" / "scene_request_id.txt").write_text(
-            request_id + "\n", encoding="utf-8"
-        )
-        result = wait(request_id)
-        url = _image_url_from_status(result)
-        download_url(url, out)
-        manifest.jobs.append(
-            JobRecord(
-                job_id=request_id,
-                kind="scene",
-                model=http_model,
-                status="completed",
-                result_url=url,
-                local_path=str(out),
-                prompt=prompt,
-            )
-        )
-        record_asset(
-            manifest,
-            path=out,
-            kind="scene",
-            source="higgsfield_http",
-            prompt=prompt,
-            model=http_model,
-            settings=http_payload,
-            inputs={},
-            request_id=request_id,
-        )
-        write_provenance_sidecar(manifest)
-        return out
-
-    return _with_transport_fallback(
-        kind="scene", mcp_fn=via_mcp, http_fn=via_http, prefer_http=prefer_http
+    # force → never reclaim stale scene.result.json into a new option path
+    result = _invoke_mcp(
+        "scene",
+        mcp_payload,
+        run_dir,
+        out,
+        allow_inbox_claim=not force,
+        inbox_key=slot,
     )
+    request_id = str(result.get("request_id") or result.get("job_id") or "mcp-scene")
+    (run_dir / "meta" / "scene_request_id.txt").write_text(
+        request_id + "\n", encoding="utf-8"
+    )
+    manifest.jobs.append(
+        JobRecord(
+            job_id=request_id,
+            kind="scene",
+            model=mcp_model,
+            status="completed",
+            result_url=result.get("result_url"),
+            local_path=str(out),
+            prompt=prompt,
+        )
+    )
+    record_asset(
+        manifest,
+        path=out,
+        kind="scene",
+        source="higgsfield_mcp",
+        prompt=prompt,
+        model=mcp_model,
+        settings=mcp_payload,
+        inputs={},
+        request_id=request_id,
+    )
+    write_provenance_sidecar(manifest)
+    from .ffmpeg_ops import ensure_image_aspect_16x9
+
+    ensure_image_aspect_16x9(out)
+    return out
+
+
+_THUMB_CAPTION_FILLER = frozenset(
+    {
+        "zum",
+        "zur",
+        "zu",
+        "und",
+        "oder",
+        "für",
+        "mit",
+        "ohne",
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "for",
+        "with",
+        "of",
+        "to",
+        "sleep",
+        "schlafen",
+        "schlafe",
+        "ambience",
+        "ambient",
+        "video",
+        "nacht",
+        "night",
+        "deep",
+        "tief",
+        "entspannen",
+        "relaxation",
+        "study",
+        "no",
+        "ads",
+        "midroll",
+    }
+)
+
+
+def thumbnail_caption_words(
+    *,
+    topic: str = "",
+    title: str = "",
+    niche_label: str = "",
+) -> str:
+    """
+    2–4 themenbezogene Wörter fürs Titelbild (aus Nische/Thema).
+    Keine generischen Auto-Phrasen wie „Tiefschlaf jetzt“.
+    """
+    import re
+
+    def _tokens(raw: str) -> list[str]:
+        parts = re.findall(r"[A-Za-zÄÖÜäöüß0-9]+|&|\+", raw or "")
+        out: list[str] = []
+        for p in parts:
+            if p in {"&", "+"}:
+                if out and out[-1] != "&":
+                    out.append("&")
+                continue
+            if p.casefold() in _THUMB_CAPTION_FILLER:
+                continue
+            out.append(p)
+        # Drop trailing lone &
+        while out and out[-1] == "&":
+            out.pop()
+        return out
+
+    for candidate in (niche_label, title, topic):
+        words = _tokens(candidate)
+        if len(words) >= 2:
+            return " ".join(words[:4])
+        if len(words) == 1:
+            # Try to pair with next source
+            for other in (title, topic, niche_label):
+                if other == candidate:
+                    continue
+                extra = _tokens(other)
+                extra = [w for w in extra if w.casefold() != words[0].casefold()]
+                if extra:
+                    return " ".join((words + extra)[:4])
+            return words[0]
+    fallback = _tokens(f"{niche_label} {title} {topic}")
+    if fallback:
+        return " ".join(fallback[:4])
+    return "Cozy Night"
+
+
+def generate_thumbnail_variants(
+    manifest: RunManifest,
+    theme: Theme,
+    *,
+    force: bool = True,
+    scene_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Three YouTube thumbs via Nano Banana 2.1 with scene still as reference.
+
+    Uses ``meta/thumbnail_prompt.txt`` (via prompts_for_generation). Overlay text
+    is 2–4 words derived from niche/topic (baked into the image prompt).
+    FFmpeg warm/contrast/close is fallback only when MCP fails for a slot.
+    """
+    from .prompt_builder import prompts_for_generation
+    from . import niches as niches_mod
+    from .run_payload import media_url as _media_url
+    from .run_store import wizard_bag
+    from .wizard_config import wizard_get
+
+    run_dir = Path(manifest.run_dir)
+    raw = run_dir / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    scene = Path(scene_path) if scene_path else (raw / "scene_still.png")
+    if not scene.is_file():
+        for cand in sorted(raw.glob("scene_option_*.png")):
+            scene = cand
+            break
+    if not scene.is_file():
+        raise HiggsfieldError(
+            "Kein Szenenbild für Thumbnail — zuerst Szene erzeugen."
+        )
+
+    prompts = prompts_for_generation(run_dir, theme)
+    base_prompt = (prompts.get("thumbnail") or theme.thumbnail_prompt or "").strip()
+    if not base_prompt:
+        base_prompt = (
+            f"YouTube thumbnail still for {theme.title_de or theme.title or manifest.topic}, "
+            "16:9, strong still, calm composition, clear anchor focus, no people."
+        )
+
+    wizard = wizard_bag(manifest)
+    niche_id = str(wizard_get(wizard, "nicheId") or "").strip()
+    niche = niches_mod.get_niche(niche_id) if niche_id else None
+    niche_label = str((niche or {}).get("label_de") or "").strip()
+    caption = thumbnail_caption_words(
+        topic=manifest.topic or "",
+        title=theme.title_de or theme.title or "",
+        niche_label=niche_label,
+    )
+    text_clause = (
+        f' TEXT ON IMAGE (binding): render exactly these {len(caption.split())} words '
+        f'large and readable, integrated into the composition (not a flat sticker): '
+        f'"{caption}". No other text, no logos, no long sentences.'
+    )
+    ref_clause = (
+        " Use the attached reference still as the scene base — keep subject identity "
+        "and setting, restyle for a clickable YouTube thumbnail."
+    )
+
+    mcp_model = mcp_image_model_id(theme)
+    mapped_res = mcp_check_resolution(THUMBNAIL_RESOLUTION, model=mcp_model)
+    thumbs: list[dict[str, Any]] = []
+    (run_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (run_dir / "meta" / "thumbnail_caption.txt").write_text(
+        caption + "\n", encoding="utf-8"
+    )
+
+    for i, (label, prefix, seed) in enumerate(THUMBNAIL_OPTION_VARIANTS, start=1):
+        dest = raw / f"thumb_variant_{i}.png"
+        prompt = f"{prefix}{base_prompt.rstrip()}{ref_clause}{text_clause}".strip()
+        inbox_key = f"thumbnail_option_{i}"
+        used_mcp = False
+        try:
+            mcp_payload: dict[str, Any] = {
+                "model": mcp_model,
+                "prompt": prompt,
+                "aspect_ratio": "16:9",
+                "resolution": mapped_res or THUMBNAIL_RESOLUTION,
+                "scene_path": str(scene),
+                "seed": int(seed),
+                "save_as": str(dest),
+            }
+            result = _invoke_mcp(
+                "thumbnail",
+                mcp_payload,
+                run_dir,
+                dest,
+                allow_inbox_claim=not force,
+                inbox_key=inbox_key,
+            )
+            request_id = str(
+                result.get("request_id") or result.get("job_id") or f"mcp-thumb-{i}"
+            )
+            used_mcp = True
+            manifest.jobs.append(
+                JobRecord(
+                    job_id=request_id,
+                    kind="thumbnail",
+                    model=mcp_model,
+                    status="completed",
+                    result_url=result.get("result_url"),
+                    local_path=str(dest),
+                    prompt=prompt,
+                )
+            )
+            record_asset(
+                manifest,
+                path=dest,
+                kind="thumbnail",
+                source="higgsfield_mcp",
+                prompt=prompt,
+                model=mcp_model,
+                settings={
+                    "variant": i,
+                    "label": label,
+                    "caption": caption,
+                    "resolution": mapped_res or THUMBNAIL_RESOLUTION,
+                },
+                inputs={"scene": str(scene)},
+                request_id=request_id,
+            )
+        except (McpUnavailable, HiggsfieldError) as exc:
+            logger.warning(
+                "Thumbnail MCP Variante %s fehlgeschlagen — FFmpeg-Fallback: %s",
+                i,
+                exc,
+            )
+            from . import ffmpeg_ops
+
+            preset = ("warm", "contrast", "close")[i - 1]
+            ffmpeg_ops.make_thumbnail_variant(
+                scene, dest, preset=preset, text=caption
+            )
+            manifest.notes.append(
+                f"thumbnail_variant_{i}: ffmpeg fallback ({preset}) after MCP: {exc}"
+            )
+
+        if not dest.exists():
+            raise HiggsfieldError(f"Thumbnail-Variante {i} fehlt nach Generate")
+        try:
+            bust = int(dest.stat().st_mtime)
+        except OSError:
+            bust = i
+        thumbs.append(
+            {
+                "id": f"thumb-{i}",
+                "label": label,
+                "file": f"raw/thumb_variant_{i}.png",
+                "url": _media_url(manifest.run_id, f"raw/thumb_variant_{i}.png"),
+                "preset": "banana" if used_mcp else ("warm", "contrast", "close")[i - 1],
+                "caption": caption,
+                "cache_bust": bust,
+                "is_sample": False,
+                "source": "higgsfield_mcp" if used_mcp else "ffmpeg_fallback",
+            }
+        )
+
+    # Canonical selection default = variant 1
+    shutil.copy2(raw / "thumb_variant_1.png", raw / "thumbnail.png")
+    out_dir = run_dir / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(raw / "thumb_variant_1.png", out_dir / "thumbnail.png")
+    write_provenance_sidecar(manifest)
+    return thumbs
+
+
+def _seed_audio_scene_bits(manifest: RunManifest, theme: Theme) -> list[str]:
+    """Short scene keywords for Seed Audio — no look-essay, no path notes."""
+    bits: list[str] = []
+    run_dir = Path(manifest.run_dir)
+    prompts_path = run_dir / "meta" / "prompts.json"
+    if prompts_path.is_file():
+        try:
+            pdata = json.loads(prompts_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pdata = {}
+        slots = pdata.get("slots") if isinstance(pdata, dict) else None
+        if isinstance(slots, dict):
+            for key in ("geraeusche", "schauplatz", "motiv"):
+                val = str(slots.get(key) or "").strip()
+                if val:
+                    bits.append(val[:80])
+    niche = str(manifest.theme_id or theme.id or "").replace("-", " ").strip()
+    if niche:
+        bits.append(niche[:60])
+    topic = (manifest.topic or theme.title_de or theme.title or "").strip()
+    if topic:
+        bits.append(topic[:80])
+    # De-dupe, keep order
+    seen: set[str] = set()
+    out: list[str] = []
+    for b in bits:
+        key = b.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(b)
+    return out[:4]
+
+
+def _seed_audio_prompt(manifest: RunManifest, theme: Theme, prompt: str | None) -> str:
+    """Build a short ambience/SFX prompt for Seed Audio (no speech).
+
+    Keep it short and literal. Long look/marketing copy + notes/paths has
+    triggered MCP ``nsfw`` false positives.
+    """
+    custom = (prompt or "").strip()
+    if custom:
+        return custom
+    scene = ", ".join(_seed_audio_scene_bits(manifest, theme)) or "calm night garden"
+    return (
+        "Soft continuous sleep ambient soundscape only. "
+        "No speech, no vocals, no melody, no drums, no abrupt hits. "
+        f"Scene: {scene}. "
+        "Prefer gentle wind, quiet garden night, soft room tone."
+    )
+
+
+def generate_seed_audio(
+    manifest: RunManifest,
+    theme: Theme,
+    *,
+    prompt: str | None = None,
+    force: bool = False,
+    out_path: Path | None = None,
+) -> Path:
+    """
+    Generate ambience/SFX via Higgsfield MCP ``generate_audio`` (model ``seed_audio``).
+
+    MCP-only (Plan credits) — not the Open API Key wallet.
+    Writes ``raw/sfx_seed_audio.wav`` and mirrors to ``raw/sfx_clip.wav`` for assemble.
+    """
+    if not seed_audio_available():
+        raise McpUnavailable(
+            "Seed Audio nicht verfügbar — MCP-Bearer fehlt oder "
+            "Tool generate_audio nicht in tools/list."
+        )
+    run_dir = Path(manifest.run_dir)
+    out = (
+        Path(out_path)
+        if out_path is not None
+        else (run_dir / "raw" / "sfx_seed_audio.wav")
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and not force:
+        return out
+
+    text_prompt = _seed_audio_prompt(manifest, theme, prompt)
+    mcp_payload: dict[str, Any] = {
+        "model": "seed_audio",
+        "prompt": text_prompt,
+        "format": "wav",
+        "sample_rate": 48000,
+        "context": "Loop pipeline ambient Seed Audio (MCP generate_audio)",
+        "save_as": str(out),
+    }
+
+    # Ensure executor is wired (initialize happens inside call).
+    _ensure_default_mcp_executor()
+    result = _invoke_mcp(
+        "audio",
+        mcp_payload,
+        run_dir,
+        out,
+        allow_inbox_claim=not force,
+        inbox_key="audio",
+    )
+    request_id = str(result.get("request_id") or result.get("job_id") or "mcp-audio")
+    (run_dir / "meta" / "seed_audio_request_id.txt").write_text(
+        request_id + "\n", encoding="utf-8"
+    )
+    # Assemble looks for sfx_*.wav — keep a stable clip name too.
+    clip = run_dir / "raw" / "sfx_clip.wav"
+    if out.exists() and out.resolve() != clip.resolve():
+        clip.write_bytes(out.read_bytes())
+    if clip.exists():
+        from .ffmpeg_ops import make_loopable_audio_stem
+
+        make_loopable_audio_stem(clip, clip, crossfade_seconds=0.45)
+    manifest.jobs.append(
+        JobRecord(
+            job_id=request_id,
+            kind="audio",
+            model="seed_audio",
+            status="completed",
+            result_url=result.get("result_url"),
+            local_path=str(out),
+            prompt=text_prompt,
+        )
+    )
+    record_asset(
+        manifest,
+        path=out,
+        kind="sfx",
+        source="higgsfield_mcp",
+        prompt=text_prompt,
+        model="seed_audio",
+        settings=mcp_payload,
+        inputs={},
+        request_id=request_id,
+    )
+    write_provenance_sidecar(manifest)
+    return out
 
 
 def generate_seedance_draft(
@@ -1182,17 +2006,67 @@ def generate_seedance_draft(
 ) -> Path:
     """Generate Seedance draft — MCP first, then HTTP (draft:true → 480p).
 
+    First and last frame must match (SSIM >= 0.65). A failing clip is
+    quarantined and regenerated once. A second fail aborts.
     Never reclaim a prior loop.result.json when force=True (scene re-pick /
     explicit regenerate) — that would replay the wrong scene's video.
     """
+    from .loop_endpoint import (
+        LOOP_ENDPOINT_MAX_ATTEMPTS,
+        endpoint_failed,
+        quarantine_rejected_loops,
+    )
+
     run_dir = Path(manifest.run_dir)
     out = run_dir / "raw" / "loop.mp4"
-    if out.exists() and not force:
-        return out
+    last_msg = ""
+    for attempt in range(1, LOOP_ENDPOINT_MAX_ATTEMPTS + 1):
+        use_force = bool(force) or attempt > 1
+        if out.exists() and not use_force:
+            path = out
+        else:
+            path = _generate_seedance_draft_once(
+                manifest,
+                theme,
+                scene_path=scene_path,
+                prefer_http=prefer_http,
+                scene_id=scene_id,
+            )
+        qc = _report_loop_endpoint_warning(manifest, path)
+        if not endpoint_failed(qc):
+            return path
+        last_msg = str(qc.get("message") or "Loop-Endpunkt verletzt")
+        quarantine_rejected_loops(run_dir)
+        logger.warning(
+            "Seedance loop endpoint fail attempt %s/%s: %s",
+            attempt,
+            LOOP_ENDPOINT_MAX_ATTEMPTS,
+            last_msg,
+        )
+    raise HiggsfieldError(
+        f"{last_msg} Clip verworfen nach dem ersten Draft und einem Retry — "
+        "erster und letzter Frame müssen übereinstimmen (SSIM >= 0.65)."
+    )
+
+
+def _generate_seedance_draft_once(
+    manifest: RunManifest,
+    theme: Theme,
+    *,
+    scene_path: Path | None = None,
+    prefer_http: bool = False,
+    scene_id: str | None = None,
+) -> Path:
+    """One Seedance draft write. Endpoint gate lives in generate_seedance_draft."""
+    run_dir = Path(manifest.run_dir)
+    out = run_dir / "raw" / "loop.mp4"
 
     scene = scene_path or (run_dir / "raw" / "scene_still.png")
     if not scene.exists():
         raise HiggsfieldError(f"Szene fehlt: {scene}")
+    from .ffmpeg_ops import ensure_image_aspect_16x9
+
+    ensure_image_aspect_16x9(scene)
 
     from .prompt_builder import prompts_for_generation
     from .wizard_config import wizard_get
@@ -1206,9 +2080,12 @@ def generate_seedance_draft(
     # force=False (missing loop.mp4). Otherwise poll-fallback reclaims an old
     # loop.result.json and the wrong scene appears mid-video / as the clip.
     _invalidate_mcp_inbox_slot(run_dir, "loop")
+    stale_id = run_dir / "meta" / "seedance_draft_request_id.txt"
+    if stale_id.exists():
+        stale_id.unlink()
 
     prompt = prompts_for_generation(run_dir, theme)["seedance"]
-    duration = int(theme.video_duration_seconds or 5)
+    duration = int(theme.video_duration_seconds or 10)
     http_model = resolve_video_model(theme)
     mcp_payload = {
         "model": "seedance_2_5",
@@ -1320,19 +2197,16 @@ def generate_seedance_draft(
         write_provenance_sidecar(manifest)
         return out
 
-    out_path = _with_transport_fallback(
+    return _with_transport_fallback(
         kind="loop", mcp_fn=via_mcp, http_fn=via_http, prefer_http=prefer_http
     )
-    # Warn (do not hard-fail): first/last frame must stay visually comparable.
-    _report_loop_endpoint_warning(manifest, out_path)
-    return out_path
 
 
 def _report_loop_endpoint_warning(manifest: RunManifest, video: Path) -> dict[str, Any]:
     """
     After Seedance: compare first vs last frame. Persist QC + note.
-    Surfaces as Job/UI warning when a job is running — never silent.
-    Does not abort generation (assemble seam-check hard-stops later).
+    Fail (SSIM < 0.65) is logged as error; generate_seedance_draft then
+    quarantines the clip and retries or aborts. Warn band stays a warning.
     """
     from . import ffmpeg_ops
 
@@ -1344,9 +2218,14 @@ def _report_loop_endpoint_warning(manifest: RunManifest, video: Path) -> dict[st
         qc = {
             "path": str(video),
             "passed": False,
+            "warning": False,
+            "severity": "fail",
             "ssim_all": None,
-            "min_ssim": ffmpeg_ops.LOOP_ENDPOINT_MIN_SSIM,
+            "min_ssim": ffmpeg_ops.LOOP_ENDPOINT_FAIL_SSIM,
+            "fail_ssim": ffmpeg_ops.LOOP_ENDPOINT_FAIL_SSIM,
+            "warn_ssim": ffmpeg_ops.LOOP_ENDPOINT_WARN_SSIM,
             "message": f"Loop-Endpunkt-Check fehlgeschlagen: {exc}",
+            "basis_note": "measured Seedance draft SSIM ≈ 0.65–0.78; fail<0.65 warn<0.75",
         }
         logger.warning("loop endpoint check error: %s", exc)
 
@@ -1367,8 +2246,14 @@ def _report_loop_endpoint_warning(manifest: RunManifest, video: Path) -> dict[st
     except Exception:  # noqa: BLE001
         pass
 
-    if not qc.get("passed"):
-        logger.warning("Seedance loop endpoint warning: %s", msg)
+    failed = (not qc.get("passed")) or qc.get("severity") == "fail"
+    soft = bool(qc.get("warning") or qc.get("severity") == "warn")
+    if failed or soft:
+        log_status = "error" if failed else "warn"
+        if failed:
+            logger.error("Seedance loop endpoint fail: %s", msg)
+        else:
+            logger.warning("Seedance loop endpoint warning: %s", msg)
         # Live Log / Job UI — best-effort (avoid hard dependency cycle).
         try:
             from . import api as loop_api
@@ -1384,12 +2269,12 @@ def _report_loop_endpoint_warning(manifest: RunManifest, video: Path) -> dict[st
                 loop_api._log_pipeline_step(
                     jid,
                     "compare_loop_endpoints",
-                    "warn",
+                    log_status,
                     msg,
                 )
                 with loop_api._JOBS_LOCK:
                     job = loop_api.JOBS.get(jid)
-                    if job is not None:
+                    if job is not None and soft and not failed:
                         warns = job.setdefault("warnings", [])
                         if isinstance(warns, list) and msg not in warns:
                             warns.append(msg)
@@ -1503,53 +2388,15 @@ def read_loop_1080p_meta(run_dir: Path) -> dict[str, Any] | None:
         return None
 
 
-def finalize_seedance_draft(
-    manifest: RunManifest,
-    *,
-    draft_request_id: str | None = None,
-    out_name: str = "loop_1080p.mp4",
-) -> Path:
-    """
-    Finalize a completed Seedance draft to native 1080p via Open API.
-
-    Durable artefacts:
-      - raw/loop_1080p.mp4  (canonical native 1080 — always kept)
-      - raw/loop_draft_480p.mp4 (480p draft backup)
-      - raw/loop.mp4        (updated copy of 1080 for legacy readers)
-      - meta/loop_1080p.json
-
-    Vorbedingung: HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY — sonst harter
-    Fehler, kein stiller FFmpeg-Upscale.
-    """
+def _promote_finalized_loop(
+    run_dir: Path,
+    out: Path,
+) -> None:
+    """Backup 480p draft and mirror 1080p onto loop.mp4 for legacy readers."""
     import shutil
-
-    require_finalize_http_ready()
-
-    run_dir = Path(manifest.run_dir)
-    draft_id = resolve_seedance_draft_id(manifest, draft_request_id)
-    (run_dir / "meta").mkdir(parents=True, exist_ok=True)
-    (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
-        draft_id + "\n", encoding="utf-8"
-    )
-
-    submitted = submit(
-        FINALIZE_MODEL,
-        {"draft_id": draft_id, "resolution": "1080p"},
-    )
-    request_id = str(submitted.get("request_id") or "")
-    if not request_id:
-        raise HiggsfieldError(f"Kein finalize request_id: {submitted}")
-    (run_dir / "meta" / "seedance_finalize_request_id.txt").write_text(
-        request_id + "\n", encoding="utf-8"
-    )
-    result = wait(request_id, timeout_seconds=900.0)
-    url = _video_url_from_status(result)
-    out = run_dir / "raw" / out_name
-    download_url(url, out)
 
     loop_main = run_dir / "raw" / "loop.mp4"
     draft_copy = run_dir / "raw" / "loop_draft_480p.mp4"
-    # Backup 480p draft before promoting — never destroy loop_1080p via replace()
     if loop_main.exists() and out.resolve() != loop_main.resolve():
         try:
             from .ffmpeg_ops import is_sub_1080_source
@@ -1559,18 +2406,130 @@ def finalize_seedance_draft(
         except Exception:  # noqa: BLE001
             if not draft_copy.exists():
                 shutil.copy2(loop_main, draft_copy)
-        # Promote for legacy paths that only read loop.mp4 — keep out durable
         shutil.copy2(out, loop_main)
 
+
+def finalize_seedance_draft(
+    manifest: RunManifest,
+    *,
+    draft_request_id: str | None = None,
+    out_name: str = "loop_1080p.mp4",
+    resolution: str = "1080p",
+) -> Path:
+    """
+    Finalize a completed Seedance draft to native 1080p.
+
+    Order: MCP ``generate_video`` + ``draft_job_id`` first (Plan credits);
+    Open HTTP ``finalize-draft`` only as fallback when MCP fails and
+    ``HIGGSFIELD_ALLOW_HTTP=1`` + API key are set.
+
+    Durable artefacts:
+      - raw/loop_1080p.mp4  (canonical native 1080 — always kept)
+      - raw/loop_draft_480p.mp4 (480p draft backup)
+      - raw/loop.mp4        (updated copy of 1080 for legacy readers)
+      - meta/loop_1080p.json
+    """
+    run_dir = Path(manifest.run_dir)
+    draft_id = resolve_seedance_draft_id(manifest, draft_request_id)
+    (run_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (run_dir / "meta" / "seedance_draft_request_id.txt").write_text(
+        draft_id + "\n", encoding="utf-8"
+    )
+    out = run_dir / "raw" / out_name
+    fin_res = (resolution or "1080p").strip() or "1080p"
+    mcp_payload = {
+        "model": "seedance_2_5",
+        "draft_job_id": draft_id,
+        "resolution": fin_res,
+        "generate_audio": True,
+        "save_as": str(out),
+    }
+
+    mcp_error: Exception | None = None
+    try:
+        result = _invoke_mcp(
+            "finalize",
+            mcp_payload,
+            run_dir,
+            out,
+            allow_inbox_claim=False,
+            inbox_key="finalize",
+        )
+        request_id = str(
+            result.get("request_id") or result.get("job_id") or ""
+        )
+        if not request_id:
+            raise HiggsfieldError(f"MCP-Finalize ohne job_id: {result}")
+        if not out.exists():
+            raise HiggsfieldError("MCP-Finalize lieferte keine Datei")
+        (run_dir / "meta" / "seedance_finalize_request_id.txt").write_text(
+            request_id + "\n", encoding="utf-8"
+        )
+        _promote_finalized_loop(run_dir, out)
+        write_loop_1080p_meta(
+            run_dir,
+            path=out,
+            native=True,
+            source="higgsfield_mcp_finalize",
+            draft_id=draft_id,
+            note=f"seedance_2_5 draft_job_id → {fin_res} (MCP)",
+        )
+        manifest.jobs.append(
+            JobRecord(
+                job_id=request_id,
+                kind="loop_finalize",
+                model="seedance_2_5",
+                status="completed",
+                result_url=result.get("result_url"),
+                local_path=str(out),
+            )
+        )
+        record_asset(
+            manifest,
+            path=out,
+            kind="loop",
+            source="higgsfield_mcp",
+            model="seedance_2_5",
+            settings={
+                "draft_job_id": draft_id,
+                "resolution": fin_res,
+            },
+            inputs={"draft_request_id": draft_id},
+            request_id=request_id,
+        )
+        write_provenance_sidecar(manifest)
+        return out
+    except (McpUnavailable, HiggsfieldError) as exc:
+        mcp_error = exc
+        logger.warning("MCP-Finalize fehlgeschlagen — HTTP-Fallback prüfen: %s", exc)
+
+    # HTTP fallback (Open API wallet)
+    require_finalize_http_ready()
+    submitted = submit(
+        FINALIZE_MODEL,
+        {"draft_id": draft_id, "resolution": fin_res},
+    )
+    request_id = str(submitted.get("request_id") or "")
+    if not request_id:
+        raise HiggsfieldError(
+            f"Kein finalize request_id: {submitted}"
+            + (f" (MCP zuvor: {mcp_error})" if mcp_error else "")
+        )
+    (run_dir / "meta" / "seedance_finalize_request_id.txt").write_text(
+        request_id + "\n", encoding="utf-8"
+    )
+    result = wait(request_id, timeout_seconds=900.0)
+    url = _video_url_from_status(result)
+    download_url(url, out)
+    _promote_finalized_loop(run_dir, out)
     write_loop_1080p_meta(
         run_dir,
         path=out,
         native=True,
-        source="higgsfield_finalize",
+        source="higgsfield_http_finalize",
         draft_id=draft_id,
-        note="bytedance/seedance-2.5/finalize-draft → 1080p",
+        note=f"{FINALIZE_MODEL} → {fin_res} (HTTP fallback)",
     )
-
     manifest.jobs.append(
         JobRecord(
             job_id=request_id,
@@ -1587,8 +2546,11 @@ def finalize_seedance_draft(
         kind="loop",
         source="higgsfield_http",
         model=FINALIZE_MODEL,
-        settings={"draft_id": draft_id, "resolution": "1080p"},
-        inputs={"draft_request_id": draft_id},
+        settings={"draft_id": draft_id, "resolution": fin_res},
+        inputs={
+            "draft_request_id": draft_id,
+            "mcp_error": str(mcp_error) if mcp_error else None,
+        },
         request_id=request_id,
     )
     write_provenance_sidecar(manifest)
@@ -1660,25 +2622,23 @@ def ensure_native_1080_loop(
 
     finalize_error: Exception | None = None
     if mode == "higgsfield_same_draft":
-        # Vorbedingung zuerst — fehlendes HTTP/Key darf nie in Upscale rutschen.
-        require_finalize_http_ready()
+        # MCP finalize first; HTTP+Key only inside finalize_seedance_draft fallback.
         try:
             finalized = finalize_seedance_draft(manifest, out_name="loop_1080p.mp4")
             if finalized.exists() and not is_sub_1080_source(finalized):
-                # Keep canonical name even if finalize wrote elsewhere
                 if finalized.resolve() != out_1080.resolve():
                     shutil.copy2(finalized, out_1080)
                 return _ok_native(
                     out_1080,
                     "higgsfield_finalize",
-                    note="finalize-draft 1080p",
+                    note="finalize-draft 1080p (MCP oder HTTP)",
                 )
             raise HiggsfieldError(
                 f"Finalize lieferte keine native 1080p-Datei: {finalized}"
             )
         except Exception as exc:  # noqa: BLE001
-            # Precondition / HTTP-Key Fehler: nie still upscalen.
             msg = str(exc)
+            # Missing HTTP after MCP failed: never silent upscale.
             if (
                 "HIGGSFIELD_ALLOW_HTTP" in msg
                 or "HIGGSFIELD_API_KEY" in msg

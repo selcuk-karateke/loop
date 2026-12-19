@@ -1,5 +1,5 @@
 ---
-description: Titelbild-Text-Overlay — optional, nie Auto-Phrasen; textfrei ist Loop-Standard
+description: Titelbild-Text — 2–4 Wörter aus Nische/Thema; keine fremden Auto-Phrasen
 alwaysApply: true
 ---
 
@@ -7,21 +7,20 @@ alwaysApply: true
 
 Verbindlich für Thumbnail-/Titelbild-Generierung und UI (alle zukünftigen Runs).
 
-## Standard
+## Standard (Banana-Pfad)
 
-**Textfrei** ist die bewusste Loop-Standard-Entscheidung. Kein Pflicht-Overlay auf dem Titelbild.
-
-## Wenn Text
-
-Nur dann, und nur so:
+Beim Erzeugen über Nano Banana 2.1 kommt **automatisch** ein kurzer Text aus **Nische / Thema / Titel**:
 
 - genau **2–4 Wörter**
-- **themenbezogen**
-- **gut lesbar**
-- **manuell gewählt** (Creator / Nutzer)
+- **themenbezogen** (aus Label/Topic abgeleitet)
+- **gut lesbar**, in die Komposition integriert (Prompt), kein flacher Sticker-Zwang
 
 ## Nicht tun
 
-- Auto-Phrasen aufs Thumbnail legen (z. B. „Tiefschlaf jetzt“, „Ruhige Nacht“, Topic-String als Overlay)
+- Fremde Auto-Phrasen, die nicht aus Nische/Thema kommen (z. B. „Tiefschlaf jetzt“, „Ruhige Nacht“ pauschal)
 - Langen Video-Titel oder Untertitel-Stil als Overlay erzwingen
-- Text-Overlays still in `make_thumbnail_variant` / Generate-Pfad wieder einbauen ohne explizite Nutzerwahl
+- Nur FFmpeg-`drawtext` als kreatives Produkt verkaufen, wenn Banana verfügbar ist
+
+## Fallback
+
+Wenn MCP/Banana fehlschlägt: FFmpeg-Presets (warm / Kontrast / nah) mit demselben 2–4-Wort-Caption.

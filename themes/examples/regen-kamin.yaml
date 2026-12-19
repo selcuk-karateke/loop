@@ -17,18 +17,17 @@ scene_prompt: >
   comfortable armchair, soft blankets, warm amber lighting, cinematic sleep
   ambience, photorealistic, 16:9, no text, no people
 video_prompt: >
-  Seamless looping cozy cabin fireplace scene, rain gently streaming down
-  large wooden window panes, warm orange firelight flickering softly on stone
-  fireplace and wooden walls, slow gentle camera drift, continuous ambient
-  motion for sleep video, photorealistic cinematic, no cuts, no people, no text
+  Closed loop from the same still as start and end frame: cozy cabin fireplace,
+  rain micro-streaks cycling on the window, fire flickering in place and returning
+  to start pose, camera locked, no drift, no cuts, no people, no text
 thumbnail_prompt: >
-  YouTube thumbnail still of cozy cabin rainy night fireplace interior,
+  YouTube thumbnail from cozy cabin rainy night fireplace still,
   warm inviting glow, large readable mood, photorealistic, 16:9,
-  short bold text overlay with 2-4 words e.g. "Regen & Kamin"
-image_model: soul_cinematic
+  tight crop on fireplace or window rain, clickable sleep-video punch
+image_model: nano_banana_2_1
 # HTTP mapping (Open Higgsfield): bytedance/seedance-2.5/image-to-video
 video_model: seedance_2_5
-video_duration_seconds: 5
+video_duration_seconds: 10
 # Legacy/local preview label. For higgsfield_same_draft use draft:true → 480p + request_id.
 video_resolution_preview: 720p
 video_resolution_draft: 480p
@@ -36,6 +35,7 @@ video_resolution_full: 1080p
 video_end_image_same_as_start: true
 video_generate_audio: true
 video_draft: true
+# Umgebungston — Slot geraeusche. Suchtexte nur für Ambiente, nicht fürs Sample.
 sfx:
   - query: "fireplace crackling fire wood cozy"
     role: fireplace
@@ -43,9 +43,13 @@ sfx:
   - query: "rain on window glass heavy cozy interior"
     role: rain
     gain_db: -6
+# Musiksample — Slot musik. Query bleibt der Katalog-Suchtext.
 music:
   enabled: true
   query: "soft ambient piano rain cozy sleep"
+  role: klavier_ambiente
+  slot_umgebungston: geraeusche
+  slot_musiksample: musik
   # -12 keeps the pad audible under Seedance ambience on laptop speakers
   gain_db: -12
   seconds: 180

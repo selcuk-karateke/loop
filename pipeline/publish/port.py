@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from .stubs import instagram_adapter, shopify_media_adapter, spotify_adapter
+from .stubs import (
+    instagram_adapter,
+    shopify_media_adapter,
+    spotify_adapter,
+    tiktok_adapter,
+)
 from .types import (
     CanonicalPublishPackage,
     PublishError,
@@ -18,6 +23,7 @@ class PublishPort:
         self._adapters = {
             "youtube": youtube_adapter(),
             "instagram": instagram_adapter(),
+            "tiktok": tiktok_adapter(),
             "spotify": spotify_adapter(),
             "shopify_media": shopify_media_adapter(),
         }

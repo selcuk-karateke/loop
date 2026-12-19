@@ -401,16 +401,24 @@ def ensure_min_tags(
         add(str(t))
     for t in topic_keywords(topic, limit=8):
         add(t)
-    # Niche catalog suggestions when available
+    # Niche catalog suggestions only when the topic actually matches a niche.
     try:
         from ..niches import check_niche
 
-        suggested = check_niche(topic or "sleep ambient").get("keywords_suggested") or []
-        for t in suggested:
-            add(str(t))
+        niche = check_niche(topic or "")
+        if niche.get("matched_niche_id"):
+            for t in niche.get("keywords_suggested") or []:
+                add(str(t))
     except Exception:  # noqa: BLE001
         pass
+    topic_l = (topic or "").lower()
+    rainish = any(tok in topic_l for tok in ("rain", "regen", "fireplace", "kamin"))
     for t in _DEFAULT_TAG_POOL:
+        low = t.lower()
+        if not rainish and any(
+            tok in low for tok in ("rain", "fireplace", "regen", "kamin")
+        ):
+            continue
         add(t)
         if len(out) >= min_tags:
             break

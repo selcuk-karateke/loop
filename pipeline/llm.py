@@ -264,6 +264,35 @@ def generate_look_examples(
     }
 
 
+def niche_label_is_sensible(label: str) -> bool:
+    """2–4 Wörter, keine Stichwortliste, kein zusammengeschriebener Müll."""
+    text = re.sub(r"\s+", " ", (label or "").strip())
+    if not text or any(ch in text for ch in ",;/|"):
+        return False
+    words = text.split(" ")
+    if not (2 <= len(words) <= 4):
+        return False
+    if len(text) > 40:
+        return False
+    if re.search(r"[a-zäöüß][A-ZÄÖÜ]", text):
+        return False
+    return True
+
+
+def fallback_niche_label(keywords: str) -> str:
+    """Kurzer Name aus den Stichworten, falls das Modell keinen brauchbaren liefert."""
+    raw = re.sub(r"\s+", " ", (keywords or "").strip())
+    chunk = re.split(r"[,;|/]+", raw, maxsplit=1)[0].strip()
+    words = [w for w in re.split(r"\s+", chunk) if w]
+    picked = words[:4]
+    if len(picked) < 2 and len(words) >= 2:
+        picked = words[:2]
+    if len(picked) < 2:
+        picked = (picked + ["Ambiente", "Nische"])[:2]
+    label = " ".join(picked).strip()
+    return label[:40].strip() or "Eigene Nische"
+
+
 def complete_custom_niche_look(
     *,
     keywords: str,
@@ -305,19 +334,25 @@ def complete_custom_niche_look(
             "note": "Kein Look — OpenRouter nicht konfiguriert",
         }
 
-    want_name = bool(fill_name) and not name
+    want_name = bool(fill_name) or not name
     system = (
         "Du schreibst default_look-Texte für Loop-/Schlaf-/Ambient-Videos. "
         "Antworte NUR mit gültigem JSON-Objekt, kein Markdown."
     )
     name_rule = (
-        ' Zusätzlich "label_de": kurzer deutscher Nischen-Name (2–4 Worte).'
+        ' Zusätzlich "label_de": kurzer deutscher Nischen-Name mit genau 2–4 Worten, '
+        "passend zur Szene aus den Stichworten. Keine Stichwortliste, keine Fantasietitel "
+        "ohne Bezug zu den Stichworten."
         if want_name
         else ' Ohne "label_de" (Name ist schon gesetzt).'
     )
     user = (
         f"Stichworte vom Nutzer: {keywords!r}. "
-        + (f"Bestehender Name (nicht ändern): {name!r}. " if name else "")
+        + (
+            f"Bestehender Name (nicht ändern): {name!r}. "
+            if name and not want_name
+            else ""
+        )
         + "Schreibe daraus EINEN sauberen Look (1–2 Sätze DE): Szene, Licht, "
         "Farben/Stimmung, ein Ankerobjekt. Keine Personen im Bild. "
         "Behalte alle genannten Motive; formuliere flüssig, nicht als Stichwortliste. "
@@ -325,7 +360,9 @@ def complete_custom_niche_look(
         '"keywords": Array aus 4–8 kurzen Such-Keywords (DE/EN mix ok, YouTube-tauglich), '
         'abgeleitet aus den Stichworten; '
         '"notes_de": eine kurze Notiz (max. ~12 Worte) als Kartenzusammenfassung des Looks. '
-        'JSON: {"look":"…","keywords":["…"],"notes_de":"…"}.'
+        'JSON: {"look":"…","keywords":["…"],"notes_de":"…"'
+        + (',"label_de":"…"' if want_name else "")
+        + "}."
         + name_rule
     )
     result = chat_completion(
@@ -361,8 +398,10 @@ def complete_custom_niche_look(
         look_out = re.sub(r"\s+", " ", str(data.get("look") or "").strip())
         if want_name:
             raw_label = re.sub(r"\s+", " ", str(data.get("label_de") or "").strip())
-            if raw_label:
+            if niche_label_is_sensible(raw_label):
                 label_out = raw_label
+            else:
+                label_out = fallback_niche_label(keywords)
         raw_kws = data.get("keywords")
         if isinstance(raw_kws, list):
             for item in raw_kws:
@@ -399,6 +438,9 @@ def complete_custom_niche_look(
         notes_out = look_out.split(".")[0].strip()
         if len(notes_out) > 80:
             notes_out = notes_out[:77].rstrip() + "…"
+
+    if want_name and not niche_label_is_sensible(label_out or ""):
+        label_out = fallback_niche_label(keywords)
 
     if not look_out:
         return {
@@ -655,6 +697,7 @@ def generate_prompt_slots(
             str(data.get("bewegte_elemente") or "")
         ),
         "geraeusche": sanitize_prompt_slot(str(data.get("geraeusche") or "")),
+        "musik": sanitize_prompt_slot(str(data.get("musik") or "")),
         "zweck": "Schlaf- und Entspannungsvideo ohne Kommentar",
         "keywords": (
             ", ".join(hint_keywords)
@@ -663,7 +706,7 @@ def generate_prompt_slots(
         ),
     }
     missing = [k for k, v in slots.items() if k in {
-        "schauplatz", "licht", "motiv", "perspektive", "bewegte_elemente", "geraeusche"
+        "schauplatz", "licht", "motiv", "perspektive", "bewegte_elemente", "geraeusche", "musik"
     } and not v]
     if missing:
         return {

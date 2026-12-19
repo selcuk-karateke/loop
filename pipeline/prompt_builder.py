@@ -1,7 +1,8 @@
 """Fill Loop prompt templates from topic + look; persist per-run under meta/.
 
-Creator-Regeln sind feste Struktur-Vorgaben in den drei Vorlagen.
-Slot-Werte kommen von OpenRouter (kein YAML-/Theme-Prompt-Fallback).
+Creator-Regeln und Vorlagen leben in ``pipeline/prompts/<lang>.json``
+(eine Datei pro Sprache). Slot-Werte kommen von OpenRouter
+(kein YAML-/Theme-Prompt-Fallback).
 """
 
 from __future__ import annotations
@@ -12,37 +13,21 @@ from pathlib import Path
 from typing import Any
 
 from .models import Theme
+from .prompts import load_prompt_pack, resolve_prompt_lang
 
 _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 
-# Neutrale Creator-Regeln — keine Szenen-Beispiele, keine festen Defaults.
-CREATOR_SYSTEM_RULES = """\
-Creator-Regeln (verbindlich, nicht abschwächen):
-1) Format immer 16:9.
-2) Schauplatz, Licht, Motiv, Bewegung und Ton müssen zueinander passen.
-   Nichts erfinden, was der gewählte Schauplatz nicht trägt.
-3) Fensterregel nur wenn die Szene selbst Innenraum plus Fenster/Außenblick ist:
-   dann innen warm/geborgen, außen kühleres Wetter/Licht.
-   Sonst Fensterregel weglassen — nicht unterstellen, dass es ein Fenster gibt.
-4) Genau ein klares Ankerobjekt als zentrales Motiv (auch klein erkennbar).
-5) Keine Personen / keine Menschen im Bild.
-6) Starkes Still: ruhige, klare Komposition, starke Lesbarkeit, keine Unruhe.
-7) Animation / geschlossener Loop (technisch verbindlich): Frame 0 und der
-   letzte Frame müssen dieselbe Komposition, Kameraposition und Objektlage
-   zeigen — der Clip muss nahtlos in sich selbst übergehen (Ende→Anfang ohne
-   Sprung). Erkennbare, langsame, durchgehende Bewegung; Kamera fast fest;
-   kein Schwenk, kein Schnitt.
-8) Seedance zuerst Draft 480p; Finalisierung später 1080p.
-9) Seedance liefert nur Umgebungston; Musik kommt separat und wird später gemischt.
-10) Umgebungston: nur weiches, durchgehendes Ambient, abgeleitet aus dem Schauplatz.
-    Verboten: Holzhacken, Schläge, Impulsgeräusche, Schritte, Stimmen,
-    Türknallen, metallische Hits — gleichmäßiger Pegel, keine abrupten Transienten.
-11) Thumbnail: enger Ausschnitt, gedämpfte Farben, klares Anker-Fokus;
-    Wärme ohne Neon; Text optional (wenn Text: genau 2–4 Wörter, gut lesbar);
-    sonst textfrei.
-12) Keine Beispielmotive, keine Beispielbewegungen, keine Beispielgeräusche
-    aus anderen Szenen übernehmen — alles aus Thema, Nische und Zielgruppe ableiten.
-"""
+
+def _pack(lang: str | None = None) -> dict[str, Any]:
+    return load_prompt_pack(lang)
+
+
+def creator_system_rules(lang: str | None = None) -> str:
+    return str(_pack(lang).get("creator_system_rules") or "").strip()
+
+
+# Back-compat for imports that expect a module-level string (default language).
+CREATOR_SYSTEM_RULES = creator_system_rules()
 
 
 def build_prompt_generation_system(
@@ -51,40 +36,45 @@ def build_prompt_generation_system(
     niche_notes: str = "",
     audience: str = "",
     avoid_notes: list[str] | None = None,
+    lang: str | None = None,
 ) -> str:
     """
     System-Prompt für Slot-/Prompt-Generierung: nur Regeln + Kontext + Negativliste.
     Keine vorgefertigten Szenen- oder Beispielsätze.
     """
+    pack = _pack(lang)
     niche_label = (niche_label or "").strip()
     niche_notes = (niche_notes or "").strip()
-    audience = (audience or "").strip() or "Menschen, die Entspannung oder Schlaf suchen"
+    default_aud = str(pack.get("default_audience") or "").strip()
+    audience = (audience or "").strip() or default_aud
     avoids = [str(n).strip() for n in (avoid_notes or []) if str(n).strip()]
 
-    parts = [
-        "Du planst Prompts für Loop-Ambient-/Schlafvideos.",
-        "Antworte NUR mit einem JSON-Objekt (kein Markdown) mit Schlüsseln:",
-        "topic, look, schauplatz, licht, motiv, perspektive, bewegte_elemente, geraeusche.",
-        "Slot-Werte: kurze Phrasen auf Deutsch, OHNE abschließenden Punkt oder Auslassungspunkte",
-        "(die Vorlagen setzen die Satzzeichen). bewegte_elemente als Nominalphrase, kein ganzer Satz.",
-        "Erfinde alle Slot-Werte frei aus den Regeln und dem Kontext — keine Beispielmotive kopieren.",
-        "",
-        CREATOR_SYSTEM_RULES.strip(),
-        "",
-        "Kontext:",
-        f"- Nische: {niche_label or '—'}",
-        f"- Nischen-Hinweis: {niche_notes or '—'}",
-        f"- Zielgruppe: {audience}",
-        "",
-        "YouTube-Recherche-Signale (falls im User-Prompt): nur Atmosphäre/Anker steuern,",
-        "nie als Overlay-Text, keine neuen Schnitte; Frame 0 = letzter Frame "
-        "(geschlossener Loop, Ende geht ohne Sprung in den Anfang).",
-    ]
+    intro = pack.get("prompt_generation_intro") or []
+    if not isinstance(intro, list):
+        intro = [str(intro)]
+    parts = [str(line) for line in intro]
+    parts.extend(
+        [
+            "",
+            creator_system_rules(lang),
+            "",
+            "Kontext:" if resolve_prompt_lang(lang) == "de" else "Context:",
+            f"- Nische: {niche_label or '—'}"
+            if resolve_prompt_lang(lang) == "de"
+            else f"- Niche: {niche_label or '—'}",
+            f"- Nischen-Hinweis: {niche_notes or '—'}"
+            if resolve_prompt_lang(lang) == "de"
+            else f"- Niche notes: {niche_notes or '—'}",
+            f"- Zielgruppe: {audience}"
+            if resolve_prompt_lang(lang) == "de"
+            else f"- Audience: {audience}",
+            "",
+            str(pack.get("prompt_generation_research_note") or "").strip(),
+        ]
+    )
     if avoids:
         parts.append("")
-        parts.append(
-            "Negativliste aus dem letzten Prompt-Review — diese Fehler/Widersprüche vermeiden:"
-        )
+        parts.append(str(pack.get("prompt_generation_avoid_header") or "").strip())
         for i, note in enumerate(avoids[:8], 1):
             parts.append(f"{i}) {note}")
     return "\n".join(parts).strip() + "\n"
@@ -129,21 +119,17 @@ HARD_RULE_CHECKS: list[tuple[str, tuple[str, ...]]] = [
     ),
 ]
 
-SOFT_AMBIENCE_AUDIO_RULE = (
-    "Ton (verbindlich): nur weiche, durchgehende Umgebungsgeräusche, "
-    "abgeleitet aus dem Schauplatz — {geraeusche}; gleichmäßig und schlaftauglich. "
-    "Verboten: Holzhacken, Axt-/Schlaggeräusche, Impuls-Hits, Schritte, Stimmen, "
-    "Türgeräusche, metallische Schläge, plötzliche Lautstärke-Spikes. "
-    "Gleichmäßiger Pegel über die gesamte Dauer; keine abrupten Transienten."
-)
+def soft_ambience_audio_rule(lang: str | None = None) -> str:
+    return str(_pack(lang).get("soft_ambience_audio_rule") or "")
 
-# Appended when YouTube research signals exist (no text overlay, atmosphere only).
-SEEDANCE_RESEARCH_APPENDIX = (
-    " YouTube-Markt (Recherche): {research_hint} "
-    "Atmosphäre, Anker und Bewegung so wählen, dass sie zu diesen Suchbegriffen passen — "
-    "kein Text im Bild, keine neuen Schnitte; Frame 0 = letzter Frame "
-    "(geschlossener Loop, Ende→Anfang ohne Sprung)."
-)
+
+def seedance_research_appendix(lang: str | None = None) -> str:
+    return str(_pack(lang).get("seedance_research_appendix") or "")
+
+
+# Back-compat module-level strings (default language pack).
+SOFT_AMBIENCE_AUDIO_RULE = soft_ambience_audio_rule()
+SEEDANCE_RESEARCH_APPENDIX = seedance_research_appendix()
 
 PROMPT_FILES = {
     "scene": "scene_prompt.txt",
@@ -186,84 +172,35 @@ def detect_window_setup(slots: dict[str, str] | None = None, text: str | None = 
     return any(m in blob for m in _WINDOW_SETUP_MARKERS)
 
 
-def hard_rule_appendix(*, window_setup: bool) -> str:
+def hard_rule_appendix(*, window_setup: bool, lang: str | None = None) -> str:
+    pack = _pack(lang)
     fenster = (
-        "Fensterregel warm innen / kalt außen; " if window_setup else ""
+        str(pack.get("fenster_hard_appendix") or "") if window_setup else ""
     )
-    return (
-        " [HARD RULES — nicht entfernen: 16:9; "
-        f"{fenster}"
-        "genau ein Ankerobjekt; keine Personen/Menschen; starkes Still — ruhige, klare Komposition; "
-        "Ton nur weiches szenebezogenes Ambient, kein Holzhacken/keine Schläge.]"
-    )
+    tpl = str(pack.get("hard_rule_appendix") or "")
+    return tpl.replace("{fenster}", fenster)
 
 
-def scene_template(*, window_setup: bool) -> str:
-    fenster = (
-        "Fensterregel (verbindlich): Innenraum warm und geborgen; außen kühleres Wetter "
-        "oder kühleres Licht — klarer Kontrast warm innen / kalt außen. "
-        if window_setup
-        else ""
-    )
-    return (
-        "Erzeuge ein starkes Still in 16:9 für {thema}. "
-        "Schauplatz: {schauplatz}. Look: {look}. "
-        f"{fenster}"
-        "Tageszeit und Licht: {licht}. "
-        "Genau ein Ankerobjekt (verbindlich): {motiv} — klar erkennbar, ruhige Komposition. "
-        "Die Kamera zeigt {perspektive}. "
-        "Starkes Still: ruhige, klare Komposition, starke Lesbarkeit des Motivs, keine Unruhe. "
-        "Keine Personen, keine Menschen. Kein Text im Standbild."
-    )
+def scene_template(*, window_setup: bool, lang: str | None = None) -> str:
+    pack = _pack(lang)
+    fenster = str(pack.get("fenster_scene") or "") if window_setup else ""
+    tpl = str(pack.get("scene_template") or "")
+    return tpl.replace("{fenster}", fenster)
 
 
-def seedance_template(*, window_setup: bool) -> str:
-    fenster = (
-        "Fensterregel bleibt: warm innen / kalt außen. " if window_setup else ""
-    )
-    return (
-        "Animiere die Szene in 16:9. Kamera fast fest — optional nur ein ultra-langsamer "
-        "Push-in von höchstens ~3 % über die gesamte Clipdauer; kein Schwenk, kein Schnitt. "
-        f"{fenster}"
-        "Genau ein Ankerobjekt bleibt zentral und stabil. "
-        "Starkes Still als Ausgang: ruhige Komposition, starke Lesbarkeit. "
-        "Keine Personen, keine Menschen. "
-        "TECHNISCHE LOOP-VORGABE (verbindlich, nicht abschwächen): "
-        "Das Referenzbild ist zugleich Start- und Endbild. "
-        "Frame 0 und der letzte Frame müssen dieselbe Komposition, Kameraposition, "
-        "Perspektive und Objektlage zeigen (visuell austauschbar). "
-        "Bewegung der Elemente ist zyklisch oder kehrt zur Startlage zurück, "
-        "sodass der Clip als geschlossene Schleife ohne Sprung Ende→Anfang "
-        "abspielbar ist — kein Geisterbild, kein Schnitt, kein Drift der Architektur. "
-        "Erkennbare Bewegung ist Pflicht (kein Standbild): {bewegte_elemente} "
-        "bewegen sich langsam, gleichmäßig und durchgehend über die gesamte Dauer "
-        "(nur was der Schauplatz trägt — nichts Fremdes erzwingen). "
-        "Perspektive, Ankerobjekt und Raumarchitektur bleiben stabil. "
-        "Draft-Vorschau in 480p; Finalisierung später auf 1080p. "
-        + SOFT_AMBIENCE_AUDIO_RULE
-        + " Keine Musik in Seedance — Musik kommt separat hinzu und wird später gemischt."
-    )
+def seedance_template(*, window_setup: bool, lang: str | None = None) -> str:
+    pack = _pack(lang)
+    fenster = str(pack.get("fenster_seedance") or "") if window_setup else ""
+    soft = soft_ambience_audio_rule(lang)
+    tpl = str(pack.get("seedance_template") or "")
+    return tpl.replace("{fenster}", fenster).replace("{soft_ambience}", soft)
 
 
-def thumbnail_template(*, window_setup: bool) -> str:
-    fenster = (
-        "Fensterregel sichtbar: warm innen / kalt außen. " if window_setup else ""
-    )
-    return (
-        "Verwende das ausgewählte Szenenbild als Referenz. "
-        "Behalte Motiv und Komposition bei — starkes Still, ruhige Komposition. "
-        "Tight crop: Motiv groß und nah, wenig leerer Rand — enger Ausschnitt. "
-        "Calmer colors: gedämpfte, ruhige Töne — Wärme ja, aber kein grelles Neon "
-        "und keine harten Kontrast-Schreie (kein kaltes Studio-Licht im Vordergrund). "
-        "Clear focus: genau ein Ankerobjekt ({motiv}) scharf und zentral lesbar, "
-        "auch klein auf Mobile. "
-        f"{fenster}"
-        "Ausgabe in 16:9. "
-        "Text optional: wenn Text, dann genau 2–4 Wörter, gut lesbar, "
-        "passend zum Thema „{thema}“; sonst textfrei mit ruhiger Wärme. "
-        "Keine Personen, keine Menschen. "
-        "Keine langen Sätze, keine Logos."
-    )
+def thumbnail_template(*, window_setup: bool, lang: str | None = None) -> str:
+    pack = _pack(lang)
+    fenster = str(pack.get("fenster_thumbnail") or "") if window_setup else ""
+    tpl = str(pack.get("thumbnail_template") or "")
+    return tpl.replace("{fenster}", fenster)
 
 
 # Back-compat names for imports / docs (window-aware default = with fenster).
@@ -920,7 +857,7 @@ def _load_run_niche_context(run_dir: Path, research: dict[str, Any] | None) -> d
         "niche_id": niche_id,
         "niche_label": label,
         "niche_notes": notes,
-        "audience": "Menschen, die Entspannung oder Schlaf suchen",
+        "audience": str(_pack().get("default_audience") or "").strip(),
     }
 
 

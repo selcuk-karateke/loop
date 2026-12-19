@@ -338,7 +338,8 @@
     "publishStatus": "/api/runs/{runId}/publish/status",
     "publishTarget": "/api/runs/{runId}/publish/{target}",
     "publishTargetApprove": "/api/runs/{runId}/publish/{target}/approve",
-    "jobs": "/api/jobs/{jobId}"
+    "jobs": "/api/jobs/{jobId}",
+    "jobsCancel": "/api/jobs/{jobId}/cancel"
   },
   "gates": {
     "1": {

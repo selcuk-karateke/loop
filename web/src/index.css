@@ -234,6 +234,26 @@
   transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease;
 }
 
+.job-phase-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.job-phase-label {
+  line-height: 1.25;
+}
+
+.job-phase-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
 .job-phase.is-pending {
   color: color-mix(in oklab, var(--color-ash) 80%, transparent);
 }

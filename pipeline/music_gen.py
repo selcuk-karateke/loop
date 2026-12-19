@@ -1,7 +1,7 @@
 """Procedural 3-minute soft piano bed under ambient (FFmpeg lavfi, no paid APIs).
 
-Designed to sound like a distant held piano chord — mid register, no sub-bass,
-no slow amplitude throb (that read as motor rumble in v4/v5).
+Distant held piano chord — mid register, no sub-bass, no end fade-out.
+Loop join via equal-power wrap (``make_loopable_audio_stem``) + Assemble acrossfade.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from .ffmpeg_ops import require_ffmpeg, run
 
 DEFAULT_SECONDS = 180.0
 PREVIEW_SECONDS = 45.0
-# v7 = mid-register piano chord, no LFO/sub, highpass@200 (anti-rumble).
-MUSIC_BED_VERSION = "7"
+# v8 = mid-register piano chord, no end-fade (loop via acrossfade / wrap).
+MUSIC_BED_VERSION = "8"
 
 # Piano-friendly roots (C3–A4). Never below C3 — low sines read as motor.
 _ROOTS_HZ = (
@@ -110,7 +110,7 @@ def music_profile(topic: str = "", *, seed: str = "") -> dict[str, Any]:
         "brightness": brightness,
         "label": label,
         "fingerprint": fingerprint,
-        "ui_label": f"Klavier-Layer ({label})",
+        "ui_label": f"Klavier-Ambiente ({label})",
     }
 
 
@@ -190,43 +190,53 @@ def generate_loopable_music_wav(
     gain: float = 0.48,
 ) -> tuple[Path, dict[str, Any]]:
     """
-    Soft stereo piano chord WAV, loop-faded.
+    Soft stereo piano chord WAV, loop-ready (no end fade-out).
+
+    Short fade-in only; then equal-power wrap so end→start joins cleanly.
     Highpass removes rumble; lowpass keeps it under Seedance ambience.
     """
+    from .ffmpeg_ops import make_loopable_audio_stem
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg, _ = require_ffmpeg()
     left, right, profile = _pad_expression(topic=topic, seed=seed, gain=gain)
-    fade_in = 1.2
-    fade_out_start = max(0.0, seconds - 1.2)
-    # Kill motor-band rumble; keep soft piano body; gentle ceiling.
-    # 200 Hz highpass: C3 fundamental (~131) is attenuated on purpose —
-    # chord colour lives in 3rds/5ths/octaves above the rumble band.
+    # No afade-out: opposing end fades caused a loudness hole on stream_loop.
     af = (
         "highpass=f=200:poles=2,"
         "lowpass=f=4500,"
-        f"afade=t=in:st=0:d={fade_in},"
-        f"afade=t=out:st={fade_out_start:.3f}:d=1.2,"
+        "afade=t=in:st=0:d=0.4,"
         "alimiter=limit=0.90:level=disabled"
     )
-    run(
-        [
-            ffmpeg,
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"aevalsrc=exprs={left}|{right}:s=48000:d={seconds:.3f}",
-            "-af",
-            af,
-            "-c:a",
-            "pcm_s16le",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            str(out_path),
-        ]
-    )
+    raw_tmp = out_path.with_name(f"{out_path.stem}.rawtmp{out_path.suffix}")
+    try:
+        run(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"aevalsrc=exprs={left}|{right}:s=48000:d={seconds:.3f}",
+                "-af",
+                af,
+                "-c:a",
+                "pcm_s16le",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(raw_tmp),
+            ]
+        )
+        make_loopable_audio_stem(raw_tmp, out_path, crossfade_seconds=0.6)
+    finally:
+        if raw_tmp.exists():
+            try:
+                raw_tmp.unlink()
+            except OSError:
+                pass
+    profile["loopable"] = True
+    profile["end_fade"] = False
     sidecar = out_path.with_suffix(".profile.json")
     sidecar.write_text(
         json.dumps(profile, indent=2, ensure_ascii=False) + "\n",

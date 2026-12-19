@@ -85,9 +85,11 @@ class InstagramPublishAdapter:
                 PublishError(
                     code="AUTH_NOT_CONFIGURED",
                     message=(
-                        "Instagram nicht konfiguriert — "
-                        "INSTAGRAM_USER_ID + INSTAGRAM_ACCESS_TOKEN "
-                        "(Facebook-Page-Token) in .env setzen."
+                        "Instagram nicht konfiguriert — braucht "
+                        "INSTAGRAM_USER_ID (IG Business/Creator) + "
+                        "INSTAGRAM_ACCESS_TOKEN (Facebook-Page-Token mit "
+                        "instagram_content_publish). Konto muss mit einer "
+                        "Facebook-Page verknüpft sein; Graph Reels API."
                     ),
                 )
             )

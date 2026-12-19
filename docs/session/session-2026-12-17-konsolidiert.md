@@ -104,3 +104,13 @@ PrioritÃ¤t laut Nutzer-Schwerpunkten: Job-Progress-Sektionen â†’ Live Log â†’ Re
 - `session-2026-12-17-pipeline-task-list.md`
 - `approve-lauf-vertrag.md`
 - **diese Datei:** `session-2026-12-17-konsolidiert.md`
+
+---
+
+## Nachtrag 18.12.2026 — Tagesarbeit
+
+Siehe docs/session/day-2026-12-18-plan.md. Kurz: pre-implementation Check, Split-Vertrag, job_progress.py aus pi.py, Higgsfield-Lücken (Soul/MCP, Finalize-Key). Nano Banana nicht einbauen.
+
+### 18.12. Prompt-Sprachdateien
+pipeline/prompts/de.json + en.json; Loader in pipeline/prompts/; siehe prompts-sprachen-2026-12-18.md.
+

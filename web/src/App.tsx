@@ -21,11 +21,13 @@ import {
 } from "lucide-react";
 import {
   api,
+  cancelActiveJob,
   clearActivityError,
   formatElapsed,
-  formatSectionPercent,
+  formatProgressPercent,
   getActivity,
   mediaUrl,
+  normalizeProgressSectionEtas,
   normalizeProgressSections,
   pipelineProgress,
   setActivityError,
@@ -35,6 +37,7 @@ import {
   type AmbientAudioSourceOption,
   type AudioOption,
   type Niche,
+  type ProgressSectionEtas,
   type ProgressSections,
   type ResearchPreview,
   type RunPayload,
@@ -44,13 +47,14 @@ import {
   type YouTubePublishResult,
 } from "./api";
 import { canCommitPromptBlurSave } from "./promptSaveGuard";
+import { formatPublishStatus, youtubeStatusLine } from "./publishStatus";
 
 const DEFAULT_AMBIENT_AUDIO_SOURCE: AmbientAudioSource = "ffmpeg_piano";
 
 const AMBIENT_SOURCE_FALLBACK: AmbientAudioSourceOption[] = [
   {
     id: "ffmpeg_piano",
-    label: "FFmpeg-Klavier",
+    label: "Klavier-Ambiente",
     available: true,
   },
   {
@@ -140,12 +144,12 @@ function PromptReviewPanel({
 
 function ambientSourceBlurb(source: AmbientAudioSource): string {
   if (source === "seedance_clip") {
-    return "Umgebungston aus dem Seedance-Video (plus leiser Klavier-Layer).";
+    return "Umgebungston aus dem Seedance-Video (plus Musiksample).";
   }
   if (source === "higgsfield_seed_audio") {
     return "Umgebungston über Higgsfield Seed Audio.";
   }
-  return "Umgebungston = FFmpeg-Klavier (music_bed.profile.json).";
+  return "Umgebungston = Klavier-Ambiente.";
 }
 import { ActivityLog } from "./chrome/ActivityLog";
 import { CollapsibleCard } from "./chrome/CollapsibleCard";
@@ -262,13 +266,13 @@ function friendlyDraftError(raw: string): string {
 /** Human labels for audio option rows coming from the API. */
 function audioOptionLabel(opt: { label?: string; kind?: string }): string {
   const raw = (opt.label || "").trim();
-  if (/piano-layer/i.test(raw) || raw === "Klavier-Layer") {
-    return raw.replace(/Piano-Layer/i, "Klavier-Layer");
+  if (/piano-layer|klavier-layer/i.test(raw) || raw === "Klavier-Layer") {
+    return raw.replace(/Piano-Layer|Klavier-Layer/gi, "Klavier-Ambiente");
   }
   if (opt.kind === "music" && /unter Ambient/i.test(raw)) {
-    return "Klavier-Layer";
+    return "Klavier-Ambiente";
   }
-  return raw || (opt.kind === "music" ? "Klavier-Layer" : "Audio");
+  return raw || (opt.kind === "music" ? "Klavier-Ambiente" : "Audio");
 }
 
 /** <audio> whose volume tracks a live gain_db (preview only; mix still uses API). */
@@ -276,32 +280,88 @@ function LiveGainAudio({
   src,
   gainDb,
   className = "mt-3 w-full",
+  showLoopToggle = true,
 }: {
   src: string;
   gainDb: number;
   className?: string;
+  /** Toggle seamless-ish loop so the end→start join is audible. */
+  showLoopToggle?: boolean;
 }) {
   const ref = useRef<HTMLAudioElement | null>(null);
+  const [loopOn, setLoopOn] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.volume = dbToLinearVolume(gainDb);
-  }, [gainDb, src]);
+    el.loop = loopOn;
+  }, [gainDb, src, loopOn]);
   return (
-    <audio
-      ref={ref}
-      className={className}
-      controls
-      preload="metadata"
-      src={src}
-      onLoadedMetadata={(e) => {
-        e.currentTarget.volume = dbToLinearVolume(gainDb);
-      }}
-      onPlay={(e) => {
-        e.currentTarget.volume = dbToLinearVolume(gainDb);
-      }}
-    />
+    <div className={className}>
+      <audio
+        ref={ref}
+        className="w-full"
+        controls
+        preload="metadata"
+        src={src}
+        loop={loopOn}
+        onLoadedMetadata={(e) => {
+          e.currentTarget.volume = dbToLinearVolume(gainDb);
+          e.currentTarget.loop = loopOn;
+        }}
+        onPlay={(e) => {
+          e.currentTarget.volume = dbToLinearVolume(gainDb);
+          e.currentTarget.loop = loopOn;
+        }}
+        onEnded={(e) => {
+          // Hard fallback if loop attr races: jump to start immediately.
+          if (!loopOn) return;
+          const el = e.currentTarget;
+          el.currentTime = 0;
+          void el.play().catch(() => undefined);
+        }}
+      />
+      {showLoopToggle ? (
+        <button
+          type="button"
+          className={
+            loopOn
+              ? "mt-2 rounded-md border border-ember/50 bg-ember/15 px-3 py-1.5 text-xs text-mist"
+              : "mt-2 rounded-md border border-mist/25 px-3 py-1.5 text-xs text-ash hover:border-mist/40"
+          }
+          aria-pressed={loopOn}
+          onClick={() => {
+            setLoopOn((v) => {
+              const next = !v;
+              const el = ref.current;
+              if (el) {
+                el.loop = next;
+                if (next && el.paused) {
+                  void el.play().catch(() => undefined);
+                }
+              }
+              return next;
+            });
+          }}
+        >
+          {loopOn
+            ? "Wiederholen an — Naht Ende→Anfang hörbar"
+            : "Wiederholen — Loop-Naht prüfen"}
+        </button>
+      ) : null}
+    </div>
   );
+}
+
+function finalizeModeLabel(mode: string): string {
+  if (mode === "higgsfield_same_draft") {
+    return "natives Higgsfield-Finalize (braucht Open-API Key + ALLOW_HTTP)";
+  }
+  if (mode === "local_ffmpeg_1080p") {
+    return "lokaler FFmpeg-Upscale (explizites Opt-in)";
+  }
+  const raw = mode.trim();
+  return raw ? `${raw} · Unbekannt` : "Unbekannt";
 }
 
 export default function App() {
@@ -343,6 +403,8 @@ export default function App() {
   } | null>(null);
   const [topicAccepted, setTopicAccepted] = useState(false);
   const [run, setRun] = useState<RunPayload | null>(null);
+  const runIdRef = useRef<string | null>(null);
+  runIdRef.current = run?.run_id ?? null;
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<string | null>(null);
@@ -350,6 +412,8 @@ export default function App() {
   const [jobProgressStep, setJobProgressStep] = useState<string | null>(null);
   const [jobProgressSections, setJobProgressSections] =
     useState<ProgressSections | null>(null);
+  const [jobProgressSectionEtas, setJobProgressSectionEtas] =
+    useState<ProgressSectionEtas | null>(null);
   /** Server ETA remaining (seconds); UI counts down between polls. */
   const [jobEtaSeconds, setJobEtaSeconds] = useState<number | null>(null);
   const [jobEtaSyncedAt, setJobEtaSyncedAt] = useState<number | null>(null);
@@ -381,11 +445,10 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [busy]);
   useEffect(() => {
-    if (typeof activity.etaSeconds === "number" && activity.busy) {
+    if (activity.busy && typeof activity.etaSeconds === "number") {
       setJobEtaSeconds(activity.etaSeconds);
       setJobEtaSyncedAt(Date.now());
-    }
-    if (!activity.busy && !jobBusy) {
+    } else if (!jobBusy) {
       setJobEtaSeconds(null);
       setJobEtaSyncedAt(null);
     }
@@ -632,6 +695,9 @@ export default function App() {
       setJobProgressSections(
         normalizeProgressSections(job.progress_sections),
       );
+      setJobProgressSectionEtas(
+        normalizeProgressSectionEtas(job.progress_section_etas),
+      );
     }, `Run ${runId} fortsetzen…`);
 
   /** Explicit preferred resume — not used on cold load unless AUTO_RESUME_PREFERRED_RUN. */
@@ -692,6 +758,7 @@ export default function App() {
     setJobProgress(null);
     setJobProgressStep(null);
     setJobProgressSections(null);
+    setJobProgressSectionEtas(null);
     setJobEtaSeconds(null);
     setJobEtaSyncedAt(null);
     setJobStartedAt(null);
@@ -783,6 +850,9 @@ export default function App() {
         if (stepLabel) setJobProgressStep(stepLabel);
         const sections = normalizeProgressSections(job.progress_sections);
         if (sections) setJobProgressSections(sections);
+        setJobProgressSectionEtas(
+          normalizeProgressSectionEtas(job.progress_section_etas),
+        );
         syncJobEta(job);
         if (job.status === "completed") {
           setJobProgress(100);
@@ -796,11 +866,23 @@ export default function App() {
               metadaten: 100,
             },
           );
-          const fresh = await api.getRun(run!.run_id);
+          setJobProgressSectionEtas(
+            normalizeProgressSectionEtas(job.progress_section_etas) ?? {
+              warteschlange: { eta_seconds: 0, elapsed_seconds: null },
+              upload: { eta_seconds: 0, elapsed_seconds: null },
+              metadaten: { eta_seconds: 0, elapsed_seconds: null },
+            },
+          );
+          const rid = runIdRef.current;
+          if (!rid) {
+            stopPoll();
+            return;
+          }
+          const fresh = await api.getRun(rid, { quiet: true });
+          if (cancelled || ac.signal.aborted) return;
+          const out = await api.output(fresh.run_id, false, { quiet: true });
           if (cancelled || ac.signal.aborted) return;
           setRun(fresh);
-          const out = await api.output(fresh.run_id);
-          if (cancelled || ac.signal.aborted) return;
           setOutput(out);
           setStep(WIZARD_STEP_MAX);
           stopPoll();
@@ -848,9 +930,13 @@ export default function App() {
       ac.abort();
       if (jobPollAbortRef.current === ac) jobPollAbortRef.current = null;
     };
-  }, [jobId, run]);
+  }, [jobId]);
 
   const abortFullJobPoll = () => {
+    const id = jobId;
+    if (id) {
+      void api.cancelJob(id).catch(() => undefined);
+    }
     jobPollAbortRef.current?.abort();
     jobPollAbortRef.current = null;
     setJobBusy(false);
@@ -859,8 +945,13 @@ export default function App() {
     setJobStartedAt(null);
     setJobProgressStep("Abgebrochen");
     setJobProgressSections(null);
+    setJobProgressSectionEtas(null);
     setJobEtaSeconds(null);
     setJobEtaSyncedAt(null);
+  };
+
+  const abortPipelineJob = () => {
+    void cancelActiveJob().catch(() => undefined);
   };
 
   // Resume Langvideo progress if the run already has a full_job_id
@@ -890,6 +981,9 @@ export default function App() {
           );
           setJobProgressSections(
             normalizeProgressSections(job.progress_sections),
+          );
+          setJobProgressSectionEtas(
+            normalizeProgressSectionEtas(job.progress_section_etas),
           );
         }
       })
@@ -1160,6 +1254,18 @@ export default function App() {
     (wizardGet(wizardBag, "thumbnailOptions") as ThumbOption[] | undefined) ??
     output?.thumbnail_options ??
     [];
+  const selectedThumbId =
+    (wizardGet(wizardBag, "thumbnailSelected") as string | undefined) ??
+    output?.thumbnail_selected ??
+    null;
+  const selectedThumb =
+    thumbOptions.find((opt) => opt.id === selectedThumbId) ?? null;
+  const youtubeThumbSrc = selectedThumb
+    ? mediaUrl(selectedThumb.url, selectedThumb.cache_bust)
+    : mediaUrl(
+        ytPrepare?.thumbnail_url ?? run?.urls?.thumbnail,
+        selectedThumbId ?? sceneMediaBust,
+      );
 
   const hasLoop = runHasLoop(run);
 
@@ -1462,6 +1568,9 @@ export default function App() {
       setJobProgressSections(
         normalizeProgressSections(res.job.progress_sections),
       );
+      setJobProgressSectionEtas(
+        normalizeProgressSectionEtas(res.job.progress_section_etas),
+      );
     }, "POST …/full — Langvideo (ffmpeg build_full)");
 
   const pickThumb = (id: string) =>
@@ -1469,6 +1578,12 @@ export default function App() {
       if (!run) return;
       const updated = await api.selectThumbnail(run.run_id, id);
       setRun(updated);
+      try {
+        const prep = await api.youtubePrepare(run.run_id, ytAllowLowQuality);
+        setYtPrepare(prep);
+      } catch {
+        /* preview refresh optional */
+      }
     }, "POST …/thumbnails/select — Titelbild");
 
   const genThumbs = () =>
@@ -1477,6 +1592,12 @@ export default function App() {
       const updated = await api.generateThumbnails(run.run_id);
       setRun(updated);
       setStep(WIZARD_STEP_MAX);
+      try {
+        const prep = await api.youtubePrepare(run.run_id, ytAllowLowQuality);
+        setYtPrepare(prep);
+      } catch {
+        /* preview refresh optional */
+      }
     }, "POST …/thumbnails/generate — Titelbild");
 
   const uploadOwn = (kind: "scene" | "loop" | "music" | "thumbnail" | "sfx") => {
@@ -2052,11 +2173,17 @@ export default function App() {
                           onClick={() => {
                             const keywords = customNicheLook.trim();
                             if (!keywords) return;
-                            const fillName = !customNicheLabel.trim();
+                            const nameNow = customNicheLabel.trim();
+                            const knownNicheName = niches.some(
+                              (n) =>
+                                (n.label_de || "").trim().toLowerCase() ===
+                                nameNow.toLowerCase(),
+                            );
+                            const fillName = !nameNow || !knownNicheName;
                             void wrap(async () => {
                               const res = await api.completeNicheLook({
                                 keywords,
-                                name: customNicheLabel.trim() || undefined,
+                                name: fillName ? undefined : nameNow,
                                 fill_name: fillName,
                               });
                               if (!res.ok || !res.look?.trim()) {
@@ -2077,10 +2204,13 @@ export default function App() {
                                 res.keywords_text ||
                                 (res.keywords || []).join(", ")
                               ).trim();
-                              if (kwText) {
+                              if (kwText && !customNicheKeywords.trim()) {
                                 setCustomNicheKeywords(kwText);
                               }
-                              if (res.notes_de?.trim()) {
+                              if (
+                                res.notes_de?.trim() &&
+                                !customNicheNotes.trim()
+                              ) {
                                 setCustomNicheNotes(res.notes_de.trim());
                               }
                             }, "Look vervollständigen…");
@@ -2093,7 +2223,7 @@ export default function App() {
                         className="min-h-[4.5rem] w-full rounded-lg border border-mist/15 bg-panel px-3 py-2 text-sm text-mist outline-none focus:border-ember"
                         value={customNicheLook}
                         data-testid="custom-niche-look"
-                        placeholder="Stichworte, z. B. zwei Monitore, Ananas, PC…"
+                        placeholder="Stichworte, z. B. Regen am Fenster, Kaminfeuer"
                         required
                         onChange={(e) => setCustomNicheLook(e.target.value)}
                       />
@@ -2776,9 +2906,9 @@ export default function App() {
               </p>
               {(
                 [
-                  ["scene", "Szenenbild · soul_cinematic"],
+                  ["scene", "Szenenbild · Nano Banana 2.1"],
                   ["seedance", "Animation · Seedance"],
-                  ["thumbnail", "Titelbild · warm / Kontrast / nah"],
+                  ["thumbnail", "Titelbild · Banana ×3"],
                 ] as const
               ).map(([key, label]) => {
                 const value =
@@ -3068,8 +3198,7 @@ export default function App() {
                   </p>
                   {opt.kind === "music" ? (
                     <p className="mt-1 text-xs text-ash">
-                      Leiser Klavier-Akkord unter dem Umgebungston (eigene Spur,
-                      Lautstärke separat).
+                      Musik unter dem Umgebungston (eigene Spur, Lautstärke separat).
                     </p>
                   ) : null}
                   {playUrl ? (
@@ -3277,11 +3406,18 @@ export default function App() {
                 <p className="text-xs uppercase tracking-[0.18em] text-ash">
                   Musik-Übergang (Ende zum Anfang der 3-Min-Spur)
                 </p>
-                <audio
+                <LiveGainAudio
+                  src={mediaUrl(run.urls.music_seam)!}
+                  gainDb={0}
                   className="mt-3 w-full"
-                  controls
-                  src={mediaUrl(run.urls.music_seam)}
                 />
+                {typeof (run.qc as { music_seam?: { message?: string } } | null)
+                  ?.music_seam?.message === "string" ? (
+                  <p className="mt-2 text-xs text-ash">
+                    {(run.qc as { music_seam: { message: string } }).music_seam
+                      .message}
+                  </p>
+                ) : null}
               </div>
             ) : null}
             {run.qc && Object.keys(run.qc).length > 0 ? (
@@ -3334,6 +3470,22 @@ export default function App() {
                 1080p-Clip gesperrt — zuerst Kurzvorschau freigeben (Schritt 5).
               </p>
             ) : null}
+            <p className="text-xs text-ash" data-testid="final-loop-hint">
+              480p-Draft wird zum 1080p-Endclip. Voraussetzung: Kurzvorschau
+              freigegeben. Erneutes Rendern ersetzt den bisherigen 1080p-Clip
+              und setzt die Freigabe zurück.
+            </p>
+            <p className="text-xs text-ash" data-testid="final-loop-mode">
+              Modus:{" "}
+              {finalizeModeLabel(
+                wizardGetString(
+                  (run.wizard ?? {}) as Record<string, unknown>,
+                  "finalizeMode",
+                ) ||
+                  run.status?.finalize_mode ||
+                  "higgsfield_same_draft",
+              )}
+            </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -3349,6 +3501,8 @@ export default function App() {
                     <span className="spinner" aria-hidden />
                     <span>{statusLabel}</span>
                   </>
+                ) : run.urls.final_loop ? (
+                  "1080p-Clip neu rendern"
                 ) : (
                   "1080p-Clip rendern"
                 )}
@@ -3434,8 +3588,9 @@ export default function App() {
                     Titelbild
                   </p>
                   <p className="mt-1 text-sm text-mist">
-                    Aus dem Szenenbild: drei Looks — warm, Kontrast, nah
-                    (Crop). Ohne Text-Overlay.
+                    Drei Varianten mit Nano Banana 2.1 vom Szenen-Still —
+                    Stil und Komposition im Prompt, kurzer Text (2–4 Wörter)
+                    aus Nische/Thema.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -3655,6 +3810,26 @@ export default function App() {
                         : "OAuth-Client fehlt"}
                 </span>
               </div>
+              <p
+                className="text-sm text-mist"
+                role="status"
+                data-testid="youtube-publish-status"
+              >
+                {youtubeStatusLine({
+                  oauth: ytOAuth,
+                  approved: ytPublishApproved,
+                  busy,
+                  statusLabel,
+                  resultUrl: ytResult?.url,
+                  platformStatus: publishPlatforms.find(
+                    (p) => p.target === "youtube",
+                  )?.publish_status,
+                  platformError: publishPlatforms.find(
+                    (p) => p.target === "youtube",
+                  )?.error?.message,
+                  errorText: error,
+                })}
+              </p>
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
@@ -3694,9 +3869,10 @@ export default function App() {
                   <p className="text-xs uppercase tracking-[0.18em] text-ash">
                     Titelbild
                   </p>
-                  {ytPrepare?.thumbnail_url ? (
+                  {youtubeThumbSrc ? (
                     <img
-                      src={mediaUrl(ytPrepare.thumbnail_url)}
+                      key={youtubeThumbSrc}
+                      src={youtubeThumbSrc}
                       alt="YouTube-Titelbild"
                       className="aspect-video w-full rounded border border-mist/15 object-cover"
                     />
@@ -3967,8 +4143,9 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                 Weitere Plattformen
               </h2>
               <p className="text-sm text-ash">
-                Instagram, Spotify und Shopify — jeweils erst Ja-Freigabe, dann
-                Publish. Tokens in .env; ohne Config bleibt der Button inaktiv.
+                Instagram, TikTok, Spotify und Shopify — jeweils erst
+                Ja-Freigabe, dann Publish. IG/TikTok bekommen automatisch 9:16.
+                Tokens in .env; ohne Config bleibt der Button inaktiv.
               </p>
               <div className="space-y-3">
                 {publishPlatforms
@@ -3981,9 +4158,17 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                       <div className="min-w-[8rem]">
                         <p className="font-medium text-mist">{p.label}</p>
                         <p className="text-xs text-ash">
-                          Status: {p.publish_status}
-                          {!p.configured ? " · nicht konfiguriert" : ""}
-                          {p.external_id ? ` · ID ${p.external_id}` : ""}
+                          {(() => {
+                            const st = formatPublishStatus(p.publish_status);
+                            return (
+                              <>
+                                Status: {st.text}
+                                {st.known ? ` · ${st.code}` : ""}
+                                {!p.configured ? " · nicht konfiguriert" : ""}
+                                {p.external_id ? ` · ID ${p.external_id}` : ""}
+                              </>
+                            );
+                          })()}
                         </p>
                         {p.external_url ? (
                           <a
@@ -4119,12 +4304,12 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                     activity.label ||
                     "Job läuft";
                   const pct =
-                    typeof jobProgress === "number"
+                    jobBusy && typeof jobProgress === "number"
                       ? jobProgress
                       : activity.progressPercent;
                   const pctLabel =
                     typeof pct === "number" && Number.isFinite(pct) && pct > 0
-                      ? ` · ${Math.round(pct)}%`
+                      ? ` · ${formatProgressPercent(pct)}`
                       : "";
                   return `${step}${pctLabel}`;
                 })()}
@@ -4143,73 +4328,25 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                     {busy
                       ? (() => {
                           const pct =
-                            typeof jobProgress === "number"
+                            jobBusy && typeof jobProgress === "number"
                               ? jobProgress
                               : activity.progressPercent;
                           return typeof pct === "number" &&
                             Number.isFinite(pct) &&
                             pct > 0
-                            ? `${Math.round(pct)}%`
+                            ? formatProgressPercent(pct)
                             : "läuft";
                         })()
                       : error
                         ? "fehler"
-                        : "bereit"}
+                        : formatProgressPercent(
+                            ((Math.max(1, Math.min(7, step)) - 1) / 7) * 100 +
+                              100 / 14,
+                          )}
                   </span>
                 }
               >
                 <div className="p-4">
-                  {(() => {
-                    const sections =
-                      jobProgressSections || activity.progressSections;
-                    const showEta =
-                      busy &&
-                      typeof displayEtaSeconds === "number" &&
-                      Number.isFinite(displayEtaSeconds);
-                    if ((!sections || (!busy && !jobBusy)) && !showEta) {
-                      return null;
-                    }
-                    return (
-                      <div className="mb-4 space-y-2">
-                        {showEta ? (
-                          <p
-                            className="flex justify-between gap-3 text-sm tabular-nums text-mist"
-                            data-testid="job-eta-remaining"
-                          >
-                            <span className="text-ash">Restzeit</span>
-                            <span className="font-display text-lg text-glow">
-                              {formatElapsed(displayEtaSeconds * 1000)}
-                            </span>
-                          </p>
-                        ) : null}
-                        {sections && (busy || jobBusy) ? (
-                          <ul
-                            className="space-y-1.5 text-sm tabular-nums text-mist"
-                            data-testid="job-progress-sections"
-                          >
-                            <li className="flex justify-between gap-3">
-                              <span className="text-ash">Warteschlange</span>
-                              <span>
-                                {formatSectionPercent(sections.warteschlange)}
-                              </span>
-                            </li>
-                            <li className="flex justify-between gap-3">
-                              <span className="text-ash">Upload</span>
-                              <span>
-                                {formatSectionPercent(sections.upload)}
-                              </span>
-                            </li>
-                            <li className="flex justify-between gap-3">
-                              <span className="text-ash">Metadaten</span>
-                              <span>
-                                {formatSectionPercent(sections.metadaten)}
-                              </span>
-                            </li>
-                          </ul>
-                        ) : null}
-                      </div>
-                    );
-                  })()}
                   <JobProgressPanel
                     activity={activity}
                     pendingAction={pendingAction}
@@ -4225,6 +4362,22 @@ Scope: youtube.upload — getrennt vom Recherche-API-Key (YOUTUBE_API_KEY).`}
                             onAbort: abortFullJobPoll,
                           }
                         : null
+                    }
+                    progressSections={
+                      jobBusy
+                        ? jobProgressSections || activity.progressSections
+                        : activity.progressSections
+                    }
+                    progressSectionEtas={
+                      jobBusy
+                        ? jobProgressSectionEtas || activity.progressSectionEtas
+                        : activity.progressSectionEtas
+                    }
+                    etaSeconds={displayEtaSeconds}
+                    onCancelJob={
+                      activity.busy && activity.jobId
+                        ? abortPipelineJob
+                        : undefined
                     }
                     error={error}
                     errorStep={errorStep}

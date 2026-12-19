@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ActivityState } from "../api";
+import { formatProgressPercent, type ActivityState } from "../api";
 import { CollapsibleCard } from "./CollapsibleCard";
 
 type LogStatus = "running" | "ok" | "warn" | "error";
@@ -70,9 +70,8 @@ function withPercent(text: string, pct: number | null | undefined): string {
   if (typeof pct !== "number" || !Number.isFinite(pct) || pct <= 0) {
     return text;
   }
-  const rounded = Math.round(pct);
-  if (/\d+%$/.test(text.trim())) return text;
-  return `${text} · ${rounded}%`;
+  if (/\d+(?:[.,]\d+)?%$/.test(text.trim())) return text;
+  return `${text} · ${formatProgressPercent(pct)}`;
 }
 
 export function ActivityLog({
@@ -251,7 +250,7 @@ export function ActivityLog({
   const lastText = (lastLine?.text || "").trim();
   const pctBit =
     streaming && typeof pct === "number" && Number.isFinite(pct) && pct > 0
-      ? `${Math.round(pct)}%`
+      ? formatProgressPercent(pct)
       : null;
   const collapsedDesc = error
     ? error

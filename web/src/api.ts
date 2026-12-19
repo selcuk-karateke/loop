@@ -26,6 +26,18 @@ export type ProgressSections = {
   metadaten: number;
 };
 
+/** Coarse per-section remaining/elapsed, derived from the overall ETA. */
+export type SectionTime = {
+  eta_seconds: number | null;
+  elapsed_seconds: number | null;
+};
+
+export type ProgressSectionEtas = {
+  warteschlange: SectionTime;
+  upload: SectionTime;
+  metadaten: SectionTime;
+};
+
 export type ActivityState = {
   pending: number;
   busy: boolean;
@@ -46,6 +58,8 @@ export type ActivityState = {
   progressStep: string | null;
   /** Section percents from job payload (preferred over a single number). */
   progressSections: ProgressSections | null;
+  /** Per-section remaining/elapsed from progress_section_etas. */
+  progressSectionEtas: ProgressSectionEtas | null;
   /** Server wall-clock remaining estimate (seconds). */
   etaSeconds: number | null;
   /** Server wall-clock elapsed (seconds). */
@@ -74,10 +88,44 @@ export function normalizeProgressSections(
   };
 }
 
+export function normalizeProgressSectionEtas(
+  raw: unknown,
+): ProgressSectionEtas | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (!("warteschlange" in o) && !("upload" in o) && !("metadaten" in o)) {
+    return null;
+  }
+  const one = (key: keyof ProgressSectionEtas): SectionTime => {
+    const row = o[key];
+    if (!row || typeof row !== "object") {
+      return { eta_seconds: null, elapsed_seconds: null };
+    }
+    const rec = row as Record<string, unknown>;
+    const num = (value: unknown) =>
+      typeof value === "number" && Number.isFinite(value) ? value : null;
+    return {
+      eta_seconds: num(rec.eta_seconds),
+      elapsed_seconds: num(rec.elapsed_seconds),
+    };
+  };
+  return {
+    warteschlange: one("warteschlange"),
+    upload: one("upload"),
+    metadaten: one("metadaten"),
+  };
+}
+
 /** German one-decimal percent label, e.g. 88,4 %. */
 export function formatSectionPercent(value: number): string {
   const n = Number.isFinite(value) ? value : 0;
   return `${n.toFixed(1).replace(".", ",")} %`;
+}
+
+/** Overall job percent with one decimal so long waits still visibly tick. */
+export function formatProgressPercent(value: number): string {
+  const n = Number.isFinite(value) ? value : 0;
+  return `${n.toFixed(1).replace(".", ",")}%`;
 }
 
 type Listener = () => void;
@@ -99,6 +147,7 @@ let activity: ActivityState = {
   progressPercent: null,
   progressStep: null,
   progressSections: null,
+  progressSectionEtas: null,
   etaSeconds: null,
   elapsedSeconds: null,
   logLines: [],
@@ -109,6 +158,8 @@ let activityLogSeq = 0;
 const listeners = new Set<Listener>();
 const labelStack: string[] = [];
 const startedAtStack: number[] = [];
+/** Abort polling for the active requestRunJob (UI Abbrechen). */
+let activeJobPollAbort: AbortController | null = null;
 
 function emit() {
   activity = {
@@ -159,9 +210,21 @@ export function appendActivityLog(
 }
 
 function endActivity() {
+  const finished = labelStack[labelStack.length - 1];
   activity.pending = Math.max(0, activity.pending - 1);
   labelStack.pop();
   startedAtStack.pop();
+  if (finished) {
+    const needle = `▶ ${finished}`;
+    activity = {
+      ...activity,
+      logLines: activity.logLines.map((line) =>
+        line.status === "running" && line.text === needle
+          ? { ...line, status: "ok" as const }
+          : line,
+      ),
+    };
+  }
   if (activity.pending === 0) {
     activity = {
       ...activity,
@@ -171,6 +234,7 @@ function endActivity() {
       progressPercent: null,
       progressStep: null,
       progressSections: null,
+      progressSectionEtas: null,
       etaSeconds: null,
       elapsedSeconds: null,
     };
@@ -239,7 +303,7 @@ export function jobPhasesFor(
   if (/full|langvideo|final-mix/.test(key)) {
     return [
       { id: "queue", label: "Warteschlange" },
-      { id: "bed", label: "Audio-Bett" },
+      { id: "bed", label: "Musikbett" },
       { id: "mix", label: "Langvideo-Mix" },
       { id: "export", label: "Export" },
     ];
@@ -304,6 +368,60 @@ export function jobPhasesFor(
   ];
 }
 
+/** Backend section keys — mapped onto job-specific phase cards by index. */
+export const PHASE_SECTION_KEYS = [
+  "warteschlange",
+  "upload",
+  "metadaten",
+] as const;
+
+/** Percent + ETA for each job phase card (labels come from jobPhasesFor). */
+export function phaseCardStats(
+  phaseCount: number,
+  opts: {
+    sections: ProgressSections | null;
+    sectionEtas: ProgressSectionEtas | null;
+    percent: number | null;
+    etaSeconds: number | null;
+    phaseIdx: number;
+    /** YouTube upload jobs may use Warteschlange/Upload/Metadaten buckets. */
+    useUploadSections?: boolean;
+  },
+): { percent: number; etaSeconds: number | null }[] {
+  const n = Math.max(0, phaseCount);
+  const {
+    sections,
+    sectionEtas,
+    percent,
+    etaSeconds,
+    phaseIdx,
+    useUploadSections = false,
+  } = opts;
+  return Array.from({ length: n }, (_, i) => {
+    if (
+      useUploadSections &&
+      sections &&
+      i < PHASE_SECTION_KEYS.length
+    ) {
+      const key = PHASE_SECTION_KEYS[i]!;
+      const mapped = sections[key];
+      const eta =
+        sectionEtas?.[key]?.eta_seconds ??
+        (i === phaseIdx ? etaSeconds : i < phaseIdx ? 0 : null);
+      return { percent: mapped, etaSeconds: eta };
+    }
+    if (i < phaseIdx) return { percent: 100, etaSeconds: 0 };
+    if (i === phaseIdx) {
+      return {
+        percent:
+          typeof percent === "number" && Number.isFinite(percent) ? percent : 0,
+        etaSeconds,
+      };
+    }
+    return { percent: 0, etaSeconds: null };
+  });
+}
+
 /** Soft phase index from percent / status when backend has no fine steps. */
 export function activePhaseIndex(
   phases: { id: string; label: string }[],
@@ -323,6 +441,38 @@ export function activePhaseIndex(
   }
   if (opts.status === "queued" || (opts.percent != null && opts.percent < 15)) {
     return 0;
+  }
+  const step = (opts.stepLabel || "").toLowerCase();
+  if (step) {
+    const byId = (id: string) => phases.findIndex((p) => p.id === id);
+    if (/titelbild|ausgabe|export|fertig|mux/.test(step)) {
+      const i = byId("export");
+      if (i >= 0) return i;
+    }
+    if (/audio-bett|mix_ambient|ambient_bed|musik-bett/.test(step)) {
+      const i = byId("bed");
+      if (i >= 0) return i;
+    }
+    if (
+      /creator-loop|xfade|langvideo|build_full|build_clip_sequence|stream-copy/.test(
+        step,
+      )
+    ) {
+      const i = byId("mix");
+      if (i >= 0) return i;
+    }
+    if (/ton erzeugen|generate_audio|ambiente/.test(step)) {
+      const i = byId("gen");
+      if (i >= 0) return i;
+    }
+    if (/upload/.test(step)) {
+      const i = byId("upload");
+      if (i >= 0) return i;
+    }
+    if (/metadaten/.test(step)) {
+      const i = byId("meta");
+      if (i >= 0) return i;
+    }
   }
   if (opts.percent != null) {
     return Math.min(n - 1, Math.max(0, Math.floor((opts.percent / 100) * (n - 1))));
@@ -438,6 +588,57 @@ type JobEnvelope = {
   result?: { run?: RunPayload };
 };
 
+type PolledJob = {
+  id?: string;
+  status?: string;
+  kind?: string;
+  progress?: number;
+  progress_percent?: number;
+  progress_step?: string;
+  step?: string;
+  progress_sections?: ProgressSections | Record<string, number>;
+  progress_section_etas?: unknown;
+  eta_seconds?: number | null;
+  elapsed_seconds?: number | null;
+};
+
+function clearPolledJobProgress() {
+  patchActivity({
+    progressPercent: null,
+    progressStep: null,
+    progressSections: null,
+    progressSectionEtas: null,
+    etaSeconds: null,
+    elapsedSeconds: null,
+  });
+}
+
+function ingestJobProgress(job: PolledJob, fallbackJobId?: string) {
+  const pct =
+    typeof job.progress_percent === "number"
+      ? job.progress_percent
+      : typeof job.progress === "number"
+        ? job.progress
+        : null;
+  const sections = normalizeProgressSections(job.progress_sections);
+  const sectionEtas = normalizeProgressSectionEtas(job.progress_section_etas);
+  const eta = typeof job.eta_seconds === "number" ? job.eta_seconds : null;
+  const elapsed =
+    typeof job.elapsed_seconds === "number" ? job.elapsed_seconds : null;
+  patchActivity({
+    jobId: job.id ?? fallbackJobId ?? activity.jobId,
+    jobKind: job.kind ?? activity.jobKind,
+    jobStatus: job.status ?? activity.jobStatus,
+    progressPercent:
+      pct != null ? Math.max(0, Math.min(100, pct)) : activity.progressPercent,
+    progressStep: job.progress_step || job.step || activity.progressStep,
+    progressSections: sections ?? activity.progressSections,
+    progressSectionEtas: sectionEtas ?? activity.progressSectionEtas,
+    etaSeconds: eta ?? activity.etaSeconds,
+    elapsedSeconds: elapsed ?? activity.elapsedSeconds,
+  });
+}
+
 /**
  * Start a long backend job (returns immediately) and poll until done.
  * Keeps one activity span open so the UI spinner stays visible.
@@ -449,7 +650,12 @@ async function requestRunJob(
   label: string,
 ): Promise<RunPayload> {
   // RequestInit.signal is AbortSignal | null; sleep/fetch helpers want undefined not null
-  const signal = init?.signal ?? undefined;
+  const outerSignal = init?.signal ?? undefined;
+  const pollAc = new AbortController();
+  activeJobPollAbort = pollAc;
+  const onOuterAbort = () => pollAc.abort();
+  outerSignal?.addEventListener("abort", onOuterAbort, { once: true });
+  const signal = pollAc.signal;
   beginActivity(label);
   try {
     const started = await rawRequest<
@@ -464,6 +670,10 @@ async function requestRunJob(
             progress_percent?: number;
             progress_step?: string;
             step?: string;
+            progress_sections?: ProgressSections | Record<string, number>;
+            progress_section_etas?: unknown;
+            eta_seconds?: number | null;
+            elapsed_seconds?: number | null;
           };
         }
     >(path, init);
@@ -490,6 +700,7 @@ async function requestRunJob(
       progress_step?: string;
       step?: string;
       progress_sections?: ProgressSections | Record<string, number>;
+      progress_section_etas?: unknown;
       eta_seconds?: number | null;
       elapsed_seconds?: number | null;
       log_lines?: {
@@ -499,28 +710,13 @@ async function requestRunJob(
         function?: string;
       }[];
     }) => {
-      const pct =
-        typeof job.progress_percent === "number"
-          ? job.progress_percent
-          : typeof job.progress === "number"
-            ? job.progress
-            : null;
-      const sections = normalizeProgressSections(job.progress_sections);
-      const eta =
-        typeof job.eta_seconds === "number" ? job.eta_seconds : null;
-      const elapsed =
-        typeof job.elapsed_seconds === "number" ? job.elapsed_seconds : null;
-      patchActivity({
-        jobId: job.id ?? jobId,
-        jobKind: job.kind ?? started.job?.kind ?? null,
-        jobStatus: job.status ?? null,
-        progressPercent:
-          pct != null ? Math.max(0, Math.min(100, pct)) : activity.progressPercent,
-        progressStep: job.progress_step || job.step || activity.progressStep,
-        progressSections: sections ?? activity.progressSections,
-        etaSeconds: eta ?? activity.etaSeconds,
-        elapsedSeconds: elapsed ?? activity.elapsedSeconds,
-      });
+      ingestJobProgress(
+        {
+          ...job,
+          kind: job.kind ?? started.job?.kind ?? undefined,
+        },
+        jobId,
+      );
       const lines = Array.isArray(job.log_lines) ? job.log_lines : [];
       if (lines.length > logCursor) {
         for (const row of lines.slice(logCursor)) {
@@ -564,6 +760,10 @@ async function requestRunJob(
           progress_percent?: number;
           progress_step?: string;
           step?: string;
+          progress_sections?: ProgressSections | Record<string, number>;
+          progress_section_etas?: unknown;
+          eta_seconds?: number | null;
+          elapsed_seconds?: number | null;
           log_lines?: { at?: string; text?: string; status?: string }[];
         }>(`/api/jobs/${jobId}`, { signal });
         transientFails = 0;
@@ -587,9 +787,12 @@ async function requestRunJob(
             step: failStep,
           });
         }
+        if (job.status === "cancelled") {
+          throw new DOMException("Abgebrochen", "AbortError");
+        }
         // still queued/running — keep polling under the same activity label
       } catch (pollErr) {
-        if (isAbortError(pollErr) || signal?.aborted) {
+        if (isAbortError(pollErr) || signal.aborted) {
           throw pollErr instanceof Error
             ? pollErr
             : new DOMException("Abgebrochen", "AbortError");
@@ -606,7 +809,7 @@ async function requestRunJob(
     }
   } catch (e) {
     // User / effect abort — end quietly, do not paint as network failure
-    if (isAbortError(e) || signal?.aborted) {
+    if (isAbortError(e) || signal.aborted) {
       throw e instanceof Error
         ? e
         : new DOMException("Abgebrochen", "AbortError");
@@ -626,8 +829,25 @@ async function requestRunJob(
     }
     throw new Error(friendly);
   } finally {
+    outerSignal?.removeEventListener("abort", onOuterAbort);
+    if (activeJobPollAbort === pollAc) activeJobPollAbort = null;
     endActivity();
   }
+}
+
+/** Cancel the active pipeline job on the server and stop UI polling. */
+export async function cancelActiveJob(): Promise<void> {
+  const jobId = activity.jobId;
+  if (jobId) {
+    try {
+      await api.cancelJob(jobId);
+      appendActivityLog("Job abgebrochen", "error");
+    } catch {
+      appendActivityLog("Abbrechen fehlgeschlagen", "warn");
+    }
+  }
+  activeJobPollAbort?.abort();
+  activeJobPollAbort = null;
 }
 
 async function request<T>(
@@ -1296,8 +1516,10 @@ export const api = {
       "Eigene Datei hochladen…",
     );
   },
-  getRun: (runId: string) =>
-    request<RunPayload>(wizardUrl("run", { runId }), undefined, "Run laden…"),
+  getRun: (runId: string, opts?: { quiet?: boolean }) =>
+    opts?.quiet
+      ? rawRequest<RunPayload>(wizardUrl("run", { runId }))
+      : request<RunPayload>(wizardUrl("run", { runId }), undefined, "Run laden…"),
   clearResearchCache: (runId: string) =>
     request<{
       ok: boolean;
@@ -1633,6 +1855,7 @@ export const api = {
         progress_percent?: number;
         progress_step?: string;
         progress_sections?: ProgressSections;
+        progress_section_etas?: ProgressSectionEtas;
       };
       run: RunPayload;
     }>(
@@ -1654,12 +1877,22 @@ export const api = {
       progress_step?: string;
       step?: string;
       progress_sections?: ProgressSections;
+      progress_section_etas?: ProgressSectionEtas;
       eta_seconds?: number | null;
       elapsed_seconds?: number | null;
       eta_total_seconds?: number | null;
     }>(wizardUrl("jobs", { jobId }), { signal: init?.signal }),
-  output: (runId: string, allowSample = false) =>
-    request<{
+  /** Server-side abort for queued/running jobs (UI Abbrechen). */
+  cancelJob: (jobId: string) =>
+    rawRequest<{
+      id: string;
+      status: string;
+      error?: string;
+      progress_step?: string;
+    }>(wizardUrl("jobsCancel", { jobId }), { method: "POST" }),
+  output: (runId: string, allowSample = false, opts?: { quiet?: boolean }) => {
+    const path = `${wizardUrl("output", { runId })}${allowSample ? "?allow_sample=true" : ""}`;
+    type Out = {
       title: string;
       description: string;
       files: { name: string; size: number; url: string; is_sample?: boolean }[];
@@ -1668,11 +1901,11 @@ export const api = {
       is_sample?: boolean;
       thumbnail_options?: ThumbOption[];
       thumbnail_selected?: string | null;
-    }>(
-      `${wizardUrl("output", { runId })}${allowSample ? "?allow_sample=true" : ""}`,
-      undefined,
-      "Ausgabe laden…",
-    ),
+    };
+    return opts?.quiet
+      ? rawRequest<Out>(path)
+      : request<Out>(path, undefined, "Ausgabe laden…");
+  },
   youtubeOAuthStatus: () =>
     request<{
       configured: boolean;
@@ -1783,9 +2016,10 @@ export const api = {
     },
   ) => {
     beginActivity(`Publish ${target}…`);
+    clearPolledJobProgress();
     try {
       const started = await rawRequest<{
-        job: { id: string; status: string };
+        job: PolledJob & { id: string; status: string };
         run: RunPayload;
         status?: { platforms: unknown[] };
       }>(wizardUrl("publishTarget", { runId, target }), {
@@ -1793,14 +2027,18 @@ export const api = {
         body: JSON.stringify({ confirmed: true, ...body }),
       });
       const jobId = started.job.id;
+      ingestJobProgress(started.job, jobId);
       for (;;) {
         await sleep(2000);
-        const job = await rawRequest<{
-          id: string;
-          status: string;
-          error?: string;
-          result?: { run?: RunPayload; status?: unknown; publish?: unknown };
-        }>(wizardUrl("jobs", { jobId }));
+        const job = await rawRequest<
+          PolledJob & {
+            id: string;
+            status: string;
+            error?: string;
+            result?: { run?: RunPayload; status?: unknown; publish?: unknown };
+          }
+        >(wizardUrl("jobs", { jobId }));
+        ingestJobProgress(job, jobId);
         if (job.status === "completed") {
           return {
             run: job.result?.run ?? started.run,
@@ -1829,9 +2067,10 @@ export const api = {
     },
   ) => {
     beginActivity("Auf YouTube hochladen…");
+    clearPolledJobProgress();
     try {
       const started = await rawRequest<{
-        job: { id: string; status: string };
+        job: PolledJob & { id: string; status: string };
         run: RunPayload;
         preview?: { title?: string; file?: string; quality?: string };
       }>(wizardUrl("youtubePublish", { runId }), {
@@ -1843,20 +2082,24 @@ export const api = {
         }),
       });
       const jobId = started.job.id;
+      ingestJobProgress(started.job, jobId);
       let transientFails = 0;
       for (;;) {
         await sleep(2000);
         try {
-          const job = await rawRequest<{
-            id: string;
-            status: string;
-            error?: string;
-            result?: {
-              youtube?: YouTubePublishResult;
-              run?: RunPayload;
-            };
-          }>(wizardUrl("jobs", { jobId }));
+          const job = await rawRequest<
+            PolledJob & {
+              id: string;
+              status: string;
+              error?: string;
+              result?: {
+                youtube?: YouTubePublishResult;
+                run?: RunPayload;
+              };
+            }
+          >(wizardUrl("jobs", { jobId }));
           transientFails = 0;
+          ingestJobProgress(job, jobId);
           if (job.status === "completed") {
             return {
               youtube: job.result?.youtube ?? null,
@@ -1953,7 +2196,10 @@ export function mediaUrl(
   cacheBust?: string | number | null,
 ): string | undefined {
   if (!path) return undefined;
-  const absolute = path.startsWith("http") ? path : `${API_BASE}${path}`;
+  const normalized = path.replace(/\\/g, "/");
+  const absolute = normalized.startsWith("http")
+    ? normalized
+    : `${API_BASE}${normalized}`;
   if (cacheBust == null || cacheBust === "") return absolute;
   const sep = absolute.includes("?") ? "&" : "?";
   return `${absolute}${sep}v=${encodeURIComponent(String(cacheBust))}`;

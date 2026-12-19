@@ -6,6 +6,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .audio_labels import ROLE_KLAVIER_AMBIENTE
 from .models import RunManifest, Stage, Theme
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,9 +101,9 @@ def synthesize_theme(topic: str | None = None, *, theme_id: str | None = None) -
         scene_prompt="",
         video_prompt="",
         thumbnail_prompt="",
-        image_model="soul_cinematic",
+        image_model="nano_banana_2_1",
         video_model="seedance_2_5",
-        video_duration_seconds=5,
+        video_duration_seconds=10,
         video_resolution_preview="480p",
         video_resolution_full="1080p",
         sfx=[],
@@ -111,7 +112,7 @@ def synthesize_theme(topic: str | None = None, *, theme_id: str | None = None) -
             "enabled": True,
             "gain_db": -18.0,
             "seconds": 180,
-            "role": "piano_under_ambient",
+            "role": ROLE_KLAVIER_AMBIENTE,
             "layer": 2,
         },
         mix={

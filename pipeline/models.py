@@ -34,9 +34,9 @@ class Theme(BaseModel):
     scene_prompt: str
     video_prompt: str
     thumbnail_prompt: str
-    image_model: str = "soul_cinematic"
+    image_model: str = "nano_banana_2_1"
     video_model: str = "seedance_2_5"
-    video_duration_seconds: int = 5
+    video_duration_seconds: int = 10
     video_resolution_preview: str = "720p"
     video_resolution_full: str = "1080p"
     sfx: list[SfxSpec] = Field(default_factory=list)

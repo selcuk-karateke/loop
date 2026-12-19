@@ -1,0 +1,27 @@
+# Themenliste Stück für Stück (verbindlich)
+
+Selcuk geht die Pipeline-Themen **gemeinsam mit dem Agenten nacheinander** durch — **nicht** alles auf einmal, **kein** Parallel-Abarbeiten der ganzen Liste.
+
+## Reihenfolge
+
+1. **Bildmodell** — Nano Banana 2.1 (siehe unten)
+2. **Format**
+3. **Dynamik** — hart→dynamisch erst nach Spec/Vertrag
+4. **Sanji-Formel** — systematisch gegen Loop-Ist
+5. **Finalize-Test** — natives HTTP-1080p
+6. **Abnahme** — Job-ID + freigegebene Vorschau + 1080p-Seam + `out/`
+7. **YouTube-Upload** (existiert schon / Vertiefung)
+8. **TikTok- und Instagram-Upload** — vertikal **9:16**, Erweiterung nach dem Videokern (keine Umsetzung vor diesem Thema)
+
+## Arbeitsregel
+
+- Nur das **aktuell freigegebene** Thema bearbeiten.
+- Nächstes Thema erst, wenn Selcuk explizit weiterschaltet.
+- Keine „nebenbei“-Fixes an späteren Punkten der Liste.
+
+## Bildmodell (Thema 1) — Stand
+
+- **Standard:** Nano Banana 2.1 (`nano_banana_2_1`) über MCP.
+- **3 Varianten** → `raw/scene_option_1.png` … `_3.png` in **4K**.
+- **Soul** nicht mehr im Bildpfad.
+- Still-Prompt-Style **nischengesteuert** (`image_style`: photoreal / fantasy / abstract / sci_fi / …).
