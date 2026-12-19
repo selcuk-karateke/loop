@@ -601,7 +601,7 @@ _JOB_KIND_LABELS: dict[str, tuple[str, str, str]] = {
     ),
     "final_loop": (
         "POST …/final-loop · Warteschlange",
-        "ffmpeg build_final_loop → preview/final_loop_1080p.mp4",
+        "Higgsfield finalize-draft → preview/final_loop_1080p.mp4",
         "POST …/final-loop · ok",
     ),
     "higgsfield_generate": (
@@ -3472,9 +3472,11 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
     _require_draft_qc_for_1080p(manifest)
     wizard = _wizard(manifest)
     theme = load_theme(theme_id=manifest.theme_id, topic=manifest.topic)
-    # Default: Higgsfield Seedance finalize-draft (1080p); FFmpeg stretch is fallback.
+    # Default: Higgsfield Seedance finalize-draft (1080p). FFmpeg-Upscale nur Opt-in.
     mode = wizard_get(wizard, "finalizeMode") or "higgsfield_same_draft"
     if mode not in ("higgsfield_same_draft", "local_ffmpeg_1080p"):
+        mode = "higgsfield_same_draft"
+    if not bool(wizard.get("allow_ffmpeg_upscale")):
         mode = "higgsfield_same_draft"
     try:
         _ensure_loop(
@@ -3495,6 +3497,8 @@ def _make_final_loop_sync(run_id: str) -> dict[str, Any]:
         raise HTTPException(500, str(exc)) from exc
     manifest = load_manifest(Path(manifest.run_dir))
     effective = str(result.get("finalize_mode") or mode)
+    if not bool(wizard.get("allow_ffmpeg_upscale")):
+        effective = "higgsfield_same_draft"
     _set_wizard(
         manifest,
         step=6,

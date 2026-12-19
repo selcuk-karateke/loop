@@ -1595,20 +1595,34 @@ def finalize_seedance_draft(
     return out
 
 
+_NATIVE_LOOP_SOURCES = frozenset({"higgsfield_finalize", "loop_mp4_restored"})
+
+
+def loop_1080_meta_is_native(meta: dict[str, Any] | None) -> bool:
+    """True only when meta proves a native 1080 source — height alone is not enough."""
+    if not meta:
+        return False
+    source = str(meta.get("source") or "")
+    if source == "ffmpeg_upscale" or meta.get("native") is False:
+        return False
+    return source in _NATIVE_LOOP_SOURCES
+
+
 def ensure_native_1080_loop(
     manifest: RunManifest,
     *,
     finalize_mode: str = "higgsfield_same_draft",
-    allow_ffmpeg_fallback: bool = True,
+    allow_ffmpeg_fallback: bool = False,
 ) -> dict[str, Any]:
     """
     Ensure ``raw/loop_1080p.mp4`` exists for assemble/final-loop/full.
 
     Order:
-      1) Existing native loop_1080p.mp4
+      1) Existing native loop_1080p.mp4 (meta source, not just height ≥900)
       2) loop.mp4 already ≥1080 (legacy finalize moved file) → restore copy
       3) Higgsfield finalize-draft when mode requests it
-      4) Optional FFmpeg upscale into loop_1080p.mp4 (marked non-native)
+      4) FFmpeg upscale only with explicit opt-in (local_ffmpeg_1080p /
+         allow_ffmpeg_fallback). Default path fails hard after a Finalize error.
     """
     import shutil
 
@@ -1626,6 +1640,10 @@ def ensure_native_1080_loop(
     mode = (finalize_mode or "higgsfield_same_draft").strip() or "higgsfield_same_draft"
 
     def _ok_native(path: Path, source: str, note: str = "") -> dict[str, Any]:
+        if source == "ffmpeg_upscale":
+            raise HiggsfieldError(
+                "FFmpeg-Upscale darf nicht als native 1080p markiert werden."
+            )
         write_loop_1080p_meta(
             run_dir, path=path, native=True, source=source, note=note
         )
@@ -1640,17 +1658,69 @@ def ensure_native_1080_loop(
             "finalize_mode": mode,
         }
 
-    # 1) Durable native artefact
-    if out_1080.exists() and not is_sub_1080_source(out_1080):
-        meta = read_loop_1080p_meta(run_dir) or {}
+    def _as_upscale(
+        path: Path, note: str, *, finalize_error: Exception | None = None
+    ) -> dict[str, Any]:
+        write_loop_1080p_meta(
+            run_dir,
+            path=path,
+            native=False,
+            source="ffmpeg_upscale",
+            note=note,
+        )
+        w, h = video_stream_size(path)
+        return {
+            "path": path,
+            "source": "ffmpeg_upscale",
+            "native": False,
+            "note": note,
+            "width": w,
+            "height": h,
+            "finalize_mode": "local_ffmpeg_1080p",
+            "finalize_error": str(finalize_error) if finalize_error else None,
+        }
+
+    meta = read_loop_1080p_meta(run_dir) or {}
+    existing_source = str(meta.get("source") or "")
+    existing_is_upscale = bool(meta) and (
+        existing_source == "ffmpeg_upscale" or meta.get("native") is False
+    )
+
+    # 1) Durable native artefact — height ≥900 is not proof of native finalize.
+    if (
+        out_1080.exists()
+        and not is_sub_1080_source(out_1080)
+        and loop_1080_meta_is_native(meta)
+    ):
         return _ok_native(
             out_1080,
-            str(meta.get("source") or "loop_1080p_existing"),
+            existing_source,
             note=str(meta.get("note") or "existing native loop_1080p.mp4"),
         )
 
-    # 2) Legacy: finalize used to move 1080p onto loop.mp4 and delete loop_1080p
-    if loop_main.exists() and not is_sub_1080_source(loop_main):
+    # Existing 1080 file whose source was upscale: correct meta, never mark native.
+    if out_1080.exists() and not is_sub_1080_source(out_1080) and existing_is_upscale:
+        upscale_note = str(
+            meta.get("note")
+            or "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native)"
+        )
+        if mode == "local_ffmpeg_1080p":
+            return _as_upscale(out_1080, upscale_note)
+        write_loop_1080p_meta(
+            run_dir,
+            path=out_1080,
+            native=False,
+            source="ffmpeg_upscale",
+            note=upscale_note,
+        )
+
+    # 2) Legacy: finalize used to move 1080p onto loop.mp4 and delete loop_1080p.
+    #    Do not restore as native when meta already records an upscale source.
+    if (
+        loop_main.exists()
+        and not is_sub_1080_source(loop_main)
+        and not existing_is_upscale
+    ):
         shutil.copy2(loop_main, out_1080)
         return _ok_native(
             out_1080,
@@ -1677,17 +1747,10 @@ def ensure_native_1080_loop(
                 f"Finalize lieferte keine native 1080p-Datei: {finalized}"
             )
         except Exception as exc:  # noqa: BLE001
-            # Precondition / HTTP-Key Fehler: nie still upscalen.
-            msg = str(exc)
-            if (
-                "HIGGSFIELD_ALLOW_HTTP" in msg
-                or "HIGGSFIELD_API_KEY" in msg
-                or "kein stiller FFmpeg" in msg.lower()
-            ):
-                raise
-            finalize_error = exc
+            # Default-Pfad: jeder echte Finalize-Fehler hart, kein stiller Upscale.
             if not allow_ffmpeg_fallback:
                 raise
+            finalize_error = exc
     elif mode == "local_ffmpeg_1080p":
         # Expliziter Opt-in: direkt lokaler 1080p-Pfad (kein Finalize).
         allow_ffmpeg_fallback = True
@@ -1717,24 +1780,7 @@ def ensure_native_1080_loop(
     note = "FFmpeg lanczos upscale → loop_1080p.mp4 (nicht native)"
     if finalize_error:
         note = f"{note}; Finalize: {finalize_error}"
-    write_loop_1080p_meta(
-        run_dir,
-        path=out_1080,
-        native=False,
-        source="ffmpeg_upscale",
-        note=note,
-    )
-    w, h = video_stream_size(out_1080)
-    return {
-        "path": out_1080,
-        "source": "ffmpeg_upscale",
-        "native": False,
-        "note": note,
-        "width": w,
-        "height": h,
-        "finalize_mode": "local_ffmpeg_1080p",
-        "finalize_error": str(finalize_error) if finalize_error else None,
-    }
+    return _as_upscale(out_1080, note, finalize_error=finalize_error)
 
 
 def generate_assets(

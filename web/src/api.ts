@@ -1087,6 +1087,8 @@ export const api = {
       higgsfield?: {
         configured?: boolean;
         seed_audio_available?: boolean;
+        http_allowed?: boolean;
+        open_api_key_set?: boolean;
       };
       ambient_audio_sources?: {
         default: AmbientAudioSource | string;
@@ -1595,7 +1597,7 @@ export const api = {
     requestRunJob(
       wizardUrl("finalLoop", { runId }),
       { method: "POST" },
-      `POST ${WIZARD_ENDPOINTS.finalLoop} — ffmpeg 1080p`,
+      `POST ${WIZARD_ENDPOINTS.finalLoop} — native 1080p Finalize`,
     ),
   approveFinalLoop: (runId: string, approved: boolean) =>
     request<RunPayload>(

@@ -442,6 +442,8 @@ export default function App() {
     AmbientAudioSourceOption[]
   >(AMBIENT_SOURCE_FALLBACK);
   const [access, setAccess] = useState<AccessStatus | null>(null);
+  const [hfFinalizeHttp, setHfFinalizeHttp] = useState<boolean | null>(null);
+  const [hfFinalizeKey, setHfFinalizeKey] = useState<boolean | null>(null);
   const [testMode, setTestMode] = useState(false);
   const [mainPanel, setMainPanel] = useState<"pipeline" | "connections">(
     "pipeline",
@@ -510,6 +512,10 @@ export default function App() {
           setMinutes(h.full_minutes_default);
         }
         if (h.access) setAccess(h.access);
+        if (h.higgsfield) {
+          setHfFinalizeHttp(Boolean(h.higgsfield.http_allowed));
+          setHfFinalizeKey(Boolean(h.higgsfield.open_api_key_set));
+        }
         const opts = h.ambient_audio_sources?.options;
         if (Array.isArray(opts) && opts.length > 0) {
           setAmbientSourceOptions(opts);
@@ -1422,12 +1428,21 @@ export default function App() {
       ? "POST …/preview/approve — freigeben"
       : "POST …/preview/approve — ablehnen");
 
+  const nativeFinalizeReady =
+    hfFinalizeHttp === true && hfFinalizeKey === true;
+
   const makeFinalLoop = () =>
     wrap(async () => {
       if (!run) return;
+      if (!nativeFinalizeReady) {
+        setLocalError(
+          "Stopp: natives Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY. Ohne Key kein Render, kein stiller FFmpeg-Upscale.",
+        );
+        return;
+      }
       const updated = await api.finalLoop(run.run_id);
       setRun(updated);
-    }, "POST …/final-loop — ffmpeg 1080p");
+    }, "POST …/final-loop — native 1080p Finalize");
 
   const decideFinalLoop = (approved: boolean) =>
     wrap(async () => {
@@ -1443,6 +1458,12 @@ export default function App() {
   const startFull = () =>
     wrap(async () => {
       if (!run) return;
+      if (!nativeFinalizeReady) {
+        setLocalError(
+          "Stopp: natives Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und HIGGSFIELD_API_KEY. Ohne Key kein Langvideo.",
+        );
+        return;
+      }
       const res = await api.full(run.run_id);
       setRun(res.run);
       setJobId(res.job.id);
@@ -3334,10 +3355,29 @@ export default function App() {
                 1080p-Clip gesperrt — zuerst Kurzvorschau freigeben (Schritt 5).
               </p>
             ) : null}
+            <p className="text-xs text-ash" role="status" data-testid="finalize-http-hint">
+              Natives Finalize braucht HIGGSFIELD_ALLOW_HTTP=1 und einen
+              Higgsfield-API-Key. Ohne beides: Stopp, kein stiller FFmpeg-Upscale.
+              {" "}
+              HTTP: {hfFinalizeHttp === true ? "gesetzt" : hfFinalizeHttp === false ? "fehlt" : "unbekannt"}
+              {" · "}
+              Key: {hfFinalizeKey === true ? "gesetzt" : hfFinalizeKey === false ? "fehlt" : "unbekannt"}
+            </p>
+            {!nativeFinalizeReady ? (
+              <p className="text-xs text-ember" role="alert" data-testid="finalize-http-stop">
+                {hfFinalizeHttp === null || hfFinalizeKey === null
+                  ? "Stopp: Finalize-Voraussetzungen noch unbekannt. 1080p-Clip wird nicht gerendert."
+                  : "Stopp: HIGGSFIELD_ALLOW_HTTP und/oder API-Key fehlen. 1080p-Clip wird nicht gerendert."}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "previewApproved")}
+                disabled={
+                  busy ||
+                  !nativeFinalizeReady ||
+                  !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "previewApproved")
+                }
                 onClick={makeFinalLoop}
                 aria-busy={
                   busy && Boolean(statusLabel?.includes("1080p-Clip"))
@@ -3405,6 +3445,7 @@ export default function App() {
                 disabled={
                   busy ||
                   jobBusy ||
+                  !nativeFinalizeReady ||
                   !wizardGetBool((run.wizard ?? {}) as Record<string, unknown>, "loopFinalApproved")
                 }
                 onClick={startFull}

@@ -683,14 +683,21 @@ def build_final_loop(
     # Durable native 1080 via finalize-draft (keeps raw/loop_1080p.mp4).
     from .higgsfield import ensure_native_1080_loop
 
-    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", True))
-    if finalize_mode == "local_ffmpeg_1080p":
+    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", False))
+    if not allow_fallback:
+        # Gespeicherter local_ffmpeg nach stillem Fallback ist kein Opt-in.
+        finalize_mode = "higgsfield_same_draft"
+    elif finalize_mode == "local_ffmpeg_1080p":
         allow_fallback = True
     ensured = ensure_native_1080_loop(
         manifest,
         finalize_mode=finalize_mode,
         allow_ffmpeg_fallback=allow_fallback,
     )
+    if finalize_mode == "higgsfield_same_draft" and not ensured.get("native"):
+        raise RuntimeError(
+            "Finalize lieferte kein natives 1080p — kein stiller FFmpeg-Upscale."
+        )
     loop_src = Path(ensured["path"])
     used_mode = (
         "higgsfield_same_draft"
@@ -837,8 +844,13 @@ def build_final_loop(
     qc = ffmpeg_ops.qc_preview(seam)
     qc["loop_transitions"] = seam_repeats - 1
     qc["xfade_seconds"] = xfade
-    qc["native_1080_source"] = bool(ensured.get("native")) and not source_was_sub_1080
-    qc["loop_1080_source"] = ensured.get("source")
+    loop_source = str(ensured.get("source") or "")
+    qc["native_1080_source"] = (
+        bool(ensured.get("native"))
+        and loop_source != "ffmpeg_upscale"
+        and not source_was_sub_1080
+    )
+    qc["loop_1080_source"] = loop_source or ensured.get("source")
     qc["extend_method"] = "xfade"
     qc["width"] = 1920
     qc["height"] = 1080
@@ -1003,14 +1015,21 @@ def build_full(
     finalize_mode = str(
         wizard.get("finalize_mode") or "higgsfield_same_draft"
     )
-    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", True))
-    if finalize_mode == "local_ffmpeg_1080p":
+    allow_fallback = bool(wizard.get("allow_ffmpeg_upscale", False))
+    if not allow_fallback:
+        finalize_mode = "higgsfield_same_draft"
+    elif finalize_mode == "local_ffmpeg_1080p":
         allow_fallback = True
     ensured = ensure_native_1080_loop(
         manifest,
         finalize_mode=finalize_mode,
         allow_ffmpeg_fallback=allow_fallback,
     )
+    if finalize_mode == "higgsfield_same_draft" and not ensured.get("native"):
+        raise RuntimeError(
+            "Langvideo: Finalize lieferte kein natives 1080p — "
+            "kein stiller FFmpeg-Upscale."
+        )
     loop_src = Path(ensured["path"])
     if ensured.get("note") and str(ensured["note"]) not in (manifest.notes or []):
         manifest.notes.append(str(ensured["note"]))
